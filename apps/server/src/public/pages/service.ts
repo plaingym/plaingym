@@ -21,6 +21,7 @@ import type { Uploads } from '../../infra/storage/index.js';
 import { reservePublicIntake } from '../../core/rate-limit-intake.js';
 import { createDropInCleanup, dropInAdmissionWindowMs } from './pages.cleanup.js';
 import { publicContact } from './contact.js';
+import { publicContactReader } from './contact.read.js';
 import { brandCss, brandFontVersion, brandScheme, displayBackgroundVersion, type BrandScreen } from './theme.js';
 import { createDisplayBackgrounds, displayBackgroundPrefix } from './brand-images.js';
 import { brandFontPrefix } from '../../areas/settings/brand-fonts.js';
@@ -281,6 +282,7 @@ export function createPublicPagesService(options: PublicPagesOptions) {
       });
       return c.publicPageConfigResponseSchema.parse({ data: { gym, dropInFee } });
     },
+    contact: publicContactReader(scope),
     /** Only the hash of the current immutable logo key identifies the image. */
     async logo(gymId: string, version: string) {
       const gym = await scope(gymId, tx => readGymSettings(tx, gymId)), key = gym.branding.logoKey;

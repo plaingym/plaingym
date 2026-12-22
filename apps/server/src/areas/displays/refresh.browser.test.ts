@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTranslator } from '@plaingym/shared';
 import type { Leaderboard } from './leaderboard.js';
 import { leaderboardPage, leaderboardRefreshSeconds, listBoard } from './leaderboard.page.js';
+import { pipsBoard } from './leaderboard.pips.js';
 import { raceBoard } from './leaderboard.race.js';
 import { displayRefreshBrowserScript } from './refresh.browser.js';
 import linkMessages from '../../../../../locales/en/displays/link.json' with { type: 'json' };
@@ -45,9 +46,9 @@ afterEach(() => {
 });
 
 /** Renders the page as the server would, marks the document so a reload would show, and runs the script. */
-function load(value: Leaderboard, server: () => Answer) {
+function load(value: Leaderboard, server: () => Answer, draw = page) {
   answer = server;
-  document.documentElement.innerHTML = page(value);
+  document.documentElement.innerHTML = draw(value);
   document.body.dataset.loaded = 'once';
   new Function(displayRefreshBrowserScript)();
 }
@@ -423,12 +424,26 @@ describe('a board that does not fit a wall screen', () => {
     const list = () => document.querySelector('[data-page-rows]');
     Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, get: () =>
       list()?.hasAttribute('data-stacked') ? 700 : list()?.hasAttribute('data-paged') ? 400 + 40 * onScreen().length : 900 });
-    load(ten, () => ({ status: 200, html: page(ten) }));
+    const columns = (value: Leaderboard) => leaderboardPage({ gymName: 'Harbour Gym', board: value, path, t, style: 'pips', draw: pipsBoard });
+    load(ten, () => ({ status: 200, html: columns(ten) }), columns);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(onScreen()).toHaveLength(10);
     expect(pageShown().hidden).toBe(true);
     expect(list()!.hasAttribute('data-stacked')).toBe(true);
     expect(list()!.hasAttribute('data-paged')).toBe(false);
+  });
+  it('tries no stacked columns on a list without them', async () => {
+    wall(true);
+    const list = () => document.querySelector('[data-page-rows]');
+    let tried = false;
+    Object.defineProperty(document.documentElement, 'scrollHeight', { configurable: true, get: () => {
+      tried ||= Boolean(list()?.hasAttribute('data-stacked'));
+      return list()?.hasAttribute('data-paged') ? 400 + 40 * onScreen().length : 900;
+    } });
+    load(ten, () => ({ status: 200, html: page(ten) }));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(tried).toBe(false);
+    expect(list()!.hasAttribute('data-paged')).toBe(true);
   });
   it('keeps every row when the page is too tall even with one, since pages would not help', async () => {
     wall(true);

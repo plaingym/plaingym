@@ -6,7 +6,7 @@
   "insideCss": "site.css: the stylesheet to edit. It is the one your draft, or your published design, uses now.",
   "insidePages": "pages/: a copy of each website page with your gym’s own content, as Preview the draft shows it: your draft’s own HTML (header, footer, home banner) and one copy of each of its extra pages (p-<name>.html). Open them in a browser to see your changes. Photos and the logo load from your website.",
   "insideContract": "structure-contract.json: the class names a stylesheet can rely on, with the pages each is on and what it holds.",
-  "insideReference": "reference/: the default theme, to read only. Don’t upload these files.",
+  "insideReference": "reference/: the default theme and the styles the app adds around yours, to read only. Don’t upload these files.",
   "insideFiles": "The images and fonts you uploaded to the design, beside site.css.",
   "promptTitle": "Prompt to paste",
   "promptHelp": "Attach site.css, the pages folder, structure-contract.json and the reference folder, then paste this and add your wishes at the end.",

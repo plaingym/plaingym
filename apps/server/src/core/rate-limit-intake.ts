@@ -77,9 +77,12 @@ export function createPublicIntakeCeiling(options: {
 export const reservePublicIntake = createPublicIntakeCeiling();
 /** A public intake refusal and the page state that shows it: `retry` for a busy store, `limited` for the ceiling. */
 export interface PublicIntakeRefusal { error: AppError; state: 'retry' | 'limited' }
-/** The route supplies translated ceiling and short-retry messages. */
-export function publicIntakeRefusal(error: unknown, context: Context<RequestEnvironment>, message: string, retry: string): PublicIntakeRefusal | undefined {
-  if (!(error instanceof AppError) || !['intake_ceiling', 'intake_store_failed'].includes(error.details?.reason?.[0] ?? '')) return undefined;
+/** Whether an error is the ceiling's refusal or its store being busy, which `publicIntakeRefusal` words. */
+export function isPublicIntakeRefusal(error: unknown): error is AppError {
+  return error instanceof AppError && ['intake_ceiling', 'intake_store_failed'].includes(error.details?.reason?.[0] ?? '');
+}
+/** The refusal's response, sets `Retry-After`. The route supplies translated ceiling and short-retry messages. */
+export function publicIntakeRefusal(error: AppError, context: Context<RequestEnvironment>, message: string, retry: string): PublicIntakeRefusal {
   const failed = error.details!.reason![0] === 'intake_store_failed', resetAt = Number(error.details!.resetAt?.[0]);
   context.header('Retry-After', failed ? '1' : String(Math.max(1, Math.ceil((resetAt - context.get('context').clock.now().getTime()) / 1000))));
   return {

@@ -302,7 +302,8 @@ carries them for the draft as `warnings`.
 
 `design.kit.ts` builds the **design kit** (`GET /api/website/design/kit`, a zip): instructions with a prompt
 in the admin's language, `site.css` (the draft's, else the published one's, as uploaded) with that design's
-files beside it, `structure-contract.json`, the default theme under `reference/`, and each website page as
+files beside it, `structure-contract.json`, the default theme and the app's own rules around a design under
+`reference/` (`guard.css` is what the website adds after every design), and each website page as
 the draft preview shows it, linking those files: each built-in page as `pages/<page>.html` and each of the
 design's [extra pages](#html) as `pages/p-<slug>.html`, with the draft's header, footer and banner HTML (the
 published design's without a draft). Links between the pages, the menu's included, lead to the other copies;

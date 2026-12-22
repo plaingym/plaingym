@@ -94,7 +94,7 @@ describe('the design API', () => {
       // Refused after the permission check, so the sweep saves no HTML (a later test counts the audit events).
       ['PUT', '/api/website/design/partials', { revision: null, name: 'header', html: '<form></form>' }],
       ['PUT', '/api/website/design/pages', { revision: null, slug: 'kids', title: 'Kids' }],
-      ['DELETE', '/api/website/design/pages', { revision: 1, slug: 'kids' }], ['GET', '/api/website/design/preview?p=kids', null],
+      ['DELETE', '/api/website/design/pages', { revision: 1, place: 0, slug: 'kids' }], ['GET', '/api/website/design/preview?p=kids', null],
       ['GET', '/api/website/design/preview', null], ['GET', '/api/website/design/preview/0123456789ab/style.css', null],
       ['GET', '/api/website/design/preview/0123456789ab/assets/0123456789abcdef0123456789abcdef.png', null], ['GET', '/api/website/theme.css', null]];
     for (const role of staffRoles) {

@@ -185,8 +185,12 @@ mapper compares stored and typed values without changing what the user types.
 Admin member forms, rank definitions, and portal household and member forms use it.
 
 **Layout.** The admin shell supplies the header, the navigation (a menu on
-phones, a sidebar from `md`), and the page gutters. A page renders its content
-inside one `Page` and starts with one `PageHeader`:
+phones, a sidebar from `md`), and the page gutters. Opening the phone menu
+focuses the current page's link, or the first link on a page it doesn't list.
+The navigation scrolls to the current page's link on a page change and when it
+goes from no height to some (the menu opening, a narrow window widened), not on
+any other resize. A page renders its content inside one `Page` and starts with
+one `PageHeader`:
 
 ```tsx
 <Page>

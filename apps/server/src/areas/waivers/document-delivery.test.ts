@@ -9,6 +9,7 @@ import { errorHandler } from '../../core/errors.js';
 import { setLogSink } from '../../core/log.js';
 import { digest } from './snapshot.js';
 import { documentReadBudget, documentRetryPage } from './document-read.js';
+import type { PublicContact } from '../../public/pages/contact.js';
 import { createTranslator } from '@plaingym/shared';
 import { createWaiverDocumentDelivery, createWaiverDocumentDownloadRoute, readWaiverDocument, verifyWaiverDocument } from './document-delivery.js';
 
@@ -44,12 +45,12 @@ async function fixture(bytes = Buffer.from('%PDF-1.7\nSynthetic delivery test, a
     uploadsFor: async (id: string) => id === gymId ? uploads : other, clock };
   const delivery = createWaiverDocumentDelivery(options);
   const issued = await delivery.issue(gymId, document), url = new URL(issued.data.url), token = url.searchParams.get('token')!;
-  function app(id = gymId) {
+  function app(id = gymId, contactFor?: (gymId: string) => Promise<PublicContact>) {
     const server = new OpenAPIHono<RequestEnvironment>();
     server.use('*', async (ctx, next) => { ctx.set('context', { principal: { kind: 'anonymous' },
       gym: { gymId: id, timezone: 'UTC', enabledModules: new Set() }, clock, requestId: 'document-test', clientIp: ctx.req.header('test-client') ?? '192.0.2.1' }); await next(); });
     server.onError(errorHandler);
-    createWaiverDocumentDownloadRoute(() => delivery).mount(server, () => async (_ctx, next) => { await next(); });
+    createWaiverDocumentDownloadRoute(() => delivery, contactFor).mount(server, () => async (_ctx, next) => { await next(); });
     return server;
   }
   return { gymId, otherGymId, clock, uploads, bytes, document, options, delivery, issued, url, token, app };
@@ -63,6 +64,20 @@ describe('waiver document delivery', () => {
     expect(limited.headers.get('content-type')).toContain('text/html');
     expect(await limited.text()).toContain('Wait a minute, then reload');
     expect((await app.request(f.url.href, { headers: { 'test-client': '192.0.2.2' } })).status).toBe(200);
+  });
+  it('words a refused download for the gym\'s contact, and asks a shared tablet to ask at the gym', async () => {
+    const f = await fixture(), contactFor = vi.fn(async () => ({ email: 'public@example.test' }));
+    const app = f.app(f.gymId, contactFor), refused = '/api/waivers/template-document?token=junk';
+    expect(await (await app.request(refused)).text()).toContain('contact the gym.');
+    expect(contactFor).toHaveBeenCalledWith(f.gymId);
+    contactFor.mockClear();
+    expect(await (await app.request(refused + '&tablet=1')).text()).toContain('ask at the gym.');
+    expect(contactFor).not.toHaveBeenCalled();
+    expect((await app.request(f.url.href + '&tablet=1')).status).toBe(200);
+    // A failed lookup still writes the retry page, worded as for no contact.
+    contactFor.mockRejectedValueOnce(new Error('offline'));
+    const page = await app.request(refused);
+    expect(page.status).toBe(404); expect(await page.text()).toContain('ask at the gym.');
   });
   it('serves a shared address through eight frames and repeated document opens', async () => {
     const f = await fixture(), app = f.app();

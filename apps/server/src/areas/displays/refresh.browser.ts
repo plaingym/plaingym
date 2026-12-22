@@ -112,7 +112,8 @@ export const displayRefreshBrowserScript = String.raw`// SPDX-License-Identifier
       // Every row on one page is no paging: the tighter layout already made room.
       if (note && pages.length < 2) note.hidden = true;
       // Every row fits only in row order: two columns that each stack on their own row heights read down instead.
-      if (pages.length < 2) {
+      // Only a list of paged columns (data-stackable) has a stacked layout to try.
+      if (pages.length < 2 && all[0].parentElement.hasAttribute('data-stackable')) {
         const list = all[0].parentElement;
         list.removeAttribute('data-paged');
         list.setAttribute('data-stacked', '');

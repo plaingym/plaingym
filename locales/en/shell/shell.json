@@ -51,7 +51,7 @@
   "selectSuggestion": "Select one of the suggestions.",
   "selectHousehold": "Select a household from the suggestions.",
   "suggestionsHelp": "Use the arrow keys and Enter to select.",
-  "noSuggestions": "No matching households. Try another name.",
+  "noSuggestions": "No matches. Try another name.",
   "linkUsed": "This sign-in link was already used or has expired. Request a new one below.",
   "linkNoAccount": "No login here uses that address. Check it, or ask your gym to invite you.",
   "linkFailed": "That sign-in link didn't work. Request a new one below.",

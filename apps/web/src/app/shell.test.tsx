@@ -477,7 +477,17 @@ describe('admin shell', () => {
       else delete (window as unknown as Record<string, unknown>).scrollY;
     }
   });
-  it('brings the current link into the sidebar again when the sidebar changes height after load', async () => {
+  it('focuses the current page\'s link when the phone menu opens', async () => {
+    const state = { ...anonymous, session: { userId: 'owner', displayName: 'Test User', roles: ['owner'] as const, member: false } };
+    const root = createRootRoute({ component: () => <AdminShell state={state} entries={createWebRegistries([{ adminNav: nav }]).adminNav.all()} onSignOut={vi.fn()}><p>Child content</p></AdminShell> });
+    render(<RouterProvider router={createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ['/admin/settings'] }) })} />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Menu' }));
+    const links = within(screen.getByRole('navigation', { name: 'Gym navigation' })).getAllByRole('link');
+    const current = screen.getByRole('link', { name: 'Settings' });
+    expect(links[0]).not.toBe(current);
+    expect(document.activeElement).toBe(current);
+  });
+  it('brings the current link into the sidebar when the sidebar first gets a height, and leaves a scrolled sidebar alone', async () => {
     const callbacks = new Set<ResizeObserverCallback>();
     class FakeResizeObserver {
       constructor(callback: ResizeObserverCallback) { callbacks.add(callback); }
@@ -485,7 +495,7 @@ describe('admin shell', () => {
       disconnect() { callbacks.clear(); }
     }
     vi.stubGlobal('ResizeObserver', FakeResizeObserver);
-    // The sidebar is 400 px tall at first, with its current link below the lower fade; a shorter window then makes it 200 px.
+    // Hidden at first. Its current link lies below the lower fade of a 200 px sidebar.
     let sidebarHeight = 0;
     const rect = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 0, width: 0, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
     const original = HTMLElement.prototype.getBoundingClientRect;
@@ -499,16 +509,25 @@ describe('admin shell', () => {
       const root = createRootRoute({ component: () => <AdminShell state={state} entries={createWebRegistries([{ adminNav: nav }]).adminNav.all()} onSignOut={vi.fn()}><p>Child content</p></AdminShell> });
       render(<RouterProvider router={createRouter({ routeTree: root, history: createMemoryHistory({ initialEntries: ['/admin/members'] }) })} />);
       const navigation = await screen.findByRole('navigation', { name: 'Gym navigation' });
+      const resize = (height: number) => {
+        sidebarHeight = height;
+        for (const callback of [...callbacks]) callback([], {} as ResizeObserver);
+      };
       // Hidden on load: no height, so nothing scrolls.
       expect(navigation.scrollTop).toBe(0);
-      sidebarHeight = 400;
-      for (const callback of [...callbacks]) callback([], {} as ResizeObserver);
-      // The link (bottom 340) fits above the fade (360) in a 400 px sidebar.
-      expect(navigation.scrollTop).toBe(0);
-      sidebarHeight = 200;
-      for (const callback of [...callbacks]) callback([], {} as ResizeObserver);
+      resize(200);
       // At 200 px the fade starts at 160, so the link's bottom (340) moves up by 180.
       expect(navigation.scrollTop).toBe(180);
+      // The user scrolls away; a shorter or taller window leaves the sidebar there.
+      navigation.scrollTop = 20;
+      resize(150);
+      expect(navigation.scrollTop).toBe(20);
+      resize(250);
+      expect(navigation.scrollTop).toBe(20);
+      // Hidden and shown again, it brings the link back.
+      resize(0);
+      resize(200);
+      expect(navigation.scrollTop).toBe(200);
     } finally { HTMLElement.prototype.getBoundingClientRect = original; }
   });
   it('pads the page\'s scrolling by the docked header while mounted, and restores it after', async () => {

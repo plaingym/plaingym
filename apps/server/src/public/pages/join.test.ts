@@ -183,6 +183,19 @@ async function fixture(mode: 'email' | 'password' = 'email', start = '2026-10-29
 }
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 
+it.each([['the published contact', true], ['no contact', false]] as const)('words a full intake on a join admission for %s', async (_, published) => {
+  const f = await fixture(), store = createIntakeRateLimitStore(db.forSystem);
+  if (!published) await db.forGym(f.gymId, tx => tx.update(gyms).set({ settings: {} }).where(eq(gyms.id, f.gymId)));
+  vi.spyOn(store, 'reserve').mockImplementation(async ({ now }) => ({ allowed: false, resetAt: now + 3_600_000, routeKey: 'public.intake.participants' }));
+  const reset = configureSharedRateLimits(store);
+  try {
+    const reply = await f.post('/join/signatures', { planId: f.plan.id, contact: { name: 'Pat Payer', email: 'payer@example.invalid' }, honeypot: '',
+      members: [{ member: adult(), signatures: f.templates.map(t => ({ templateId: t.id, templateVersion: t.version, pngBase64, signer: { kind: 'self', name: 'Avery Joiner' } })) }] });
+    expect(reply.status).toBe(429);
+    expect(await reply.json()).toMatchObject({ error: { message: englishJoin[published ? 'intakeLimited' : 'intakeLimitedInPerson'], details: { reason: ['intake_ceiling'] } } });
+  } finally { reset(); }
+});
+
 describe('join lead intake', () => {
   it.each([
     { smsNoticesConsent: false, smsAnnouncementsConsent: false, phone: '+16045550123' },

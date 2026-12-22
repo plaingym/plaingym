@@ -81,6 +81,13 @@ it('shows a disabled Try the demo with a startup note while the showcase is unre
   const html = await response.text();
   const actions = [...html.matchAll(/<button type="button" disabled=""[^>]*>.*?<\/span>Try the demo<\/button>/g)];
   expect(actions).toHaveLength(6);
+  // The two in the phone menus have the muted fill and readable text while disabled, not a faded row.
+  const inMenus = actions.map(([button]) => /class="([^"]*)"/.exec(button)![1]!.split(' ')).filter(names => names.includes('w-full'));
+  expect(inMenus).toHaveLength(2);
+  for (const names of inMenus) {
+    expect(names).toEqual(expect.arrayContaining(['disabled:bg-muted', 'disabled:text-muted-foreground']));
+    expect(names).not.toContain('disabled:opacity-50');
+  }
   expect(html).toContain('The demo is starting. Reload in a minute.');
   expect(html).not.toContain('href="https://showcase.');
 });

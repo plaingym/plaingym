@@ -52,6 +52,7 @@ describe('the Podium board', () => {
     expect(rows(9, 8, 7, 6, 5, 4)).toContain('lg:grid-rows-[auto_auto]');
     expect(rows(10, 9, 8, 7, 6, 5, 4, 3, 2, 1)).toContain('lg:grid-rows-[auto_auto_auto_auto]');
     for (const name of ['grid-cols-1', 'lg:grid-cols-2', 'lg:grid-flow-col']) expect(rows(9, 8, 7, 6)).toContain(name);
+    for (const row of draw(week(9, 8, 7, 6)).querySelectorAll('[data-bars] > li')) expect(row.classList).toContain('lg:in-data-stacked:break-inside-avoid');
   });
   it('puts a tie for first on one gold step, with no silver step', () => {
     const body = draw(week(6, 6, 4, 3, 2));

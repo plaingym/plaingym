@@ -155,19 +155,26 @@ export async function readSiteDesign(tx: Transaction, gymId: string, read: SiteD
     assets: assetFiles(storedAssets(row.assets)), partials, pages: pages.map(({ slug, title }) => ({ slug, title })), ...(asked ? { page: asked } : {}) };
 }
 
-/** The slugs of stored pages this release can't read: they count toward the page limit and can only be removed. */
-const unreadableSlugs = (parts: StoredParts) => pageEntries(parts.stored).flatMap((entry) => {
+/** A stored entry's slug as the admin names it to remove it: cut to the request's length, null for one without. */
+const namedSlug = (entry: unknown) => {
   const slug = slugOf(entry);
-  return typeof slug === 'string' && slug && !storedPageSchema.safeParse(entry).success ? [slug] : [];
-});
+  return typeof slug === 'string' && slug ? slug.slice(0, 200) : null;
+};
+/** Each stored page entry's place and whether this release can read it. */
+const placedPages = (parts: StoredParts) => pageEntries(parts.stored)
+  .map((entry, place) => ({ entry, place, readable: storedPageSchema.safeParse(entry).success }));
 function view(row: Row, cssRefusal?: WebsiteDesign['cssRefusal']): WebsiteDesign {
-  const parts = storedParts(row.parts), unreadable = unreadableSlugs(parts);
+  const parts = storedParts(row.parts), placed = placedPages(parts);
+  // Stored pages this release can't read: they count toward the page limit and can only be removed.
+  const unreadable = placed.filter((page) => !page.readable).map(({ entry, place }) => ({ place, slug: namedSlug(entry) }));
+  // In `pagesOf`'s order: the readable entries, as stored.
+  const places = placed.filter((page) => page.readable).map((page) => page.place);
   return { id: row.id, status: row.status as Status, mode: row.mode as WebsiteDesignMode, revision: row.revision, cssBytes: row.cssBytes,
     ...(unreadable.length ? { unreadablePages: unreadable } : {}), ...(cssRefusal ? { cssRefusal } : {}),
     assets: storedAssets(row.assets).map((asset) => ({ name: asset.name, contentType: asset.contentType, bytes: asset.bytes, file: assetFile(asset) })),
     publishedAt: row.publishedAt?.toISOString() ?? null,
     partials: websitePartialNames.flatMap((name) => { const stored = partialOf(parts, name); return stored ? [{ name, bytes: bytesOf(stored.html) }] : []; }),
-    pages: pagesOf(parts).map(({ slug, title, html }) => ({ slug, title, bytes: bytesOf(html) })) };
+    pages: pagesOf(parts).map(({ slug, title, html }, at) => ({ place: places[at]!, slug, title, bytes: bytesOf(html) })) };
 }
 /** The asset names a design's HTML uses; a part a check refuses uses none. */
 function htmlAssets(gymId: string, parts: StoredParts): Set<string> {
@@ -439,14 +446,16 @@ export function createDesignService(options: DesignOptions = {}) {
         return [];
       });
     },
-    /** Removes an extra page from the draft, by the slug of any stored page, also one this release can't read. */
+    /** Removes one extra page from the draft, by its place and slug: any stored entry, also one this release can't read. */
     async removePage(context: MutationContext, body: unknown) {
       const input = removeWebsiteDesignPageRequestSchema.parse(body);
       return run(context, async (tx) => {
         const draft = await draftFor(tx, context, input.revision), parts = storedParts(draft.parts);
         // Any stored entry goes, also one this release can't read (it counts toward the limit but can't be shown).
-        if (!pageEntries(parts.stored).some((entry) => slugOf(entry) === input.slug)) missing('Page not found');
-        const after = await change(tx, draft, { parts: withPages(parts, (stored) => stored.filter((entry) => slugOf(entry) !== input.slug)) });
+        // Another entry with the same slug stays.
+        const entry = pageEntries(parts.stored)[input.place];
+        if (entry === undefined || namedSlug(entry) !== input.slug) missing('Page not found');
+        const after = await change(tx, draft, { parts: withPages(parts, (stored) => stored.filter((_entry, at) => at !== input.place)) });
         await audit(tx, context, 'page_removed', after, summary(draft));
         return [];
       });

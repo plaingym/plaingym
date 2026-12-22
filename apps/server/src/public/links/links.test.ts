@@ -425,6 +425,20 @@ describe('signed-link pages through production registrations', () => {
     const html = await (await f.app().request('/l/' + f.link.token)).text();
     expect(html).not.toContain('data-waiver=');
   });
+  it.each([['the published contact', true], ['no contact', false]] as const)('words a refused document frame for %s, and on a shared tablet asks to ask at the gym', async (_, published) => {
+    const f = await fixture('sign_waiver', true, false, { language: 'en', region: 'CA' });
+    if (published) {
+      const settings = createModuleSettings({ scope: db.forGym }), { revision } = await settings.get(f.gymId, 'website');
+      await settings.save({ gymId: f.gymId, actor: { kind: 'system' } }, 'website', revision, () => ({ value: { email: 'public@example.test' } }));
+    }
+    const refused = async (query = '') => {
+      const response = await f.app().request(`/l/${f.link.token}/documents/${uuidv7()}${query}`);
+      expect(response.status).toBe(404);
+      return response.text();
+    };
+    expect(await refused()).toContain(published ? 'contact the gym.' : 'ask at the gym.');
+    expect(await refused('?tablet=1')).toContain('ask at the gym.');
+  });
   for (const state of ['used', 'revoked', 'expired'] as const) it(`${state} links cannot read or write; used pages are friendly and private`, async () => {
     const f = await fixture('sign_waiver');
     if (state === 'used') await f.links.markUsed({ gymId: f.gymId, linkId: f.link.link.id });
@@ -443,7 +457,13 @@ describe('signed-link pages through production registrations', () => {
       const document = await f.waivers.uploadDocument({ gymId: f.gymId, actor: { kind: 'system' } }, await waiverDocumentFixture());
       await db.forGym(f.gymId, tx => tx.update(waiverTemplates).set({ body: '', documentKey: document.key, documentHash: document.hash, documentPages: document.pages, documentBytes: document.bytes }).where(eq(waiverTemplates.id, f.template.id)));
       expect((await f.request(`/api/links/sign-waiver/templates/${f.template.id}/document`)).status).toBe(200);
-      expect((await f.app().request(`/l/${f.link.token}/documents/${f.template.id}`)).status).toBe(302);
+      const opened = await f.app().request(`/l/${f.link.token}/documents/${f.template.id}`);
+      expect(opened.status).toBe(302); expect(opened.headers.get('location')).not.toContain('tablet');
+      // A shared tablet's frame keeps its mark through the redirect to the download.
+      const framed = await (await f.app().request(`/l/${f.link.token}?tablet=1`)).text();
+      expect(framed).toContain(`/l/${f.link.token}/documents/${f.template.id}?tablet=1`);
+      const onTablet = await f.app().request(`/l/${f.link.token}/documents/${f.template.id}?tablet=1`);
+      expect(new URL(onTablet.headers.get('location')!).searchParams.get('tablet')).toBe('1');
       expect((await f.app(uuidv7()).request(`/l/${f.link.token}/documents/${f.template.id}`)).status).toBe(404);
       expect(await (await f.app().request(`/l/${f.link.token}`)).text()).toContain('Open the document');
     }

@@ -458,19 +458,19 @@ describe('staff booking panels', () => {
       expect((screen.getByRole('button', { name: 'Book a place' }) as HTMLButtonElement).disabled).toBe(false);
     } finally { cleanup(); vi.useRealTimers(); }
   });
-  it('never shows household empty wording for an empty query, one character or a failed lookup', async () => {
+  it('never shows the picker’s default empty wording for an empty query, one character or a failed lookup', async () => {
     const user = userEvent.setup(); render(<BookingRosterPanel sessionId={sessionId}/>);
     await screen.findByText('River Lee');
     const combo = screen.getByRole('combobox', { name: 'Member' });
     await user.click(combo);
-    expect(document.body.textContent).not.toContain('No matching households');
+    expect(document.body.textContent).not.toContain('No matches');
     expect(screen.queryByRole('listbox')).toBeNull();
     await user.type(combo, 'R');
-    expect(document.body.textContent).not.toContain('No matching households');
+    expect(document.body.textContent).not.toContain('No matches');
     client.members.mockRejectedValueOnce(new Error('offline'));
     await user.type(combo, 'i');
     expect((await screen.findByRole('alert')).textContent).toContain('Could not update bookings');
-    expect(document.body.textContent).not.toContain('No matching households');
+    expect(document.body.textContent).not.toContain('No matches');
     expect(screen.queryByRole('listbox')).toBeNull();
   });
   it('ignores a superseded lookup so an older response cannot offer a member under newer text', async () => {

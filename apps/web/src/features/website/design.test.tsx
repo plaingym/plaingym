@@ -115,7 +115,7 @@ describe('the website design section', () => {
     await userEvent.clear(within(form).getByLabelText(/^Address/));
     await userEvent.type(within(form).getByLabelText(/^Address/), 'kids-program');
     expect(within(form).getByText('Lowercase letters, digits and dashes. The page is at /p/kids-program.')).toBeTruthy();
-    stored = { ...empty, draft: design('draft', { pages: [{ slug: 'kids-program', title: 'Kids program', bytes: 1024 }] }) };
+    stored = { ...empty, draft: design('draft', { pages: [{ place: 0, slug: 'kids-program', title: 'Kids program', bytes: 1024 }] }) };
     await userEvent.click(within(form).getByRole('button', { name: 'Add the page' }));
     expect(await screen.findByText('Page saved to the draft.')).toBeTruthy();
     expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages', method: 'PUT',
@@ -128,12 +128,12 @@ describe('the website design section', () => {
     await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages', method: 'PUT', body: { revision: 2, slug: 'kids-program', title: 'Kids' } }));
     expect((requests.at(-1)!.body as { html?: string }).html).toBeUndefined();
     await userEvent.click(screen.getByRole('button', { name: 'Remove the page: Kids program' }));
-    await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages', method: 'DELETE', body: { revision: 2, slug: 'kids-program' } }));
+    await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages', method: 'DELETE', body: { revision: 2, place: 0, slug: 'kids-program' } }));
   });
 
-  it('lists a page saved by a newer version with Remove only, counts it toward the limit, and removes it by its slug', async () => {
-    const pages = Array.from({ length: 9 }, (_, at) => ({ slug: 'p' + at, title: 'Page ' + at, bytes: 10 }));
-    stored = { ...empty, draft: design('draft', { pages, unreadablePages: ['future'] }) };
+  it('lists a page saved by a newer version with Remove only, counts it toward the limit, and removes it by its place and slug', async () => {
+    const pages = Array.from({ length: 9 }, (_, at) => ({ place: at, slug: 'p' + at, title: 'Page ' + at, bytes: 10 }));
+    stored = { ...empty, draft: design('draft', { pages, unreadablePages: [{ place: 9, slug: 'future' }] }) };
     render(<WebsiteDesignSettings/>);
     const row = (await screen.findByText('future')).closest('li')!;
     expect(within(row).getByText(/Saved by a newer version of the app/)).toBeTruthy();
@@ -144,9 +144,16 @@ describe('the website design section', () => {
     expect(screen.queryByRole('heading', { name: 'Add a page' })).toBeNull();
     stored = { ...empty, draft: design('draft', { pages, revision: 3 }) };
     await userEvent.click(within(row).getByRole('button', { name: 'Remove the page: future' }));
-    await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages', method: 'DELETE', body: { revision: 2, slug: 'future' } }));
+    await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages', method: 'DELETE', body: { revision: 2, place: 9, slug: 'future' } }));
     expect(await screen.findByRole('heading', { name: 'Add a page' })).toBeTruthy();
     expect(screen.queryByText('future')).toBeNull();
+  });
+
+  it('names a page saved without an address by its place, and removes it', async () => {
+    stored = { ...empty, draft: design('draft', { unreadablePages: [{ place: 2, slug: null }] }) };
+    render(<WebsiteDesignSettings/>);
+    await userEvent.click(await screen.findByRole('button', { name: 'Remove the page: Page 3, without an address' }));
+    await waitFor(() => expect(requests.at(-1)).toMatchObject({ path: '/api/website/design/pages', method: 'DELETE', body: { revision: 2, place: 2, slug: null } }));
   });
 
   it('warns when the draft or the published stylesheet no longer passes the check, and says what to do', async () => {
@@ -170,7 +177,7 @@ describe('the website design section', () => {
   });
 
   it('moves an extra page up or down, with the buttons off at the ends', async () => {
-    stored = { ...empty, draft: design('draft', { pages: [{ slug: 'kids', title: 'Kids', bytes: 10 }, { slug: 'teens', title: 'Teens', bytes: 10 }] }) };
+    stored = { ...empty, draft: design('draft', { pages: [{ place: 0, slug: 'kids', title: 'Kids', bytes: 10 }, { place: 1, slug: 'teens', title: 'Teens', bytes: 10 }] }) };
     render(<WebsiteDesignSettings/>);
     // Each button is named for its page, so one page's button can't be mistaken for another's.
     const button = (name: string) => screen.getByRole('button', { name }) as HTMLButtonElement;

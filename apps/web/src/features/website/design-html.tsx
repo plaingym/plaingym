@@ -66,19 +66,22 @@ function PageRow({ page, first, last, draft, busy, change, refuse }:
       <a href={'/api/website/design/preview?p=' + encodeURIComponent(page.slug)} target="_blank" rel="noreferrer" className={linkButton}
         aria-label={text('previewPageNamed', { title: page.title })}>{text('previewPage')}</a>
       <Button type="button" variant="outline" disabled={busy} aria-label={text('removePageNamed', { title: page.title })}
-        onClick={() => void change('/pages', 'DELETE', { revision, slug: page.slug }, 'pageRemoved')}>
+        onClick={() => void change('/pages', 'DELETE', { revision, place: page.place, slug: page.slug }, 'pageRemoved')}>
         {text('removePage')}</Button>
     </div>}
   </li>;
 }
 
 /** A stored page this release can't read (saved by a newer version): it counts toward the limit, so it can only be removed. */
-function UnreadablePageRow({ slug, draft, busy, change }: { slug: string } & Pick<DesignHtmlProps, 'draft' | 'busy' | 'change'>) {
+function UnreadablePageRow({ page: { place, slug }, draft, busy, change }: { page: NonNullable<WebsiteDesign['unreadablePages']>[number] }
+  & Pick<DesignHtmlProps, 'draft' | 'busy' | 'change'>) {
+  // A page saved without an address is named by its place in the list.
+  const name = slug ?? text('pageNoAddress', { number: String(place + 1) });
   return <li className="grid min-w-0 gap-3 rounded-md border border-border p-3">
-    <span className="min-w-0"><code className="break-all">{slug}</code>{' '}
+    <span className="min-w-0">{slug ? <code className="break-all">{slug}</code> : <span className="font-medium">{name}</span>}{' '}
       <span className="text-sm text-muted-foreground">{text('pageUnreadable')}</span></span>
-    {draft ? <div><Button type="button" variant="outline" disabled={busy} aria-label={text('removePageNamed', { title: slug })}
-      onClick={() => void change('/pages', 'DELETE', { revision: draft.revision, slug }, 'pageRemoved')}>{text('removePage')}</Button></div>
+    {draft ? <div><Button type="button" variant="outline" disabled={busy} aria-label={text('removePageNamed', { title: name })}
+      onClick={() => void change('/pages', 'DELETE', { revision: draft.revision, place, slug }, 'pageRemoved')}>{text('removePage')}</Button></div>
       : <p className="text-sm text-muted-foreground">{text('pageUnreadableNoDraft')}</p>}
   </li>;
 }
@@ -127,7 +130,7 @@ export function DesignHtml({ draft, current, busy, change, refuse }: DesignHtmlP
       <p className="text-sm text-muted-foreground">{text('pagesHelp', { count: formatCount(maxWebsitePages) })}</p>
       {pages.length || unreadable.length ? <ul className="grid gap-2">
         {pages.map((page, at) => <PageRow key={page.slug + ':' + page.title} page={page} first={at === 0} last={at === pages.length - 1} draft={draft} busy={busy} change={change} refuse={refuse}/>)}
-        {unreadable.map((slug) => <UnreadablePageRow key={'unreadable:' + slug} slug={slug} draft={draft} busy={busy} change={change}/>)}
+        {unreadable.map((page) => <UnreadablePageRow key={'unreadable:' + page.place} page={page} draft={draft} busy={busy} change={change}/>)}
       </ul> : <p className="text-sm text-muted-foreground">{text('noPages')}</p>}
       {full ? <p className="text-sm text-muted-foreground">{text('pagesFull', { count: formatCount(maxWebsitePages) })}</p>
         : <form key={form} className="grid min-w-0 gap-3 rounded-md border border-border p-3" onSubmit={(event) => { event.preventDefault(); void addPage(); }}>

@@ -10,6 +10,7 @@ import { setPolicy } from '../../core/csp.js';
 import type { RequestEnvironment } from '../../core/context.js';
 import { normalizeHostname } from '../../core/tenancy.js';
 import { documentReadLimit } from './document-read.js';
+import type { PublicContact } from '../../public/pages/contact.js';
 import { clock as defaultClock } from '../../core/clock.js';
 import { logError } from '../../core/log.js';
 
@@ -154,10 +155,12 @@ export function createWaiverDocumentDelivery(options: {
 export type WaiverDocumentDelivery = ReturnType<typeof createWaiverDocumentDelivery>;
 
 /** Both disk and S3 documents use this response so their security headers are identical. */
-export function createWaiverDocumentDownloadRoute(delivery: () => WaiverDocumentDelivery) {
+export function createWaiverDocumentDownloadRoute(delivery: () => WaiverDocumentDelivery,
+  contactFor?: (gymId: string) => Promise<PublicContact>) {
   return route({ method: 'get', path: documentDownloadPath, permission: { kind: 'public' },
-    middleware: documentReadLimit(true),
-    request: { query: z.strictObject({ token: z.string().max(2048) }) },
+    middleware: documentReadLimit(true, contactFor),
+    // `tablet` marks a shared tablet's frame, for the wording of a retry page.
+    request: { query: z.strictObject({ token: z.string().max(2048), tablet: z.literal('1').optional() }) },
     responses: { 200: { description: 'Waiver template document', content: { 'application/pdf': { schema: z.string().openapi({ format: 'binary' }) } } } },
   }, async ctx => {
     const document = await delivery().read(ctx.get('context').gym.gymId, ctx.req.valid('query').token);

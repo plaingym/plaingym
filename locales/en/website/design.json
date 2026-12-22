@@ -101,6 +101,7 @@
   "previewPageNamed": "Preview the page: {title}",
   "removePageNamed": "Remove the page: {title}",
   "pageUnreadable": "Saved by a newer version of the app, so it can’t be shown here. It still counts toward the page limit.",
+  "pageNoAddress": "Page {number}, without an address",
   "pageUnreadableNoDraft": "A change here starts a draft from your published design. Then you can remove this page.",
   "cssRefusedTitleDraft": "The draft’s stylesheet needs a fix",
   "cssRefusedTitlePublished": "The published stylesheet needs a fix",

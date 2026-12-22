@@ -123,7 +123,8 @@ function linkDocument({ data, state, portalClaim, keepCard, paymentWaiting = fal
     return h('section', { class: panel }, h('h3', { class: 'text-lg font-semibold' }, template.name),
       h('p', null, text('member', { name: member.firstName + ' ' + member.lastName })),
       h('p', { class: 'text-sm text-muted-foreground' }, text('version', { version: template.version })),
-      signed ? null : waiverDocumentView(template, t, documentBase ? documentBase + template.id : undefined, preview, contact),
+      // A shared tablet's frame carries the mark, so a refused document also says to ask at the gym.
+      signed ? null : waiverDocumentView(template, t, documentBase ? documentBase + template.id + (tablet ? '?tablet=1' : '') : undefined, preview, contact),
       signed ? h('p', { class: 'font-semibold' }, text('signed')) : h('form', { 'data-waiver': true, 'data-member': member.id, 'data-template': template.id, 'data-version': template.version, class: 'space-y-4' },
         guardian ? h('p', null, text('guardian')) : null,
         h('label', { for: id + '-kind', class: 'block space-y-1' }, text('signerKind'),

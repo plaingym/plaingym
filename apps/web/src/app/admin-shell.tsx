@@ -116,9 +116,13 @@ export function AdminShell({ state, entries = createRegistries().adminNav.all(),
       release();
     };
   }, [open]);
-  useEffect(() => { if (open) nav.current?.querySelector<HTMLElement>('a')?.focus(); }, [open]);
+  // The current page's link takes the focus, so it is the one in view; a page without a link here starts at the first.
+  useEffect(() => {
+    if (open) (nav.current?.querySelector<HTMLElement>('a[aria-current="page"]') ?? nav.current?.querySelector<HTMLElement>('a'))?.focus();
+  }, [open]);
   // On a short screen the sidebar scrolls, so the current page's link is brought into it without moving the page.
-  // It runs when the page changes and whenever the sidebar first gets a height or changes it (a page opened while it was hidden, a shorter window).
+  // It runs when the page changes and when the sidebar's height leaves 0 (the phone menu opening, a narrow window widened).
+  // Any other height change (a browser toolbar, a resized window) leaves the sidebar where the user scrolled it.
   useEffect(() => {
     const box = nav.current;
     if (!box) return;
@@ -136,10 +140,9 @@ export function AdminShell({ state, entries = createRegistries().adminNav.all(),
     if (typeof ResizeObserver !== 'function') return;
     let height = box.getBoundingClientRect().height;
     const observer = new ResizeObserver(() => {
-      const next = box.getBoundingClientRect().height;
-      if (next === height) return;
+      const next = box.getBoundingClientRect().height, appeared = !height && next > 0;
       height = next;
-      bringIntoView();
+      if (appeared) bringIntoView();
     });
     observer.observe(box);
     return () => observer.disconnect();

@@ -9,7 +9,7 @@ import { route, type RouteRegistration } from '../../core/registry.js';
 import { joinPhone } from '@plaingym/shared/phone-countries';
 import { rateLimit } from '../../core/rate-limit.js';
 import type { RequestEnvironment } from '../../core/context.js';
-import { publicIntakeRefusal } from '../../core/rate-limit-intake.js';
+import { isPublicIntakeRefusal, publicIntakeRefusal } from '../../core/rate-limit-intake.js';
 import { previewOrigin } from '../../areas/waivers/document-delivery.js';
 import { documentReadLimit } from '../../areas/waivers/document-read.js';
 import { setPolicy } from '../../core/csp.js';
@@ -53,10 +53,10 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
   /** The refusal for a full intake; the gym's contact is looked up only then, to word the message with or without it. */
   async function refusal(error: unknown, ctx: Context<RequestEnvironment>) {
     const t = options().t ?? translator;
-    if (!publicIntakeRefusal(error, ctx, '', '')) return undefined;
+    if (!isPublicIntakeRefusal(error)) return undefined;
     // A failed lookup must not replace the refusal: word it as for a gym with no contact.
-    const gym = await options().service.config(ctx.get('context').gym.gymId).then(config => config.data.gym, () => ({}));
-    return publicIntakeRefusal(error, ctx, t('public/pages:' + contactKey('intakeLimited', gym)), t('public/pages:retry'));
+    const contact = await options().service.contact(ctx.get('context').gym.gymId).catch(() => ({}));
+    return publicIntakeRefusal(error, ctx, t('public/pages:' + contactKey('intakeLimited', contact)), t('public/pages:retry'));
   }
   const bounded = bodyLimit({ maxSize: 1024 * 1024, onError: () => { throw new AppError('invalid_request', 'Request too large'); } });
   const json = <T extends z.ZodType>(schema: T) => ({ 200: { description: 'Public page response', content: { 'application/json': { schema } } } });
@@ -69,7 +69,7 @@ export function createPublicRoutes(supplied?: PublicRoutesOptions): readonly Rou
     });
   } });
   const result: RouteRegistration[] = [
-    route({ ...waiverDocumentReadContracts.public, middleware: documentReadLimit(ctx => ctx.req.query('view') === '1'),
+    route({ ...waiverDocumentReadContracts.public, middleware: documentReadLimit(ctx => ctx.req.query('view') === '1', gymId => options().service.contact(gymId)),
       request: { params: waiverDocumentReadContracts.public.params, query: waiverDocumentReadContracts.public.query },
       responses: { ...json(waiverDocumentReadContracts.public.response), 302: { description: 'Open the waiver document' } } }, async ctx => {
       const result = await options().service.document(ctx.get('context').gym.gymId, ctx.req.valid('param').templateId, previewOrigin(ctx));

@@ -21,7 +21,9 @@ say to contact the gym only while it published a phone number or email address; 
 either they say to ask at the gym instead (`contactKey` in `page.ts`, the `…InPerson`
 messages).
 `publicBrandingReader(scope)` is the same read in its own short transaction; the
-signed-link pages use it.
+signed-link pages use it. The trial and drop-in requests' refusal and the document
+retry pages outside `/l/` read only the contact (`publicContactReader` in
+`contact.read.ts`).
 Its footer links `/join`, `/trial`, `/drop-in`, the portal and the source code,
 and `/privates` while the gym has private lessons on (the request's enabled
 modules, passed to `publicLayout` as `privates`).

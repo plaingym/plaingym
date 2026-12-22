@@ -23,7 +23,7 @@ the portal or the admin.
    | Images and fonts | The files that design holds, beside `site.css`. |
    | `pages/*.html` | A copy of each website page with your gym's content, as **Preview the draft** shows it: your extra pages are `pages/p-<address>.html`. |
    | `structure-contract.json` | The class names a stylesheet can rely on. |
-   | `reference/` | The default theme, to read. Don't upload it. |
+   | `reference/` | The default theme and the styles the app adds around yours, to read. Don't upload them. |
 
    The kit holds what your public website shows and your design's own files: no member data and no passwords or keys.
 3. **Ask an AI assistant.** Attach `site.css`, the `pages` folder, `structure-contract.json` and the `reference`

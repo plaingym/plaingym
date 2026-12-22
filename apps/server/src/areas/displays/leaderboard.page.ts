@@ -62,10 +62,18 @@ export const checkinColour = { fill: 'bg-primary', onFill: 'text-primary-foregro
 export const pageRow = 'data-paged-out:sr-only';
 /**
  * A two-column list of rows drops its fixed rows while paged (`data-paged`), so a page's rows stay together. While
- * `data-stacked` it sets two columns that each stack on their own row heights, still reading down.
+ * `data-stacked` it sets two columns that each stack on their own row heights, still reading down; its rows take
+ * `stackedRow`.
  */
 export const pagedColumns = 'lg:data-paged:grid-flow-row lg:data-paged:grid-rows-none lg:data-stacked:block lg:data-stacked:columns-2 '
-  + 'lg:data-stacked:gap-x-2 lg:data-stacked:*:mb-2 lg:data-stacked:*:break-inside-avoid';
+  + 'lg:data-stacked:gap-x-2';
+/**
+ * Keeps a stacked column's rows whole and apart. The classes sit on the row: the public stylesheet's scan reads no `*`,
+ * so a class the list sets on its children is never compiled.
+ */
+export const stackedRow = 'lg:in-data-stacked:mb-2 lg:in-data-stacked:break-inside-avoid';
+/** Marks a `pagedColumns` list, the only kind the page's script tries to stack. */
+export const stackable = 'data-stackable';
 
 // A row's avatar is a little smaller from `lg`, so ten rows fit a TV; so is one on a crowded podium step (`crowded`).
 // A screen shorter than a TV (`data-short-screen`) draws the podium's large ones smaller.

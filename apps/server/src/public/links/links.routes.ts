@@ -112,9 +112,10 @@ export function createLinkRoutes(supplied?: PageRoutesOptions): readonly RouteRe
     await next();
     const { language, formattingLocale } = c.get('context'), status = c.res.status;
     if (language && formattingLocale && (status === 404 || status === 429)) {
-      // The page's wording says to contact the gym only when the gym published a way to.
-      // A failed lookup must not replace the retry page: word it as for a gym with no contact.
-      const gym = await (options().brandingFor ?? publicBranding)(c.get('context').gym.gymId).catch(() => ({}));
+      // The page's wording says to contact the gym only when the gym published a way to, and a shared tablet's says to
+      // ask at the gym, as its page does. A failed lookup must not replace the retry page: word it as for no contact.
+      const gym = c.req.query('tablet') === '1' ? {}
+        : await (options().brandingFor ?? publicBranding)(c.get('context').gym.gymId).catch(() => ({}));
       c.res = withLocale({ language, formattingLocale }, () => documentRetryPage(c, status, undefined, undefined, gym));
     }
   };
@@ -130,7 +131,8 @@ export function createLinkRoutes(supplied?: PageRoutesOptions): readonly RouteRe
     protect(route({ ...waiverDocumentReadContracts.link, middleware: documentReadLimit(),
       request: { params: waiverDocumentReadContracts.link.params }, responses: json(waiverDocumentReadContracts.link.response) }, async c =>
       c.json(await options().service.document(c.get('context'), c.req.valid('param').templateId, previewOrigin(c)), 200))),
-    publicRoute(route({ method: 'get', path: '/l/{token}/documents/{templateId}', permission: { kind: 'public' }, middleware: [readerRetryPage, documentReadLimit(true)],
+    // `readerRetryPage` writes a refused frame again with the contact, so the limit's own page needs no lookup.
+    publicRoute(route({ method: 'get', path: '/l/{token}/documents/{templateId}', permission: { kind: 'public' }, middleware: [readerRetryPage, documentReadLimit(true, async () => ({}))],
       request: { params: z.strictObject({ token: z.string().max(128), templateId: z.uuid() }) }, responses: { 302: { description: 'Open the waiver document' } } }, async c => {
       const context = c.get('context'), params = c.req.valid('param');
       const resolved = await options().links.resolve(context.gym.gymId, params.token);
@@ -139,7 +141,11 @@ export function createLinkRoutes(supplied?: PageRoutesOptions): readonly RouteRe
       if (resolved.status !== 'active') throw new AppError('not_found', 'Document not found');
       try {
         const result = await options().service.document({ ...context, principal: resolved.principal }, params.templateId, previewOrigin(c));
-        return c.redirect(result.data.url, 302);
+        if (c.req.query('tablet') !== '1') return c.redirect(result.data.url, 302);
+        // The download keeps the tablet's mark, for the retry page its own read limit writes.
+        const url = new URL(result.data.url);
+        url.searchParams.set('tablet', '1');
+        return c.redirect(url.href, 302);
       } catch (error) {
         // Only a refusal that shows the retry page needs the reader's language.
         if (error instanceof AppError && (error.code === 'not_found' || error.code === 'rate_limited'))

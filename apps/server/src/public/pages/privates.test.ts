@@ -7,6 +7,7 @@ import { useTestDatabase } from '@plaingym/db/testing/database';
 import { AppError } from '@plaingym/shared';
 import { createApp } from '../../app.js';
 import { authorize } from '../../areas/staff/auth.permissions.js';
+import { createModuleSettings } from '../../areas/settings/module-settings.js';
 import { createWaiversService } from '../../areas/waivers/waivers.js';
 import { createWaiverDocumentDelivery } from '../../areas/waivers/document-delivery.js';
 import { createPrivateCancellation } from '../../areas/privates/cancel.js';
@@ -20,6 +21,7 @@ import { createPublicPrivatesRoutes } from './privates.routes.js';
 import { createPublicIntakeCeiling } from '../../core/rate-limit-intake.js';
 import type { SharedRateLimitStore } from '../../core/rate-limit.js';
 import pagesText from '../../../../../locales/en/public/pages.json' with { type: 'json' };
+import privatesText from '../../../../../locales/en/public/privates.json' with { type: 'json' };
 import portuguesePrivates from '../../../../../locales/pt-BR/public/privates.json' with { type: 'json' };
 import { createLanguageMiddleware, createOwnLanguageReader } from '../../core/language.js';
 import { formatMoney } from '../../core/money.js';
@@ -171,6 +173,17 @@ describe('the page and its open times', () => {
     expect(await response.json()).toMatchObject({ error: { details: { reason: ['members_only'] } } });
     expect(visitorsOf(await f.people())).toEqual([]);
   });
+});
+
+it.each([['the published contact', true], ['no contact', false]] as const)('words a full intake on a lesson booking for %s', async (_, published) => {
+  const f = await publicFixture({ reserveIntake: createPublicIntakeCeiling({ participants: 0 }) });
+  if (published) {
+    const settings = createModuleSettings({ scope: db.forGym }), { revision } = await settings.get(f.gymId, 'website');
+    await settings.save({ gymId: f.gymId, actor: { kind: 'system' } }, 'website', revision, () => ({ value: { phone: '+1 (604) 555-0100' } }));
+  }
+  const reply = await f.book(f.request());
+  expect(reply.status).toBe(429);
+  expect(await reply.json()).toMatchObject({ error: { message: privatesText[published ? 'intakeLimited' : 'intakeLimitedInPerson'], details: { reason: ['intake_ceiling'] } } });
 });
 
 describe('waivers at booking', () => {

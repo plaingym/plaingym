@@ -26,6 +26,7 @@ import { createWebsiteRoutes, createWebsiteSettingsRoutes } from './routes.js';
 import { createWebsiteService } from './service.js';
 import { createDesignService } from './design.service.js';
 import contract from './structure-contract.json' with { type: 'json' };
+import { designGuardCss } from './design.css.js';
 
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-12-14T12:00:00Z');
 const origin = 'https://north.example.test', gymA = uuidv7(), gymB = uuidv7();
@@ -92,7 +93,7 @@ async function kit(gymId = gymA) {
   return unzip(Buffer.from(await response.arrayBuffer()));
 }
 const pages = ['home', 'programs', 'schedule', 'plans', 'coaches', 'contact'].map((page) => `pages/${page}.html`);
-const fixed = ['README.md', 'site.css', 'structure-contract.json', 'reference/default-theme.css', 'reference/gym-colors.css', 'reference/base.css', ...pages];
+const fixed = ['README.md', 'site.css', 'structure-contract.json', 'reference/default-theme.css', 'reference/gym-colors.css', 'reference/base.css', 'reference/guard.css', ...pages];
 
 describe('the design kit', () => {
   it('holds the instructions, a starter stylesheet, the contract, the default theme and each page with the gym\'s content', async () => {
@@ -131,6 +132,9 @@ describe('the design kit', () => {
     const home = files.get('pages/home.html')!.toString();
     expect(home.indexOf('href="../reference/base.css"')).toBeGreaterThan(0);
     expect(home.indexOf('href="../site.css"')).toBeGreaterThan(home.indexOf('href="../reference/base.css"'));
+    // The website's guard loads after the gym's stylesheet, as on the website.
+    expect(home.indexOf('href="../reference/guard.css"')).toBeGreaterThan(home.indexOf('href="../site.css"'));
+    expect(files.get('reference/guard.css')!.toString()).toBe(designGuardCss);
     expect(home).not.toContain('default-theme.css');
     expect(files.get('README.md')!.toString()).toContain('site.css replaces the default theme');
     // The other gym's kit holds none of it.

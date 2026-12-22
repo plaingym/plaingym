@@ -6,7 +6,7 @@
   "insideCss": "site.css: a folha de estilos a editar. É a que o seu rascunho, ou o seu design publicado, usa agora.",
   "insidePages": "pages/: uma cópia de cada página do site com o conteúdo da sua academia, como Visualizar o rascunho a mostra: o HTML do seu rascunho (cabeçalho, rodapé, banner da página inicial) e uma cópia de cada uma das páginas extras dele (p-<nome>.html). Abra-as num navegador para ver suas mudanças. As fotos e o logotipo são carregados do seu site.",
   "insideContract": "structure-contract.json: os nomes de classe em que uma folha de estilos pode confiar, com as páginas em que cada um está e o que ele contém.",
-  "insideReference": "reference/: o tema padrão, só para leitura. Não envie esses arquivos.",
+  "insideReference": "reference/: o tema padrão e os estilos que o app acrescenta em volta dos seus, só para leitura. Não envie esses arquivos.",
   "insideFiles": "As imagens e fontes que você enviou para o design, ao lado de site.css.",
   "promptTitle": "Pedido para colar",
   "promptHelp": "Anexe site.css, a pasta pages, structure-contract.json e a pasta reference, depois cole este pedido e acrescente o que você quer no final.",

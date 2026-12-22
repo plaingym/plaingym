@@ -47,8 +47,9 @@ function detailLine(state: TimerState, phase: TimerPhaseAt, t: Translator): stri
 /** Idle shows the first round's length; every other phase its own seconds left. */
 const shownClock = (state: TimerState, phase: TimerPhaseAt) => clockText(phase.phase === 'idle' ? state.roundSeconds : phase.secondsLeft);
 
-const control = 'inline-flex min-h-14 min-w-28 items-center justify-center rounded-xl px-6 py-3 text-xl font-semibold sm:text-2xl outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50';
-const primaryControl = `${control} bg-primary text-primary-foreground hover:not-disabled:bg-primary/90`;
+const control = 'inline-flex min-h-14 min-w-28 items-center justify-center rounded-xl px-6 py-3 text-xl font-semibold sm:text-2xl outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring disabled:bg-muted disabled:text-muted-foreground';
+// The filled button has no border, so a disabled one keeps its edge with an inset ring.
+const primaryControl = `${control} bg-primary text-primary-foreground hover:not-disabled:bg-primary/90 disabled:ring-1 disabled:ring-inset disabled:ring-border`;
 const secondaryControl = `${control} border border-border bg-background text-foreground hover:not-disabled:bg-muted`;
 const tool = 'inline-flex min-h-11 items-center justify-center rounded-lg border border-border bg-background px-4 py-2 text-lg font-semibold text-foreground hover:bg-muted outline-offset-2 sm:text-2xl focus-visible:outline-2 focus-visible:outline-ring';
 

@@ -198,7 +198,10 @@ errors to the callers that already log them.
 Document URL reads and template downloads have separate 300-per-minute limits per
 client and gym, allowing families sharing a Wi-Fi address to read multiple documents.
 Refused frames and explicit opens show a plain retry page, including `Retry-After`
-on a 429; JSON URL requests keep the API error response. Signed-link pages preview
+on a 429; JSON URL requests keep the API error response. The retry page says to contact
+the gym when it published a phone number or email address, else to ask at the gym; a
+shared tablet's frame (`?tablet=1`, which its redirect to the download keeps) always
+says to ask at the gym. Signed-link pages preview
 only unsigned templates. Uploads have a separate ten-per-minute gym budget, independent of reads and
 the demo's signed-copy budget. Invalid tokens cannot exhaust another client's budget.
 

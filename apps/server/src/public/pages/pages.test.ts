@@ -12,6 +12,7 @@ import { TestClock } from '../../core/clock.js';
 import type { Principal } from '../../core/context.js';
 import { authorize } from '../../areas/staff/auth.permissions.js';
 import { createSettingsService } from '../../areas/settings/settings.js';
+import { createModuleSettings } from '../../areas/settings/module-settings.js';
 import { createWaiversService } from '../../areas/waivers/waivers.js';
 import { createWaiverDocumentDelivery } from '../../areas/waivers/document-delivery.js';
 import { waiverDocumentFixture } from '../../areas/waivers/document.fixture.js';
@@ -133,6 +134,27 @@ describe('core public pages through the production registrations', () => {
       expect(nativeDropIn.status).toBe(429); expect(nativeDropIn.headers.get('retry-after')).toBe('1'); expect(await nativeDropIn.text()).toContain('Wait a moment');
       expect((await f.rows()).members).toHaveLength(2);
     } finally { reset(); }
+  });
+
+  it.each([['the published contact', true], ['no contact', false]] as const)('words a full intake and a refused document frame for %s', async (_, published) => {
+    const f = await fixture(), store = createIntakeRateLimitStore(db.forSystem);
+    if (!published) {
+      const settings = createModuleSettings({ scope: db.forGym }), { revision } = await settings.get(f.gymId, 'website');
+      await settings.save({ gymId: f.gymId, actor: { kind: 'system' } }, 'website', revision, () => ({ value: {} }));
+    }
+    vi.spyOn(store, 'reserve').mockImplementation(async ({ now }) => ({ allowed: false, resetAt: now + 3_600_000, routeKey: 'public.intake.participants' }));
+    const reset = configureSharedRateLimits(store);
+    try {
+      const message = pagesText[published ? 'intakeLimited' : 'intakeLimitedInPerson'];
+      for (const [path, input] of [['/api/public/trial', body()], ['/drop-in/signatures', f.admission()]] as const) {
+        const reply = await f.post(path, input);
+        expect(reply.status, path).toBe(429);
+        expect(await reply.json(), path).toMatchObject({ error: { message, details: { reason: ['intake_ceiling'] } } });
+      }
+    } finally { reset(); }
+    const frame = await f.server.request(`${origin}/api/public/waivers/${uuidv7()}/document?view=1`);
+    expect(frame.status).toBe(404);
+    expect(await frame.text()).toContain(published ? 'contact the gym.' : 'ask at the gym.');
   });
 
   it('cleans expired abandoned admissions through the registered batch job while keeping completed visits', async () => {

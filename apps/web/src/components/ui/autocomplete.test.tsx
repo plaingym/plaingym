@@ -29,7 +29,7 @@ it('filters and selects in one input, supports keyboard selection without submit
   expect((combo as HTMLInputElement).value).toBe('Rivera household'); expect(combo.getAttribute('aria-expanded')).toBe('false');
   await user.click(screen.getByRole('button', { name: 'Save' })); expect(submit).toHaveBeenCalledWith('1');
   await user.clear(combo); await user.type(combo, 'missing'); expect(selected).toHaveBeenLastCalledWith('');
-  expect(screen.getByRole('status').textContent).toContain('No matching households');
+  expect(screen.getByRole('status').textContent).toContain('No matches');
   expect((combo as HTMLInputElement).checkValidity()).toBe(false);
 });
 it('supports pointer selection, arrows, Escape and blur without trapping focus', async () => {
@@ -45,7 +45,8 @@ it('shows the default empty text, or the emptyLabel a caller passes', async () =
   const props = { label: 'Household', query: '', value: '', onQueryChange: () => undefined, onChange: () => undefined, options: [] as { id: string; label: string }[] };
   const view = render(<Autocomplete {...props} />);
   await user.click(screen.getByRole('combobox'));
-  expect(screen.getByRole('status').textContent).toBe('No matching households. Try another name.');
+  // The default is used by searches of households, students and others, so it names no kind of item.
+  expect(screen.getByRole('status').textContent).toBe('No matches. Try another name.');
   view.rerender(<Autocomplete {...props} emptyLabel="Nothing here" />);
   expect(screen.getByRole('status').textContent).toBe('Nothing here');
 });

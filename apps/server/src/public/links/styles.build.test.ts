@@ -43,6 +43,12 @@ describe('public stylesheet sources', () => {
       '.group-data-paused\\:opacity-60', '.tabular-nums']) expect(css).toContain(selector);
   });
 
+  it('compiles the classes that keep the rows of a stacked leaderboard whole and apart', async () => {
+    const css = await stylesheet([fileURLToPath(new URL('../../areas/displays/leaderboard.page.ts', import.meta.url))]);
+    for (const selector of ['.lg\\:data-stacked\\:columns-2', '.lg\\:in-data-stacked\\:mb-2', '.lg\\:in-data-stacked\\:break-inside-avoid'])
+      expect(css).toContain(selector);
+  });
+
   it("compiles the public disclosure's arbitrary variant that hides Safari's own marker", async () => {
     const css = await stylesheet([fileURLToPath(new URL('../pages/page.ts', import.meta.url))]);
     expect(css).toContain('::-webkit-details-marker');

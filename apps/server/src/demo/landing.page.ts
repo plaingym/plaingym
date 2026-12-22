@@ -77,7 +77,7 @@ const bandSecondary = `${buttonControl} gap-2 whitespace-nowrap ${bandRing} bord
 const navLink = `${control} ${ring} px-2 text-center text-sm text-muted-foreground hover:bg-muted hover:text-foreground active:bg-secondary max-lg:leading-tight max-lg:whitespace-normal lg:px-3 dark:text-gray-300 dark:hover:bg-gray-800 dark:hover:text-white dark:active:bg-gray-700`;
 const compactAction = 'max-lg:gap-1 max-lg:px-2 max-lg:leading-tight max-lg:whitespace-normal';
 // Inside a menu panel the ring sits inside the item, so the panel's edge never clips it.
-const menuLink = `flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-1 text-left font-semibold ${motion} -outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50 hover:not-disabled:bg-muted active:not-disabled:bg-secondary dark:hover:not-disabled:bg-gray-800 dark:focus-visible:outline-teal-300 dark:active:not-disabled:bg-gray-700`;
+const menuLink = `flex min-h-11 w-full items-center gap-3 rounded-lg px-3 py-1 text-left font-semibold ${motion} -outline-offset-2 focus-visible:outline-2 focus-visible:outline-ring disabled:bg-muted disabled:text-muted-foreground hover:not-disabled:bg-muted active:not-disabled:bg-secondary dark:hover:not-disabled:bg-gray-800 dark:focus-visible:outline-teal-300 dark:active:not-disabled:bg-gray-700`;
 const footerLink = `inline-flex min-h-11 items-center rounded-sm ${ring} ${motion} text-muted-foreground underline-offset-4 hover:text-foreground hover:underline dark:text-gray-400 dark:hover:text-white`;
 const iconTile = 'inline-flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-secondary text-primary dark:bg-teal-950 dark:text-teal-300';
 const sectionTitle = 'text-3xl font-bold tracking-tight sm:text-4xl';

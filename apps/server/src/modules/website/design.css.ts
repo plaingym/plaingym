@@ -144,8 +144,8 @@ export function checkDesignCss(source: string, assets: ReadonlyMap<string, strin
 /**
  * Loaded before a stylesheet that replaces the default theme: box sizing, no page margin, images that fit their
  * container, and the screen-reader-only text the pages use, which must stay hidden whatever the design. The skip link
- * (`pg-skip-link`) is kept off screen here too, by a rule that outweighs one class: the design kit's pages load this
- * stylesheet but not `designGuardCss`, whose stronger rule covers the website in both modes.
+ * (`pg-skip-link`) is kept off screen here too, by a rule that outweighs one class; `designGuardCss`'s stronger rule,
+ * loaded after every design, covers the website in both modes (the design kit's pages load both).
  */
 const offScreen = 'position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0';
 export const designBaseCss = '*,::before,::after{box-sizing:border-box}body{margin:0}img{max-width:100%;height:auto}'

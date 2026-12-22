@@ -101,6 +101,7 @@
   "previewPageNamed": "Visualizar a página: {title}",
   "removePageNamed": "Remover a página: {title}",
   "pageUnreadable": "Salva por uma versão mais nova do app, por isso não pode ser mostrada aqui. Ela ainda conta no limite de páginas.",
+  "pageNoAddress": "Página {number}, sem endereço",
   "pageUnreadableNoDraft": "Uma alteração aqui começa um rascunho a partir do design publicado. Depois você pode remover esta página.",
   "cssRefusedTitleDraft": "A folha de estilos do rascunho precisa de correção",
   "cssRefusedTitlePublished": "A folha de estilos publicada precisa de correção",

@@ -29,5 +29,5 @@
   "error": "A solicitação falhou. Atualize a lista e tente de novo.",
   "previous": "Página anterior",
   "next": "Próxima página",
-  "pinLimitTitle": "Totens bloqueados por tentativas de PIN (24 h)"
+  "pinLimitTitle": "Totens bloqueados por falhas de nome e PIN (24 h)"
 }

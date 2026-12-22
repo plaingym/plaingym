@@ -25,6 +25,15 @@ describe('the timer screen page', () => {
     expect(html).toContain('>1:30<');
     expect(html).not.toMatch(/data-timer-paused=""[^>]*hidden/);
   });
+  it('gives a disabled run button the muted fill and readable text, not a faded button', () => {
+    const html = timerScreenPage({ gymName: 'Gym', state: state('Rounds'), statePath: '/timer/k/state', runPath: '/display/k/timer', t });
+    const classes = [...html.matchAll(/<button type="button" data-action="[^"]*"[^>]* class="([^"]*)"/g)].map((match) => match[1]!.split(' '));
+    expect(classes.length).toBeGreaterThan(1);
+    for (const names of classes) {
+      expect(names).toEqual(expect.arrayContaining(['disabled:bg-muted', 'disabled:text-muted-foreground']));
+      expect(names).not.toContain('disabled:opacity-50');
+    }
+  });
   it('describes a timer in one line, with the rest only where there is one', () => {
     expect(timerSummary({ rounds: 5, roundSeconds: 300, restSeconds: 60 }, t)).toBe('5 × 5:00, rest 1:00');
     expect(timerSummary({ rounds: 8, roundSeconds: 20, restSeconds: 0 }, t)).toBe('8 × 0:20');

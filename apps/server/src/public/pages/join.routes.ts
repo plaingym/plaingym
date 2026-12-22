@@ -8,7 +8,7 @@ import { route, type RouteRegistration } from '../../core/registry.js';
 import type { RequestEnvironment } from '../../core/context.js';
 import { rateLimit } from '../../core/rate-limit.js';
 import { logError } from '../../core/log.js';
-import { publicIntakeRefusal } from '../../core/rate-limit-intake.js';
+import { isPublicIntakeRefusal, publicIntakeRefusal } from '../../core/rate-limit-intake.js';
 import { setPolicy } from '../../core/csp.js';
 import { readAppCookie, setAppCookie } from '../../core/cookies.js';
 import { contactKey, privatesOn, publicPageDirectives } from './page.js';
@@ -95,7 +95,7 @@ export function createJoinRoutes(supplied?: JoinRouteOptions): readonly RouteReg
   /** The refusal for a full intake; the gym's contact is looked up only then, to word the message with or without it. */
   async function refusal(error: unknown, ctx: Context<RequestEnvironment>) {
     const t = options().t ?? translator;
-    if (!publicIntakeRefusal(error, ctx, '', '')) return undefined;
+    if (!isPublicIntakeRefusal(error)) return undefined;
     // A failed lookup must not replace the refusal: word it as for a gym with no contact.
     const gym = await options().service.branding(gymOf(ctx)).catch(() => ({}));
     return publicIntakeRefusal(error, ctx, t('public/join:' + contactKey('intakeLimited', gym)), t('public/join:retry'));

@@ -30,7 +30,7 @@ it('seeds one draft design with its photo once, publishes nothing, leaves other 
   expect(seeded.draft!.cssBytes).toBeGreaterThan(0);
   const { css } = await service.stylesheet(gymId, 'preview');
   expect(css).toContain(`url(assets/${seeded.draft!.assets[0]!.file})`);
-  expect(seeded.draft!.pages).toEqual([{ slug: 'first-class', title: 'Your first class', bytes: new TextEncoder().encode(samplePage.html).length }]);
+  expect(seeded.draft!.pages).toEqual([{ place: 0, slug: 'first-class', title: 'Your first class', bytes: new TextEncoder().encode(samplePage.html).length }]);
   const files = await uploads.list();
   expect(files).toHaveLength(2);
   for (const file of files) expect(file.key).toMatch(new RegExp(`^${gymId}/website/design/`));

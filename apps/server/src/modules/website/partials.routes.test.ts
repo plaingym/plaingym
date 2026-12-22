@@ -86,6 +86,8 @@ const state = async (response: Response) => { expect(response.status, await resp
 const refusal = async (response: Response) => (await response.json() as { error: { details: Record<string, string[]> } }).error.details;
 const owner = { gymId: gymA, actor: { kind: 'system' as const } };
 const clear = (gymId = gymA) => db.forGym(gymId, (tx) => tx.delete(websiteDesigns));
+/** How a removal names a page the draft holds. */
+const named = (design: WebsiteDesignState, slug: string) => ({ place: design.draft!.pages.find((page) => page.slug === slug)!.place, slug });
 const html = async (response: Response) => { expect(response.status).toBe(200); return response.text(); };
 const header = '<p class="top">{{gym.name}} · <a href="{{links.phone}}">{{gym.phone}}</a></p>';
 const footer = '<p>Visit us at {{gym.address}}</p><div>{{actions}}</div>';
@@ -100,7 +102,7 @@ describe('partials and extra pages', () => {
     design = await state(await send('PUT', '/api/website/design/partials', { revision: design.draft!.revision, name: 'hero', html: hero }));
     design = await state(await send('PUT', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'kids', title: ' Kids program ', html: kidsPage }));
     expect(design.draft!.partials.map((partial) => partial.name)).toEqual(['header', 'footer', 'hero']);
-    expect(design.draft!.pages).toEqual([{ slug: 'kids', title: 'Kids program', bytes: new TextEncoder().encode(kidsPage).length }]);
+    expect(design.draft!.pages).toEqual([{ place: 0, slug: 'kids', title: 'Kids program', bytes: new TextEncoder().encode(kidsPage).length }]);
 
     // The preview fills the placeholders and blocks with gym A's own data, and lists the page in the navigation.
     const preview = await html(await get('/api/website/design/preview?p=kids', app(gymA, staff(gymA))));
@@ -149,10 +151,12 @@ describe('partials and extra pages', () => {
     expect(design.draft!.pages.map((page) => [page.slug, page.title])).toEqual([['kids', 'Kids club'], ['adults', 'Adults']]);
     design = await state(await send('PUT', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'kids', title: 'Kids club', html: '<p>Three</p>' }));
     expect(await html(await get('/api/website/design/preview?p=kids', app(gymA, staff(gymA))))).toContain('<p>Three</p>');
-    design = await state(await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'kids' }));
+    const kids = named(design, 'kids');
+    design = await state(await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, ...kids }));
     expect(design.draft!.pages.map((page) => page.slug)).toEqual(['adults']);
     expect((await get('/api/website/design/preview?p=kids', app(gymA, staff(gymA)))).status).toBe(404);
-    expect((await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'kids' })).status).toBe(404);
+    // Its place holds another page now, which the old name doesn't remove.
+    expect((await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, ...kids })).status).toBe(404);
     design = await designs.savePartial(owner, { revision: design.draft!.revision, name: 'footer', html: '<p>Bye</p>' });
     design = await state(await send('PUT', '/api/website/design/partials', { revision: design.draft!.revision, name: 'footer', html: '  ' }));
     expect(design.draft!.partials).toEqual([]);
@@ -198,7 +202,7 @@ describe('partials and extra pages', () => {
     let design = await designs.savePage(owner, { revision: null, slug: 'kids', title: 'Kids', html: '<p>Kids page</p>' });
     await designs.publish(owner, { revision: design.draft!.revision });
     // The next draft starts from the published design: it drops the kids page and adds another, with a header.
-    design = await designs.removePage(owner, { revision: (await designs.savePartial(owner, { revision: null, name: 'header', html: '<p>New header</p>' })).draft!.revision, slug: 'kids' });
+    design = await designs.removePage(owner, { revision: (await designs.savePartial(owner, { revision: null, name: 'header', html: '<p>New header</p>' })).draft!.revision, place: 0, slug: 'kids' });
     design = await designs.savePage(owner, { revision: design.draft!.revision, slug: 'adults', title: 'Adults', html: '<p>Adults page</p>' });
     design = await designs.publish(owner, { revision: design.draft!.revision });
     expect((await get('/p/kids')).status).toBe(404);
@@ -226,7 +230,7 @@ describe('partials and extra pages', () => {
     design = await designs.savePartial(owner, { revision: design.draft!.revision, name: 'header', html: '<p>Header</p>' });
     design = await designs.savePage(owner, { revision: design.draft!.revision, slug: 'kids', title: 'Kids classes', html: '<p>Kids again</p>' });
     design = await designs.savePage(owner, { revision: design.draft!.revision, slug: 'teens', title: 'Teens', html: '<p>Teens page</p>' });
-    design = await designs.removePage(owner, { revision: design.draft!.revision, slug: 'teens' });
+    design = await designs.removePage(owner, { revision: design.draft!.revision, ...named(design, 'teens') });
     design = await designs.savePartial(owner, { revision: design.draft!.revision, name: 'hero', html: '' });
     expect(design.draft!.partials.map((part) => part.name)).toEqual(['header']);
     expect(design.draft!.pages.map((page) => [page.slug, page.title])).toEqual([['kids', 'Kids classes']]);
@@ -271,8 +275,9 @@ describe('moving a page', () => {
     expect(order(design)).toEqual(['kids', 'adults', 'teens']);
     design = await state(await move(design.draft!.revision, 'kids', 'down'));
     expect(order(design)).toEqual(['adults', 'kids', 'teens']);
-    // The pages themselves are unchanged.
-    expect([...design.draft!.pages].sort((a, b) => a.slug.localeCompare(b.slug))).toEqual([...before].sort((a, b) => a.slug.localeCompare(b.slug)));
+    // The pages themselves are unchanged; only their places in the stored list are.
+    const unplaced = (pages: typeof before) => pages.map(({ slug, title, bytes }) => ({ slug, title, bytes })).sort((a, b) => a.slug.localeCompare(b.slug));
+    expect(unplaced(design.draft!.pages)).toEqual(unplaced(before));
     const preview = menu(await html(await get('/api/website/design/preview?p=kids', app(gymA, staff(gymA))))
       .then((text) => text.replaceAll('/api/website/design/preview?p=', '/p/')));
     expect(preview.slice(0, 3)).toEqual(['adults', 'kids', 'teens']);
@@ -310,7 +315,7 @@ describe('moving a page', () => {
     expect((await stored()).pages[1]).toEqual(unreadable);
   });
 
-  it('lists a stored page it can\'t read, removes it by slug, and then saves a new page', async () => {
+  it('lists a stored page it can\'t read, removes it by place and slug, and then saves a new page', async () => {
     await clear(); await clear(gymB);
     const first = await designs.savePage(owner, { revision: null, slug: 'kids', title: 'Kids', html: '<p>One</p>' });
     await designs.publish(owner, { revision: first.draft!.revision });
@@ -323,25 +328,49 @@ describe('moving a page', () => {
     let design = await designs.savePage(owner, { revision: null, slug: 'p1', title: 'P1', html: '<p>1</p>' });
     for (let at = 2; at <= 8; at += 1) design = await designs.savePage(owner, { revision: design.draft!.revision, slug: 'p' + at, title: 'P' + at, html: '<p>x</p>' });
     expect(design.draft!.pages).toHaveLength(9);
-    expect(design.draft!.unreadablePages).toEqual(['future']);
-    expect(design.published!.unreadablePages).toEqual(['future']);
+    const future = { place: 1, slug: 'future' };
+    expect(design.draft!.unreadablePages).toEqual([future]);
+    expect(design.published!.unreadablePages).toEqual([future]);
     // Ten stored pages, nine readable: a new page is over the limit until the unreadable one goes.
     await expect(designs.savePage(owner, { revision: design.draft!.revision, slug: 'p9', title: 'P9', html: '<p>x</p>' }))
       .rejects.toMatchObject({ details: { page: ['count'] } });
     design = await designs.state(gymA);
     // Another gym's staff can't remove it, and gym B reads no such page.
-    expect((await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'future' }, app(gymB, staff(gymB)))).status).toBe(409);
+    expect((await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, ...future }, app(gymB, staff(gymB)))).status).toBe(409);
     expect((await designs.state(gymB)).draft).toBeNull();
     // A stale revision is a conflict; the right one removes the entry and only from the draft.
-    expect((await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision - 1, slug: 'future' })).status).toBe(409);
-    expect((await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'missing' })).status).toBe(404);
-    design = await state(await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'future' }));
+    expect((await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision - 1, ...future })).status).toBe(409);
+    expect((await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, place: 1, slug: 'missing' })).status).toBe(404);
+    expect((await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, place: 99, slug: 'future' })).status).toBe(404);
+    design = await state(await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, ...future }));
     expect(design.draft!.unreadablePages).toBeUndefined();
     expect(design.draft!.pages.map((page) => page.slug)).toEqual(['kids', ...Array.from({ length: 8 }, (_, at) => 'p' + (at + 1))]);
-    expect(design.published!.unreadablePages).toEqual(['future']);
+    expect(design.published!.unreadablePages).toEqual([future]);
     expect(design.published!.pages.map((page) => page.slug)).toEqual(['kids']);
     design = await designs.savePage(owner, { revision: design.draft!.revision, slug: 'p9', title: 'P9', html: '<p>x</p>' });
     expect(design.draft!.pages).toHaveLength(10);
+  });
+
+  it('removes only the named entry: one of two with a slug, one with an overlong slug, and one without', async () => {
+    await clear();
+    await designs.savePage(owner, { revision: null, slug: 'kids', title: 'Kids', html: '<p>Kids page</p>' });
+    const kids = { slug: 'kids', title: 'Kids', html: '<p>Kids page</p>' }, newer = { ...kids, title: 'x'.repeat(500) };
+    const long = { ...newer, slug: 'y'.repeat(300) }, nameless = { title: 'Newer', html: '<p>Newer</p>' };
+    await db.forGym(gymA, (tx) => tx.update(websiteDesigns).set({ parts: { pages: [newer, kids, long, nameless] } }).where(eq(websiteDesigns.status, 'draft')));
+    const stored = async () => (await db.forGym(gymA, (tx) => tx.select({ parts: websiteDesigns.parts }).from(websiteDesigns)))[0]!.parts;
+    let design = await designs.state(gymA);
+    expect(design.draft!.pages.map((page) => [page.place, page.slug])).toEqual([[1, 'kids']]);
+    expect(design.draft!.unreadablePages).toEqual([{ place: 0, slug: 'kids' }, { place: 2, slug: 'y'.repeat(200) }, { place: 3, slug: null }]);
+    const remove = async (entry: { place: number; slug: string | null }) =>
+      state(await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, ...entry }));
+    // The unreadable page goes; the readable one with its slug stays.
+    design = await remove(design.draft!.unreadablePages![0]!);
+    expect(await stored()).toEqual({ pages: [kids, long, nameless] });
+    design = await remove(design.draft!.unreadablePages![1]!);
+    expect(await stored()).toEqual({ pages: [kids, long] });
+    design = await remove(design.draft!.unreadablePages![0]!);
+    expect(await stored()).toEqual({ pages: [kids] });
+    expect(design.draft!.unreadablePages).toBeUndefined();
   });
 
   it('never moves another gym\'s pages', async () => {
@@ -366,7 +395,7 @@ describe('isolation', () => {
     const preview = await html(await get('/api/website/design/preview', app(gymB, staff(gymB))));
     expect(preview).not.toContain('North'); expect(preview).not.toContain('/p/kids');
     // Gym B's staff can't change gym A's draft from gym B's host: a revision there names no draft of theirs.
-    expect((await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'kids' }, app(gymB, staff(gymB)))).status).toBe(409);
+    expect((await send('DELETE', '/api/website/design/pages', { revision: design.draft!.revision, ...named(design, 'kids') }, app(gymB, staff(gymB)))).status).toBe(409);
     // A session from another gym is refused on gym A's host.
     expect([403, 404]).toContain((await send('PUT', '/api/website/design/pages', { revision: design.draft!.revision, slug: 'kids', title: 'Taken' },
       app(gymA, staff(gymA, 'owner', gymB)))).status);

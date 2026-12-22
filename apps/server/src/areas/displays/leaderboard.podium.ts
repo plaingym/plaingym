@@ -2,7 +2,7 @@
 import { jsx as h } from 'hono/jsx';
 import type { Translator } from '@plaingym/shared';
 import type { LeaderboardEntry } from './leaderboard.js';
-import { avatar, boardText, checkinColour, checkinsText, emptyBoard, entryName, pagedColumns, pageRow, placesText, type BoardRenderer }
+import { avatar, boardText, checkinColour, checkinsText, emptyBoard, entryName, pagedColumns, pageRow, placesText, stackable, stackedRow, type BoardRenderer }
   from './leaderboard.page.js';
 
 /** The three steps by place. Gold, silver and bronze are the only colours besides the check-in colour, and only here. */
@@ -30,9 +30,11 @@ const standings = {
 } as const;
 type Standing = { readonly [Key in keyof (typeof standings)['roomy']]: (typeof standings)[keyof typeof standings][Key] };
 
+/** A capital's room, other than `M`'s and `W`'s: the one weight a name's first letter is let off. */
+const capitalWeight = 1.3;
 /** How much room a letter takes against a plain lowercase one: `M` and `W` most, then `m`, `w` and the other capitals. */
 const letterWeight = (letter: string) => (wideScript.test(letter) ? 2 : letter === 'M' || letter === 'W' ? 1.7
-  : letter === 'm' || letter === 'w' ? 1.4 : letter !== letter.toLowerCase() ? 1.3 : 1);
+  : letter === 'm' || letter === 'w' ? 1.4 : letter !== letter.toLowerCase() ? capitalWeight : 1);
 /** East Asian wide characters (CJK, kana, Hangul, full-width forms): each is about two plain letters wide. */
 const wideScript = /[\u1100-\u115f\u2e80-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{20000}-\u{3fffd}]/u;
 /** The most room a name takes before it counts as long: eleven plain lowercase letters. */
@@ -48,7 +50,7 @@ export function isLongName(firstName: string): boolean {
   const letters = [...firstName];
   // A plain capital first letter counts as plain: most names start with one, which the limit already allows for.
   // A lowercase, M or W start weighs as it is. Wide characters are left out of the short-name guard.
-  const room = letters.reduce((sum, letter, index) => sum + (index === 0 && letterWeight(letter) === 1.3 ? 1 : letterWeight(letter)), 0);
+  const room = letters.reduce((sum, letter, index) => sum + (index === 0 && letterWeight(letter) === capitalWeight ? 1 : letterWeight(letter)), 0);
   return (letters.length > shortName || letters.some((letter) => wideScript.test(letter))) && room > roomLimit;
 }
 const long = (entry: LeaderboardEntry) => isLongName(entry.firstName);
@@ -103,9 +105,9 @@ const bar = (count: number, leader: number) =>
  */
 function bars(t: Translator, entries: readonly LeaderboardEntry[], leader: number) {
   return h('ol', { class: `m-0 grid list-none grid-cols-1 gap-2 p-0 sm:gap-3 lg:grid-flow-col lg:grid-cols-2 lg:gap-2 ${pagedColumns} `
-    + barRows[Math.ceil(entries.length / 2) - 1], 'data-bars': '', 'data-page-rows': '' },
+    + barRows[Math.ceil(entries.length / 2) - 1], 'data-bars': '', 'data-page-rows': '', [stackable]: '' },
   ...entries.map((entry, index) => h('li', { key: String(index), 'data-place': String(entry.place),
-    class: 'flex min-w-0 items-center gap-3 rounded-xl border border-border bg-card px-3 py-2 text-card-foreground sm:px-4 sm:py-3 lg:py-1.5 ' + pageRow },
+    class: 'flex min-w-0 items-center gap-3 rounded-xl border border-border bg-card px-3 py-2 text-card-foreground sm:px-4 sm:py-3 lg:py-1.5 ' + pageRow + ' ' + stackedRow },
   h('span', { class: 'w-9 shrink-0 text-xl font-bold tabular-nums sm:w-12 sm:text-3xl' }, boardText(t, 'place', { place: entry.place })),
   avatar(entry),
   h('span', { class: 'flex min-w-0 flex-1 flex-col gap-1' },

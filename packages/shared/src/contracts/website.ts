@@ -66,7 +66,9 @@ export const websitePageSlugSchema = z.string().min(1).max(40).regex(/^[a-z0-9]+
 /** The page's name in the navigation and its heading. */
 export const websitePageTitleSchema = z.string().trim().min(1).max(40);
 export const websiteDesignPartialSchema = z.strictObject({ name: z.enum(websitePartialNames), bytes: z.number().int().nonnegative() });
-export const websiteDesignPageSchema = z.strictObject({ slug: z.string(), title: z.string(), bytes: z.number().int().nonnegative() });
+/** A stored page's place in the design's stored list, which also holds pages this release can't read. */
+const storedPagePlace = z.number().int().nonnegative();
+export const websiteDesignPageSchema = z.strictObject({ place: storedPagePlace, slug: z.string(), title: z.string(), bytes: z.number().int().nonnegative() });
 /** Why the stylesheet check refuses a stylesheet: it doesn't parse, is too large, imports one, names a file that isn't an asset, uses a script hook, writes an escape, or closes a style element. */
 export const websiteDesignCssRefusals = ['parse', 'too_large', 'import', 'url', 'script', 'escape', 'style_end'] as const;
 export type WebsiteDesignCssRefusal = (typeof websiteDesignCssRefusals)[number];
@@ -77,8 +79,11 @@ export const websiteDesignSchema = z.strictObject({
   assets: z.array(websiteDesignAssetSchema), publishedAt: z.string().nullable(),
   /** The design's HTML partials and extra pages, in navigation order; their HTML stays on the server. */
   partials: z.array(websiteDesignPartialSchema), pages: z.array(websiteDesignPageSchema),
-  /** The slugs of stored pages this release can't read (written by a newer release); they count toward the page limit and can only be removed. Absent when there are none. */
-  unreadablePages: z.array(z.string()).optional(),
+  /**
+   * The stored pages this release can't read (written by a newer release); they count toward the page limit and can only
+   * be removed. `slug` is its first 200 characters, or null for an entry without one. Absent when there are none.
+   */
+  unreadablePages: z.array(z.strictObject({ place: storedPagePlace, slug: z.string().nullable() })).optional(),
   /** Why today's stylesheet check refuses the stored stylesheet, which the website then can't serve; absent when it passes or there is none. */
   cssRefusal: z.strictObject({ reason: z.enum(websiteDesignCssRefusals), line: z.number().int().positive().optional() }).optional(),
 });
@@ -128,8 +133,13 @@ export const saveWebsiteDesignPageRequestSchema = z.strictObject({
   ...draftRevision, slug: websitePageSlugSchema, title: websitePageTitleSchema, html: z.string().min(1).max(maxWebsitePageBytes).optional(),
 });
 export type SaveWebsiteDesignPageRequest = z.infer<typeof saveWebsiteDesignPageRequestSchema>;
-/** The slug of any stored page, also one a newer release wrote that this release's slug rule wouldn't accept. */
-export const removeWebsiteDesignPageRequestSchema = z.strictObject({ revision: revisionSchema, slug: z.string().min(1).max(200) });
+/**
+ * One stored page, by its place in the stored list and its slug as `pages` or `unreadablePages` gives them: also one a
+ * newer release wrote that this release's slug rule wouldn't accept, or one without a slug (null). Only that entry goes.
+ */
+export const removeWebsiteDesignPageRequestSchema = z.strictObject({
+  revision: revisionSchema, place: storedPagePlace, slug: z.string().min(1).max(200).nullable(),
+});
 /** Moves an extra page one place up or down the navigation; the draft changes, nothing else about the page does. */
 export const moveWebsiteDesignPageRequestSchema = z.strictObject({ ...draftRevision, slug: websitePageSlugSchema, direction: z.enum(['up', 'down']) });
 export const websiteDesignRevisionRequestSchema = z.strictObject({ revision: revisionSchema });

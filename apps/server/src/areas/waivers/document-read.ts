@@ -9,6 +9,7 @@ import { buildLabel, buildLabelItem } from '../health/build-label.js';
 import { createContextTranslator } from '../../core/language.js';
 import { currentLanguage } from '../../core/context-locale.js';
 import { hasPublicContact, type PublicContact } from '../../public/pages/contact.js';
+import { publicContactReader } from '../../public/pages/contact.read.js';
 
 export const documentReadBudget = 300;
 const t = createContextTranslator();
@@ -29,17 +30,28 @@ export function documentRetryPage(ctx: Context<RequestEnvironment>, status: 429 
       jsx('p', null, text((status === 429 ? 'documentRetryBody' : 'documentUnavailableBody') + (hasPublicContact(contact) ? '' : 'InPerson'))),
       jsx('footer', { class: 'flex flex-wrap gap-x-4' }, jsx('a', { href: '/source', target: '_blank', rel: 'noopener noreferrer', class: 'inline-flex min-h-11 items-center underline' }, text('documentSource')), buildLabelItem(undefined, buildLabel(undefined, undefined, translate)))))).toString(), status);
 }
-/** Frames and explicit opens share a larger, per-client read budget suitable for a gym's Wi-Fi. */
-export function documentReadLimit(html: boolean | ((ctx: Context<RequestEnvironment>) => boolean) = false): MiddlewareHandler<RequestEnvironment> {
+/**
+ * Frames and explicit opens share a larger, per-client read budget suitable for a gym's Wi-Fi. A retry page says to
+ * contact the gym when `contactFor` finds a published contact; a shared tablet's (`?tablet=1`) says to ask at the gym,
+ * as its page does.
+ */
+export function documentReadLimit(html: boolean | ((ctx: Context<RequestEnvironment>) => boolean) = false,
+  contactFor: (gymId: string) => Promise<PublicContact> = publicContactReader()): MiddlewareHandler<RequestEnvironment> {
   const limit = rateLimit({ limit: documentReadBudget, windowMs: 60_000 });
+  async function retryPage(ctx: Context<RequestEnvironment>, status: 429 | 404) {
+    // A failed lookup must not replace the retry page: word it as for a gym with no contact.
+    const contact = ctx.req.query('tablet') === '1' ? {}
+      : await Promise.resolve().then(() => contactFor(ctx.get('context').gym.gymId)).catch(() => ({}));
+    return documentRetryPage(ctx, status, undefined, undefined, contact);
+  }
   return async (ctx, next) => {
     const page = typeof html === 'function' ? html(ctx) : html;
     try { await limit(ctx, async () => {}); }
     catch (error) {
-      if (page && error instanceof AppError && error.code === 'rate_limited') return documentRetryPage(ctx, 429);
+      if (page && error instanceof AppError && error.code === 'rate_limited') return retryPage(ctx, 429);
       throw error;
     }
     await next();
-    if (page && (ctx.res.status === 429 || ctx.res.status === 404)) ctx.res = documentRetryPage(ctx, ctx.res.status);
+    if (page && (ctx.res.status === 429 || ctx.res.status === 404)) ctx.res = await retryPage(ctx, ctx.res.status);
   };
 }
