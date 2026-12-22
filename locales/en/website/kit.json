@@ -19,7 +19,7 @@
   "promptLimits": "One file of at most 200 KB. No @import, no addresses on other sites and no web fonts from elsewhere. url() may only name the image and font files beside site.css, by file name, such as url(hero.jpg).",
   "promptContrast": "Keep text contrast at least 4.5 to 1 (3 to 1 for large text), links and buttons in every state included.",
   "promptPhone": "Design for a phone 360 px wide first, then wider screens: no sideways scrolling, text readable without zooming, and buttons and menu links at least 44 px tall.",
-  "promptSource": "Keep the footer’s Source code link visible and readable.",
+  "promptSource": "Leave the Source code link to the app, which shows it in its own strip at the end of the page, and don’t name the cascade layer pg-source-guard.",
   "promptWish": "The look I want: …",
   "publishTitle": "Put it on your website",
   "publishFiles": "In the admin, open Settings → Website design and upload any new images or fonts first: a stylesheet that names a file you haven’t uploaded is refused.",

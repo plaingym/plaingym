@@ -111,8 +111,9 @@
     { "hook": "pg-footer-contact", "pages": "all", "contains": "The footer's gym name, address, phone and email" },
     { "hook": "pg-footer-name", "pages": "all", "contains": "The gym's name in the footer" },
     { "hook": "pg-footer-address", "pages": "all", "contains": "One line of the address in the footer" },
-    { "hook": "pg-footer-links", "pages": "all", "contains": "The footer's `nav`: the public page, portal and source links and the version" },
+    { "hook": "pg-footer-links", "pages": "all", "contains": "The footer's `nav`: the public page and portal links, the version, and on a page without a design's stylesheet the Source code link" },
     { "hook": "pg-version", "pages": "all", "contains": "The footer item with the app's version" },
-    { "hook": "pg-language", "pages": "all", "contains": "The language switcher, while the gym has it on" }
+    { "hook": "pg-language", "pages": "all", "contains": "The language switcher, while the gym has it on" },
+    { "hook": "pg-source", "pages": "all", "contains": "The strip after the footer with the Source code link, on a page with a design's stylesheet; the app styles it and a stylesheet can't" }
   ]
 }

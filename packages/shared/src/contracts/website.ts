@@ -69,8 +69,8 @@ export const websiteDesignPartialSchema = z.strictObject({ name: z.enum(websiteP
 /** A stored page's place in the design's stored list, which also holds pages this release can't read. */
 const storedPagePlace = z.number().int().nonnegative();
 export const websiteDesignPageSchema = z.strictObject({ place: storedPagePlace, slug: z.string(), title: z.string(), bytes: z.number().int().nonnegative() });
-/** Why the stylesheet check refuses a stylesheet: it doesn't parse, is too large, imports one, names a file that isn't an asset, uses a script hook, writes an escape, or closes a style element. */
-export const websiteDesignCssRefusals = ['parse', 'too_large', 'import', 'url', 'script', 'escape', 'style_end'] as const;
+/** Why the stylesheet check refuses a stylesheet: it doesn't parse, is too large, imports one, names a file that isn't an asset, uses a script hook, writes an escape, closes a style element, or names the app's own cascade layer. */
+export const websiteDesignCssRefusals = ['parse', 'too_large', 'import', 'url', 'script', 'escape', 'style_end', 'layer'] as const;
 export type WebsiteDesignCssRefusal = (typeof websiteDesignCssRefusals)[number];
 export const websiteDesignSchema = z.strictObject({
   id: idSchema, status: z.enum(websiteDesignStatuses), mode: z.enum(websiteDesignModes), revision: revisionSchema,

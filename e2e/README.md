@@ -45,8 +45,10 @@ entries in the Windows task switcher if it is killed.
 
 After its specs, shard 1 also installs the workspace and runs the public pages' three browser
 checks (`apps/server/src/public/pages/README.md`) and the `mobile-check.mjs` of the campaigns,
-leads, reports and waivers screens (`apps/web/src/features/`). They aren't Playwright tests: a
-failure shows in that step's log, not in the merged report.
+leads, reports and waivers screens (`apps/web/src/features/`). Its next step installs Firefox
+and WebKit too and runs the website's `source-link.browser-check.mjs`, which tries to hide the
+Source code link with design stylesheets (`apps/server/src/modules/website/README.md`). They
+aren't Playwright tests: a failure shows in its step's log, not in the merged report.
 
 Each shard uploads `e2e-shard-N`, containing its blob report, traces, screenshots,
 and `containers.log` (also on success). After all shards finish, including a failed

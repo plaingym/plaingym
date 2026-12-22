@@ -55,6 +55,9 @@ describe('the website design section', () => {
     expect(await screen.findByText('Stylesheet saved to the draft.')).toBeTruthy();
     expect(screen.getByText('Stylesheet: 2 KB')).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Preview the draft' }).getAttribute('href')).toBe('/api/website/design/preview');
+    serve((_path, method) => method === 'PUT' ? refuse(400, { css: ['layer'], line: ['2'], detail: ['pg-source-guard'] }) : undefined);
+    await userEvent.upload(screen.getByLabelText('Replace the stylesheet (.css)'), new File(['@layer pg-source-guard;'], 'site.css', { type: 'text/css' }));
+    expect(await screen.findByText('The stylesheet names the cascade layer pg-source-guard, which the app keeps for the Source code link. (line 2)')).toBeTruthy();
   });
 
   it('refuses a file name the server would refuse before uploading it, and sends a good one to the draft', async () => {

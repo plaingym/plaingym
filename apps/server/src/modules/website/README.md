@@ -33,7 +33,8 @@ so a program added in the admin cannot widen the phone layout.
 Supporting routes: `/website/theme.css` (the brand color, validated
 as `#rrggbb` before it reaches CSS, and its light tint, with black or white text chosen for contrast;
 the pages link it as `?v=<color content hash>`, and a request whose `v` matches is cached
-as immutable, any other revalidates),
+as immutable, any other revalidates), `/website/source-link.css` (the app's own
+[guard of the Source code link](#the-source-code-link), cached the same way by the hash of its rules),
 `/website/photos/{photoId}` and `/website/coaches/{staffProfileId}/photo` (streamed
 from the gym's uploads; a coach photo only while the profile is public), and for
 search engines `/sitemap.xml`, `/robots.txt`, canonical links, a description and
@@ -167,9 +168,10 @@ which element carries a hook, so check that by hand when you move markup.
 | `pg-footer-contact` | all | The footer's gym name, address, phone and email |
 | `pg-footer-name` | all | The gym's name in the footer |
 | `pg-footer-address` | all | One line of the address in the footer |
-| `pg-footer-links` | all | The footer's `nav`: the public page, portal and source links and the version |
+| `pg-footer-links` | all | The footer's `nav`: the public page and portal links, the version, and on a page without a design's stylesheet the Source code link |
 | `pg-version` | all | The footer item with the app's version |
 | `pg-language` | all | The language switcher, while the gym has it on |
+| `pg-source` | all | The strip after the footer with the Source code link, on a page with a design's stylesheet; the app styles it and a stylesheet can't |
 
 ## Security
 
@@ -189,7 +191,8 @@ which element carries a hook, so check that by hand when you move markup.
 * **Customization API** (`settings.manage`: owners and admins): `GET` and `PUT
   /api/website` (text, colors, photo order and descriptions; a photo left out is
   removed), `POST /api/website/photos`, `GET /api/website/photos/{photoId}`
-  (private preview, `no-store`), `GET /api/website/theme.css` (the brand colors for the
+  (private preview, `no-store`), `GET /api/website/theme.css` and
+  `GET /api/website/source-link.css` (the brand colors and the Source code link's guard for the
   draft preview, `no-store`), `POST` and `DELETE /api/website/logo`. A
   staff session bound to another gym answers 404. These routes are registered
   through the module's `settingsRoutes`, outside the module toggle. Previews use
@@ -260,28 +263,61 @@ a small base reset), its CSS's storage key, SHA-256 and size, its assets (name, 
 name (`@namespace`'s `url()` only names a namespace and is kept), an image function (`image-set()`,
 `image()`, `cross-fade()`) holding, at any depth, a string other than a `type()`'s, unparsed text, or
 `var()`, `env()`, `attr()`, `if()`, `inherit()` or a custom function (`--name()`) (refused even when it would load nothing), `expression()`, `behavior`,
-`-moz-binding`, `element()`, escapes in names, text that doesn't parse, `</style` anywhere, and anything
+`-moz-binding`, `element()`, escapes in names, the app's own cascade layer `pg-source-guard` in any `@layer`
+(nested or dotted), text that doesn't parse, `</style` anywhere, and anything
 over the size limit. A refused upload stores nothing. The served CSS is generated from the parsed tree
 with each `url()` rewritten to `assets/<sha-256 prefix>.<ext>`, a relative address, and checked once
 more before it leaves: no `@import` or `</style` in its text, and, parsed again, the same checks pass
 and every `url()` outside `@namespace` names an asset's file (text in a string isn't an address). These
 refusals carry a detail but no line. After every design the app appends
-`designGuardCss`, which keeps the footer displayed and the elements around the Source code link (`/source`)
-and the link itself displayed, visible and opaque: its selectors weigh two IDs, so a design's rules,
-`!important` ones too, can't change those properties there unless written to outweigh that on purpose. It
-covers only those properties, and the footer's own `visibility` and `opacity` aren't among them: a design can
-still hide the link in other ways (the footer's own visibility or opacity, an ancestor, its size, position,
-colour, or another element over it). That is by decision: the app always renders the link and keeps this
-guard, and hiding the link on purpose with a gym's own CSS is that gym's choice and responsibility. The
-same stylesheet holds one more rule, for both modes: the skip link (`pg-skip-link`) stays off screen
+`designGuardCss`, one rule for both modes. The skip link (`pg-skip-link`) stays off screen
 until it has keyboard focus, by a selector of one ID's weight, so a design's own link rules
 (`.pg-page a{position:static}`) can't show it on every page.
 
 A design that replaces the theme gets a small base reset (`designBaseCss`)
-before it, which keeps screen-reader-only text hidden, keeps the skip link off screen until it has focus (for the
-design kit's pages, which load this reset but not the guard) and gives the focused link its block layout.
+before it, which keeps screen-reader-only text hidden, keeps the skip link off screen until it has focus and
+gives the focused link its block layout.
 The version a page links hashes the mode, the stylesheet, the assets and
 `designFrameVersion`, which changes whenever this CSS around a design does.
+
+### The Source code link
+
+A page that links a design's stylesheet ends with a strip of its own, `body`'s last element (`pg-source`),
+holding the Source code link (`/source`) in place of the footer's. Pages without one keep the link in the footer.
+Its guard, `sourceGuardCss`, is served at `/website/source-link.css` (`/api/website/source-link.css` for the
+preview, `reference/source-link.css` in the design kit) and linked **before** the default theme and the design.
+It is one cascade layer, `pg-source-guard`, so that layer is the page's first: `!important` there outranks
+`!important` in every later layer and outside layers, whatever the selector's weight. The check refuses the
+layer's name in a design. The layer:
+
+* resets every property on the strip, its link and their pseudo-elements, gives them their look, and draws the
+  strip above everything else;
+* keeps the strip and its link sticky, so a design that would put them above or beside the screen (negative
+  margins, a reversed or sideways `body`) leaves them at that edge, where the link may show as the page opens
+  rather than at its end;
+* keeps `html` and `body` from cutting the strip off or disabling it (vertical overflow, containment,
+  `content-visibility`, offsets, `position`, clipping, masks, `interactivity`, `zoom`, `z-index`,
+  `transform-style`, `writing-mode`, `columns` on `html`, both at least a screen tall and `body` at least 200 px
+  wide);
+* draws `::before` and `::after` of `html` and `body` behind the page (those of `html` with `position: fixed`, so
+  that it applies to them), and hides `head` and the scroll buttons and scroll markers of `html` and `body`, so a
+  design can't lay one over the link;
+* ends every animation of a page transition (`@view-transition`, drawn over the page) half a second in;
+* keeps the open phone menu (`pg-menu-panel`) no taller than the screen below the header and above the strip, or
+  half the screen if that is more, and scrolls it inside itself, so the strip doesn't cover its last entries on a
+  short page. This one rule isn't `!important`, so in the first layer it gives way to any rule of a design. A menu
+  in the page's flow (a design that replaces the theme) or placed over the whole screen has no limit.
+
+The design keeps their `display`, `opacity`, margins, padding, transforms and horizontal overflow, so CSS that
+makes the whole page invisible or untouchable (`touch-action`), leaves it no room (a `::-webkit-scrollbar` as wide
+as the screen), or moves `body` or the room inside it off screen (even if it moves the content back), still hides
+the strip. Keeping the link visible stays the gym's responsibility.
+
+`source-link.browser-check.mjs` tries to hide the link with design stylesheets in Chromium, Firefox and WebKit,
+and fails unless it stays on screen with readable text. Each attempt must also hide the link from a control: a
+strip that looks the same, without `!important` and without what keeps it in view and on top. The check also opens
+a long phone menu on a short page, in both orientations, also placed over the whole screen by a design. The
+End-to-end workflow runs it.
 
 `design.service.ts` changes the draft under a row lock and its revision (a stale one answers 409):
 saving the CSS or mode, adding or removing an asset (one a saved CSS names can't be removed),
@@ -303,7 +339,8 @@ carries them for the draft as `warnings`.
 `design.kit.ts` builds the **design kit** (`GET /api/website/design/kit`, a zip): instructions with a prompt
 in the admin's language, `site.css` (the draft's, else the published one's, as uploaded) with that design's
 files beside it, `structure-contract.json`, the default theme and the app's own rules around a design under
-`reference/` (`guard.css` is what the website adds after every design), and each website page as
+`reference/` (`guard.css` is what the website adds after every design, `source-link.css` what it links before the
+theme and the design), and each website page as
 the draft preview shows it, linking those files: each built-in page as `pages/<page>.html` and each of the
 design's [extra pages](#html) as `pages/p-<slug>.html`, with the draft's header, footer and banner HTML (the
 published design's without a draft). Links between the pages, the menu's included, lead to the other copies;

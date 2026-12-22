@@ -9,6 +9,7 @@ import { currentFormattingLocale, currentLanguage } from '../../core/context-loc
 import { languageSwitcher, type LanguageChoice } from '../../public/language.page.js';
 import type { Site, SiteClass, SitePlan, SiteSession } from './service.js';
 import { renderPart, type CompiledPart, type PartValues } from './partials.js';
+import { sourceGuardCss } from './design.css.js';
 
 // The shared public stylesheet is built from the classes in every public page file, including this one
 // (`public/links/styles.build.mjs`). Write class names out in full: a class assembled at runtime won't compile.
@@ -37,12 +38,17 @@ export interface SiteLinks {
   readonly theme: (version: string) => string;
   readonly photo: (photoId: string) => string;
   readonly coachPhoto: (staffProfileId: string) => string;
+  /** The guard of the Source code link's strip, linked before the theme and a design (`sourceGuardCss`). */
+  readonly sourceStylesheet: () => string;
   /** The design's stylesheet, by the design's version. */
   readonly designStylesheet: (version: string) => string;
   /** One of the design's files: its name and its content-hashed file, below the design's version. */
   readonly designAsset: (version: string, name: string, file: string) => string;
 }
+/** Names the guard's exact rules, so a release that changes them gives the stylesheet a new address. */
+export const sourceGuardVersion = shortHash(sourceGuardCss);
 export const publicLinks: SiteLinks = {
+  sourceStylesheet: () => '/website/source-link.css?v=' + sourceGuardVersion,
   page: viewPath, theme: (version) => '/website/theme.css?v=' + version, photo: (id) => '/website/photos/' + id,
   coachPhoto: (id) => '/website/coaches/' + id + '/photo', designStylesheet: (version) => '/website/style.css?v=' + version,
   designAsset: (_version, _name, file) => '/website/assets/' + file,
@@ -50,6 +56,7 @@ export const publicLinks: SiteLinks = {
 const previewPath = '/api/website/design/preview';
 /** The admin's preview: every address is a staff-only one, and its menu stays in the preview. */
 export const previewLinks: SiteLinks = {
+  sourceStylesheet: () => '/api/website/source-link.css',
   page: (page) => isExtra(page) ? previewPath + '?p=' + encodeURIComponent(page.slug) : page === 'home' ? previewPath : previewPath + '?page=' + page,
   theme: (version) => '/api/website/theme.css?v=' + version, photo: (id) => '/api/website/photos/' + id,
   coachPhoto: (id) => '/api/staff/profiles/' + id + '/photo', designStylesheet: (version) => `${previewPath}/${version}/style.css`,
@@ -173,8 +180,10 @@ function layout(input: SitePageInput, content: Node) {
   // Tailwind's base styles drop link underlines; the current page's link gets one back.
   const navLink = 'pg-nav-link flex min-h-11 items-center whitespace-nowrap rounded-md px-3 hover:bg-muted lg:px-2';
   const lines = addressLines(site.gym.address);
+  // With a design's stylesheet the Source code link leaves the footer for a strip of its own at the end of the page,
+  // which the app styles and the design can't (`sourceGuardCss`).
   const footerLinks = [['/trial', 'trial', 'pg-core-link'], ['/drop-in', 'dropIn', 'pg-core-link'], ...(input.privates ? [['/privates', 'privates', 'pg-core-link']] : []),
-    ['/join', 'join', 'pg-core-link'], ['/portal', 'signIn', 'pg-sign-in'], ['/source', 'source', '']];
+    ['/join', 'join', 'pg-core-link'], ['/portal', 'signIn', 'pg-sign-in'], ...(design ? [] : [['/source', 'source', '']])];
   return '<!doctype html>' + h('html', { lang: currentLanguage() },
     h('head', null, h('meta', { charset: 'utf-8' }), h('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' }),
       h('title', null, title), h('meta', { name: 'description', content: description }),
@@ -183,6 +192,8 @@ function layout(input: SitePageInput, content: Node) {
       h('meta', { property: 'og:title', content: title }), h('meta', { property: 'og:description', content: description }),
       h('meta', { property: 'og:url', content: url }),
       image ? h('meta', { property: 'og:image', content: origin + photoUrl(image.id) }) : null,
+      // The guard of the Source code link's strip comes before every other stylesheet, so its layer is the page's first.
+      design ? h('link', { rel: 'stylesheet', href: links.sourceStylesheet() }) : null,
       // A design that replaces the default theme brings its own base reset in its stylesheet; one that extends it loads last.
       ...(design?.mode === 'replace' ? [] : [h('link', { rel: 'stylesheet', href: '/public/pages/styles.css' }),
         h('link', { rel: 'stylesheet', href: links.theme(siteThemeVersion(site.gym.primaryColor)) })]),
@@ -221,7 +232,9 @@ function layout(input: SitePageInput, content: Node) {
           h('nav', { class: 'pg-footer-links', 'aria-label': text('footer.label') }, h('ul', { class: 'flex flex-wrap gap-x-4' },
             ...footerLinks.map(([href, key, hook]) => h('li', null, h('a', { href, class: hook ? hook + ' ' + textLink : textLink }, text(key!)))),
             h('li', { class: 'pg-version' }, buildLabelItem(undefined, buildLabel(undefined, undefined, input.t), { visibleName: true })))),
-          input.languages ? h('div', { class: 'pg-language min-w-0 sm:col-span-2' }, languageSwitcher(input.languages, text('language'))) : null)))).toString();
+          input.languages ? h('div', { class: 'pg-language min-w-0 sm:col-span-2' }, languageSwitcher(input.languages, text('language'))) : null)),
+      // The `body`'s last element. A list, so its styles fit more than one link.
+      design ? h('ul', { class: 'pg-source' }, h('li', null, h('a', { href: '/source' }, text('source')))) : null)).toString();
 }
 
 /** The page's calls to action: trying a class is the primary, except on the memberships page, where joining is. */

@@ -3,7 +3,7 @@
 // what the public website shows and the gym's own design files: no member data and no secret.
 import { archiveStream, type ArchiveEntry } from '../../areas/imports/export.zip.js';
 import type { WebsiteDesignMode } from '@plaingym/shared/contracts';
-import { designBaseCss, designGuardCss } from './design.css.js';
+import { designBaseCss, designGuardCss, sourceGuardCss } from './design.css.js';
 import { publicLinks, renderSitePage, sitePages, siteThemeCss, viewPath, type ExtraPage, type SiteLinks, type SitePage,
   type SitePageInput } from './site.page.js';
 import type { Site } from './service.js';
@@ -27,7 +27,7 @@ const pageFile = (page: SitePage | ExtraPage) => typeof page === 'string' ? page
  * keep their full public address.
  */
 const kitLinks = (origin: string): SiteLinks => ({
-  page: pageFile, theme: () => '../reference/gym-colors.css', photo: (id) => origin + publicLinks.photo(id),
+  sourceStylesheet: () => '../reference/source-link.css', page: pageFile, theme: () => '../reference/gym-colors.css', photo: (id) => origin + publicLinks.photo(id),
   coachPhoto: (id) => origin + publicLinks.coachPhoto(id), designStylesheet: () => '../site.css', designAsset: (_version, name) => '../' + name,
 });
 
@@ -43,7 +43,7 @@ function snapshot(input: DesignKitInput, page: SitePage | ExtraPage, site: Site)
     stylesheet: { href: '../site.css', mode: input.design.mode } });
   if (input.design.mode === 'replace') html = html.replace(siteLink, '<link rel="stylesheet" href="../reference/base.css"/>' + siteLink);
   else html = html.replace('href="/public/pages/styles.css"', 'href="../reference/default-theme.css"');
-  // The website adds the guard to the end of the design's stylesheet; here it is a file of its own, loaded after it.
+  // The website adds the skip link's rule to the end of the design's stylesheet; here it is a file of its own, loaded after it.
   html = html.replace('</head>', '<link rel="stylesheet" href="../reference/guard.css"/></head>');
   // A link the gym's own HTML writes as a website page's address leads to that page's file too.
   for (const other of [...sitePages, ...extraPages(input)]) html = html.replaceAll(`href="${viewPath(other)}"`, `href="${pageFile(other)}"`);
@@ -79,6 +79,7 @@ function* files(input: DesignKitInput): Generator<readonly [string, string | Uin
   yield ['reference/gym-colors.css', siteThemeCss(input.page.site.gym.primaryColor)];
   yield ['reference/base.css', designBaseCss];
   yield ['reference/guard.css', designGuardCss];
+  yield ['reference/source-link.css', sourceGuardCss];
   for (const page of sitePages) yield [`pages/${pageFile(page)}`, snapshot(input, page, input.page.site)];
   for (const site of input.extras ?? []) if (site.design?.page) {
     const page = { slug: site.design.page.slug };

@@ -80,7 +80,7 @@ A stylesheet is **refused**, and nothing from it is kept, when it uses `@import`
 your uploaded files (`@namespace`'s `url()` is fine: it loads nothing, and neither does text in quotes), fills an
 image function (`image-set()`, `image()`, `cross-fade()`) from `var()`, `env()`, `attr()` or a custom function (use `url()` with
 your file there instead), uses `expression()`, `behavior` or `-moz-binding`, writes a name with an escape, holds
-`</style`, has a CSS error or is over 200 KB. Images (PNG, JPEG, WebP) and WOFF2 fonts: at most 40 files, 2 MB each
+`</style`, names the app's [own cascade layer](#the-source-code-link), has a CSS error or is over 200 KB. Images (PNG, JPEG, WebP) and WOFF2 fonts: at most 40 files, 2 MB each
 and 5 MB in all.
 
 The check can get stricter in a later release. If your saved or published stylesheet no longer passes it, the
@@ -88,11 +88,36 @@ Design panel says so with the reason, and your website loads none of that styles
 fixed one (and publish it). Pages saved by a newer version of the app that this version can't read are listed in
 the panel with **Remove** only; they still count toward the limit of 10 pages.
 
-Keep the footer's **Source code** link visible: the app's license asks that visitors can reach it. The app always
-renders the link and keeps a guard on the footer and the link's own elements against `display`, `visibility` and
-`opacity` changes, but it can't stop every way of hiding it (the footer's own opacity, a zero font size, a position
-off screen, matching colours, another element over it).
-Keeping the link visible is your responsibility as the gym, above all if you run a modified version of the app.
+## The Source code link
+
+The app's license asks that visitors can reach the **Source code** link. Once your design has a stylesheet, the
+link moves from the footer to a thin strip at the very end of each page. The app styles the strip, so your
+stylesheet can't restyle or hide it, and you don't need to style it. A stylesheet that names the app's cascade
+layer, `pg-source-guard`, is refused. If your layout puts the end of the page above or beside the screen
+(negative margins, a reversed or sideways `body`), the strip stays at the screen's edge instead, so the link may
+show where the page opens rather than at its end.
+
+For the same reason, a few things don't follow your stylesheet:
+
+* on `html` and `body`, vertical overflow is always visible, and containment, offsets (`top`, `left` and the
+  like), clipping, masks, `zoom`, `z-index`, `transform-style` and `writing-mode` don't apply (you can still write
+  parts of the page vertically); both are at least a screen tall;
+* `body` always has `position: relative`, so an element you place with `position: absolute` is measured from `body`,
+  not from the page, unless something closer has a position; `html` has no position and no columns;
+* the `::before` and `::after` of `html` and `body` are drawn behind the page, so use another element for an overlay
+  on top of it; those of `html` always have `position: fixed`;
+* `html` and `body` have no scroll buttons or scroll markers (other elements can), and `head` is never shown;
+* a transition from one page to the next (`@view-transition`) runs each of its animations once, for half a
+  second, with no delay.
+
+On phones, the open menu scrolls inside itself so that the strip never covers its last entries; your stylesheet can
+give the menu panel (`.pg-menu-panel`) another `max-height` or `overflow`. A panel you place over the whole screen
+isn't limited: leave 45 px free at its end, since the strip is drawn over it on a short page.
+
+The strip can't protect the link from everything. CSS that makes the whole page invisible or untouchable, leaves it
+no room (a scrollbar as wide as the screen), or moves `body` or the room inside it (with padding, say) off screen,
+hides the strip too, even if it moves the content back. Keeping the link visible is your responsibility as the gym,
+above all if you run a modified version of the app.
 
 ## Your font on the other screens
 

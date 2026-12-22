@@ -28,7 +28,8 @@ import { websiteModule } from './index.js';
 import { createWebsiteRoutes, createWebsiteSettingsRoutes } from './routes.js';
 import { createWebsiteService } from './service.js';
 import { createDesignService, readSiteDesign } from './design.service.js';
-import { designGuardCss } from './design.css.js';
+import { designGuardCss, sourceGuardCss } from './design.css.js';
+import { sourceGuardVersion } from './site.page.js';
 
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-12-14T12:00:00Z');
 const origin = 'https://north.example.test', gymA = uuidv7(), gymB = uuidv7();
@@ -96,7 +97,8 @@ describe('the design API', () => {
       ['PUT', '/api/website/design/pages', { revision: null, slug: 'kids', title: 'Kids' }],
       ['DELETE', '/api/website/design/pages', { revision: 1, place: 0, slug: 'kids' }], ['GET', '/api/website/design/preview?p=kids', null],
       ['GET', '/api/website/design/preview', null], ['GET', '/api/website/design/preview/0123456789ab/style.css', null],
-      ['GET', '/api/website/design/preview/0123456789ab/assets/0123456789abcdef0123456789abcdef.png', null], ['GET', '/api/website/theme.css', null]];
+      ['GET', '/api/website/design/preview/0123456789ab/assets/0123456789abcdef0123456789abcdef.png', null], ['GET', '/api/website/theme.css', null],
+      ['GET', '/api/website/source-link.css', null]];
     for (const role of staffRoles) {
       const target = app(gymA, staff(gymA, role)), allowed = role === 'owner' || role === 'admin';
       for (const [method, path, body] of cases) {
@@ -174,8 +176,21 @@ describe('the design API', () => {
     expect(draftCss.indexOf(skipRule)).toBeGreaterThan(draftCss.indexOf('body{font-family:Brand}'));
     expect(replacedCss.indexOf(skipRule)).toBeGreaterThan(replacedCss.indexOf('body{color:#123456}'));
     expect(replacedCss).toContain('.pg-skip-link:focus{display:block;padding:.75rem}');
-    // After every design, whatever its mode, the footer's Source code link is kept shown.
+    // After every design, whatever its mode, the skip link's rule.
     for (const css of [draftCss, replacedCss]) expect(css.endsWith(designGuardCss)).toBe(true);
+    // With a design's stylesheet, in both modes, the Source code link is in a strip that ends the page, out of the
+    // footer's list, and the strip's guard loads before every other stylesheet.
+    const strip = '<ul class="pg-source"><li><a href="/source">Source code</a></li></ul></body>';
+    for (const [page, guard] of [[previewHtml, '/api/website/source-link.css'], [replaced, `/website/source-link.css?v=${sourceGuardVersion}`]] as const) {
+      expect(page).toContain(strip);
+      expect(page.split('href="/source"')).toHaveLength(2);
+      expect(/<link rel="stylesheet" href="([^"]+)"/.exec(page)![1]).toBe(guard);
+    }
+    const guard = await get(`/website/source-link.css?v=${sourceGuardVersion}`);
+    expect(guard.headers.get('content-type')).toBe('text/css; charset=utf-8');
+    expect(guard.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
+    expect(await guard.text()).toBe(sourceGuardCss);
+    expect((await get('/website/source-link.css?v=older')).headers.get('cache-control')).toBe('no-cache');
 
     // Roll back serves the first version again, and can itself be undone.
     const rolled = await state(await send('POST', '/api/website/design/rollback', { publishedId: next.published!.id }));
@@ -192,6 +207,9 @@ describe('the design API', () => {
     const plain = await (await get('/')).text();
     expect(stylesheetLink(plain)).toBeUndefined();
     expect(plain).toContain('href="/public/pages/styles.css"');
+    // Without a design's stylesheet the link is in the footer's list, and no strip or guard is sent.
+    expect(plain).toContain('<a href="/source" class="pg-link ');
+    expect(plain).not.toContain('pg-source'); expect(plain).not.toContain('source-link.css');
     expect((await get(link)).status).toBe(404);
     expect((await get('/website/assets/' + hero)).status).toBe(404);
     // The second version was dropped by the reset, but its files stay while the kept version names them.

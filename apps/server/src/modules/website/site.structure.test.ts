@@ -47,14 +47,17 @@ const design: SiteDesign = { status: 'published', version: '0123456789ab', css: 
   page: { slug: 'kids', title: 'Kids', part: part('<h2>Kids</h2>{{schedule}}{{plans}}{{coaches}}{{programs}}', 'page') } };
 /** The same pages without partials, so the app's own header and footer show on an extra page too. */
 const plain: SiteDesign = { ...design, partials: {} };
+/** A design with a stylesheet of its own, whose pages end with the Source code strip. */
+const styled: SiteDesign = { ...design, css: true };
 
 const render = (page: SitePage | ExtraPage, site: Site, extra: Partial<SitePageInput> = {}) =>
   renderSitePage({ page, site, t: createTranslator(locales.en ?? {}), origin: 'https://gym.example.test', nonce: 'test', ...extra });
 /** Every way the view renders: filled and empty, with and without the design's partials. */
 const renders = (view: View) => view === 'extra'
   ? [render({ slug: 'kids' }, { ...full, design }, { privates: true, languages }), render({ slug: 'kids' }, { ...bare, design }),
-    render({ slug: 'kids' }, { ...full, design: plain }, { privates: true, languages })]
-  : [render(view, full, { privates: true, languages }), render(view, bare), render(view, { ...full, design }, { privates: true, languages })];
+    render({ slug: 'kids' }, { ...full, design: plain }, { privates: true, languages }), render({ slug: 'kids' }, { ...full, design: styled })]
+  : [render(view, full, { privates: true, languages }), render(view, bare), render(view, { ...full, design }, { privates: true, languages }),
+    render(view, { ...full, design: styled })];
 /** The `pg-` classes in a rendered page. */
 const hooksIn = (html: string) => [...html.matchAll(/\sclass="([^"]*)"/g)].flatMap(([, value]) => value!.split(' ').filter((name) => name.startsWith('pg-')));
 const listed = (view: View) => contract.hooks.filter(({ pages }) => pages === 'all' || pages.includes(view)).map(({ hook }) => hook).sort();

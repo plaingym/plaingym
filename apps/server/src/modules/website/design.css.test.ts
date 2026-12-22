@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { checkDesignCss, designBaseCss, designGuardCss } from './design.css.js';
+import { checkDesignCss, designBaseCss, designGuardCss, sourceGuardCss, sourceGuardLayer } from './design.css.js';
 
 const assets = new Map([['hero.jpg', '0123456789abcdef0123456789abcdef.jpg'], ['brand.woff2', 'fedcba9876543210fedcba9876543210.woff2']]);
 const refusal = (source: string) => {
@@ -13,6 +13,31 @@ describe('the app\'s own CSS around a design', () => {
   it('keeps the skip link off screen until focused in the guard, and in the base reset the design kit ships without it', () => {
     expect(designGuardCss).toContain('.pg-skip-link:not(:focus):not(#pg-keep){position:absolute;width:1px;height:1px;');
     expect(designBaseCss).toContain('.pg-skip-link:not(:focus){position:absolute;width:1px;height:1px;');
+  });
+
+  // What the rules do in a browser is `source-link.browser-check.mjs`'s; this holds what they rest on.
+  it('guards the Source code strip in one layer of its own, every declaration important', () => {
+    expect(sourceGuardCss.startsWith(`@layer ${sourceGuardLayer}{\n`)).toBe(true);
+    expect(sourceGuardCss.endsWith('\n}\n')).toBe(true);
+    const rules = sourceGuardCss.split('\n').slice(1, -2).filter((line) => !line.startsWith(':where(.pg-menu-panel)'));
+    for (const line of rules) {
+      const declarations = /^[^{}]+\{([^{}]+)\}$/.exec(line)?.[1];
+      expect(declarations, line).toBeDefined();
+      for (const declaration of declarations!.split(';')) expect(declaration, line).toMatch(/^[a-z-]+:.+!important$/);
+    }
+    expect(sourceGuardCss).toContain('body>.pg-source,body>.pg-source>li,body>.pg-source>li>a{all:initial!important}');
+    expect(sourceGuardCss).toContain('html::before,html::after,body::before,body::after{z-index:-1!important}');
+    // Without a position the `z-index` above wouldn't apply to these two.
+    expect(sourceGuardCss).toContain('html::before,html::after{position:fixed!important}\nhead{display:none!important}');
+  });
+
+  it('keeps the open phone menu above the strip, by a rule a design outweighs', () => {
+    // In the page's first layer and not important, so any design rule wins, in a layer or not.
+    expect(sourceGuardCss).toContain('\n:where(.pg-menu-panel){max-height:max(50vh,calc(100vh - 100% - 45px),calc((100% - 75vh)*200));'
+      + 'max-height:max(50dvh,calc(100dvh - 100% - 45px),calc((100% - 75dvh)*200));overflow-y:auto}\n');
+    expect(designGuardCss).not.toContain('pg-menu-panel');
+    // The strip's height, which the room is left for.
+    expect(sourceGuardCss).toContain('min-height:45px!important');
   });
 });
 
@@ -89,6 +114,16 @@ describe('a design stylesheet', () => {
     ['a declaration without a colon', '.a{color red}', 'parse'],
     ['a stray closing brace', '.a{color:red}}', 'parse'],
     ['a rule without a selector', '{color:red}', 'parse'],
+    ['the guard\'s layer', '@layer pg-source-guard{.pg-source{display:none}}', 'layer'],
+    ['the guard\'s layer in a list', '@layer theme, pg-source-guard;', 'layer'],
+    ['a sublayer of the guard\'s layer', '@layer pg-source-guard.mine{.a{color:red}}', 'layer'],
+    ['the guard\'s layer dotted under another', '@layer mine.pg-source-guard;', 'layer'],
+    ['the guard\'s layer nested in another', '@layer mine{@layer pg-source-guard{.a{color:red}}}', 'layer'],
+    ['the guard\'s layer in a media query', '@media screen{@layer pg-source-guard{.a{color:red}}}', 'layer'],
+    ['the guard\'s layer nested in a style rule', '.a{@layer pg-source-guard;}', 'layer'],
+    ['the guard\'s layer with the at-rule in capitals', '@LAYER pg-source-guard;', 'layer'],
+    ['the guard\'s layer between comments', '@layer/* a */pg-source-guard/* b */{.a{color:red}}', 'layer'],
+    ['an escaped layer name', '@layer pg-source-gu\\61rd{.a{color:red}}', 'escape'],
   ])('refuses %s', (_name, source, reason) => {
     const error = refusal(source);
     expect(error.code).toBe('invalid_request');
@@ -97,6 +132,11 @@ describe('a design stylesheet', () => {
 
   it('gives a refusal of what will be served a detail', () => {
     expect(refusal('a::after{content:"@import"}').details).toEqual({ css: ['import'], detail: ['@import'] });
+  });
+
+  it('keeps a design\'s own layers, and the guard\'s name where it names no layer', () => {
+    const source = '@layer base,theme.pg-source;@layer pg-source-guards{.pg-source-guard{color:red}}a::after{content:"pg-source-guard"}';
+    expect(checkDesignCss(source, assets).css).toContain('@layer pg-source-guards');
   });
 
   it('names the line a problem is on', () => {

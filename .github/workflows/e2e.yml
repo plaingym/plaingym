@@ -146,6 +146,14 @@ jobs:
             node "apps/web/src/features/$area/mobile-check.mjs" || failed=1
           done
           exit "$failed"
+      # Whether a gym's website design can hide the Source code link, tried in all three engines. Its own step: the other
+      # two engines need system libraries, and the workspace packages are the ones the step above installed.
+      - name: Check no website design hides the Source code link
+        if: ${{ !cancelled() && matrix.shard == 1 && steps.chromium.outcome == 'success' }}
+        timeout-minutes: 15
+        run: |
+          pnpm --dir e2e exec playwright install --with-deps firefox webkit
+          pnpm --filter @plaingym/server exec tsx src/modules/website/source-link.browser-check.mjs
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

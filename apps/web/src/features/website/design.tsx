@@ -24,7 +24,7 @@ const designPath = websiteContracts.design.path;
 type Action = 'publish' | 'discard' | 'rollback' | 'reset';
 type Refused = { status: number; details: Record<string, string[]> | undefined };
 /** The reasons the server gives for a refused stylesheet, file, HTML or page, each with its own message. */
-const cssReasons = new Set(['parse', 'too_large', 'import', 'url', 'script', 'escape', 'style_end']);
+const cssReasons = new Set(['parse', 'too_large', 'import', 'url', 'script', 'escape', 'style_end', 'layer']);
 const assetReasons = new Set(['too_large', 'type', 'count', 'total', 'in_use', 'in_use_html']);
 const htmlReasons = new Set(['too_large', 'document', 'script', 'style', 'handler', 'form', 'embed', 'element', 'attribute', 'url', 'image', 'placeholder',
   'placeholder_place', 'depth']);

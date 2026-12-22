@@ -1035,11 +1035,13 @@ Details: `apps/server/src/infra/auth/README.md`.
   links only to `https:`, the app's own paths or fragments, and images only from the design's assets or
   the app's image paths, so the policy keeps `img-src 'self'` and no script. It renders only on the
   website's pages, and its prices, classes and join, trial and portal links are placeholders the app fills.
-  The footer's Source code link (AGPL §13) is always rendered, and the app keeps a guard that holds the
-  `display` of the footer and the `display`, `visibility` and `opacity` of the elements around the link and
-  the link itself. The guard doesn't stop a design from hiding the link another way (the footer's own
-  `visibility` or `opacity`, an ancestor, or the link's size, position, colour or another element over it):
-  doing that on purpose with a gym's own uploaded CSS is that gym's choice and responsibility.
+  The Source code link (AGPL §13) is always rendered. On a page with a design's stylesheet it sits in a strip
+  at the end of the page, guarded by a cascade layer linked before the theme and the design, which a
+  design may not name: its rules can't restyle the strip, cut it off, lay a pseudo-element of `html` or `body`,
+  the page's `head` or an endless page transition over it, or move it past the screen's edge. CSS that makes the whole page invisible
+  or untouchable, leaves it no room, or moves `body` or the room inside it off screen, still hides it (the
+  [website module's README](../apps/server/src/modules/website/README.md#the-source-code-link) has the rules):
+  doing that with a gym's own uploaded CSS is that gym's choice and responsibility.
   Payment pages are left by navigation, never by a form submission, so Stripe
   Checkout needs no exception in `form-action`. Every policy, the default one and
   each route's own, reports its violations to `/csp-report`, where they are logged

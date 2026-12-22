@@ -19,7 +19,7 @@
   "promptLimits": "Um só arquivo de no máximo 200 KB. Nada de @import, endereços de outros sites nem fontes da web de outros lugares. url() só pode indicar os arquivos de imagem e fonte ao lado de site.css, pelo nome do arquivo, como url(hero.jpg).",
   "promptContrast": "Mantenha o contraste do texto em pelo menos 4,5 para 1 (3 para 1 em texto grande), incluindo links e botões em todos os estados.",
   "promptPhone": "Projete primeiro para um celular de 360 px de largura, depois para telas maiores: sem rolagem lateral, texto legível sem ampliar e botões e links de menu com pelo menos 44 px de altura.",
-  "promptSource": "Mantenha o link Código-fonte do rodapé visível e legível.",
+  "promptSource": "Deixe o link Código-fonte por conta do app, que o mostra em uma faixa própria no fim da página, e não cite a camada em cascata pg-source-guard.",
   "promptWish": "A aparência que eu quero: …",
   "publishTitle": "Coloque no seu site",
   "publishFiles": "No painel administrativo, abra Configurações → Design do site e envie primeiro as imagens ou fontes novas: uma folha de estilos que indica um arquivo não enviado é recusada.",

@@ -10,8 +10,9 @@ import { cspNonce, setPolicy } from '../../core/csp.js';
 import { privatesOn } from '../../public/pages/page.js';
 import type { MutationContext } from '../../core/interfaces/common.js';
 import { createWebsiteService, type SitePart, type WebsiteOptions, type WebsiteService } from './service.js';
-import { extraPagePath, pagePath, previewLinks, renderSitePage, sitePages, siteThemeCss, siteThemeVersion, viewPath, type ExtraPage,
-  type SitePage } from './site.page.js';
+import { extraPagePath, pagePath, previewLinks, renderSitePage, sitePages, siteThemeCss, siteThemeVersion, sourceGuardVersion, viewPath,
+  type ExtraPage, type SitePage } from './site.page.js';
+import { sourceGuardCss } from './design.css.js';
 import { createDesignService, type DesignService } from './design.service.js';
 import { createDesignRoutes, createDesignSettingsRoutes, type DesignRouteOptions } from './design.routes.js';
 import { designKit } from './design.kit.js';
@@ -71,9 +72,9 @@ const image = (c: Ctx, file: { stream: ReadableStream | Uint8Array; contentType:
   c.header('Cache-Control', cacheControl); c.header('X-Content-Type-Options', 'nosniff'); c.header('Content-Type', file.contentType);
   return c.body(file.stream as ReadableStream);
 };
-const theme = (c: Ctx, primaryColor: string | null, cacheControl: string) => {
+const stylesheet = (c: Ctx, css: string, cacheControl: string) => {
   c.header('Content-Type', 'text/css; charset=utf-8'); c.header('X-Content-Type-Options', 'nosniff'); c.header('Cache-Control', cacheControl);
-  return c.body(siteThemeCss(primaryColor));
+  return c.body(css);
 };
 
 const unconfigured = (): never => { throw new AppError('unavailable', 'The website is not configured'); };
@@ -127,8 +128,11 @@ export function createWebsiteRoutes(supplied?: WebsiteRouteOptions): readonly Ro
     route({ method: 'get', path: '/website/theme.css', permission: publicAccess, responses: { 200: { description: 'Website colors' } } }, async (c) => {
       const site = await options().service.site(c.get('context').gym.gymId);
       // Only the content hash names these exact colors; missing or stale versions revalidate.
-      return theme(c, site.gym.primaryColor, c.req.query('v') === siteThemeVersion(site.gym.primaryColor) ? 'public, max-age=31536000, immutable' : 'no-cache');
+      return stylesheet(c, siteThemeCss(site.gym.primaryColor), c.req.query('v') === siteThemeVersion(site.gym.primaryColor) ? 'public, max-age=31536000, immutable' : 'no-cache');
     }),
+    // The app's own guard of the Source code link's strip, the same for every gym; pages with a design link it first.
+    route({ method: 'get', path: '/website/source-link.css', permission: publicAccess, responses: { 200: { description: 'The Source code link strip' } } }, (c) =>
+      stylesheet(c, sourceGuardCss, c.req.query('v') === sourceGuardVersion ? 'public, max-age=31536000, immutable' : 'no-cache')),
     route({ method: 'get', path: '/website/photos/{photoId}', permission: publicAccess, request: { params: photoParamsSchema },
       responses: { 200: { description: 'Website photo' } } }, async (c) =>
       image(c, await options().service.photo(c.get('context').gym.gymId, c.req.valid('param').photoId))),
@@ -168,7 +172,12 @@ export function createWebsiteSettingsRoutes(supplied?: WebsiteRouteOptions): rea
     // The gym's colors for the admin's preview, which links this in place of the public `/website/theme.css`.
     route({ method: 'get', path: '/api/website/theme.css', permission: { kind: 'staff', capability: 'settings.manage' },
       responses: { 200: { description: 'Website colors for the private preview' } } }, async (c) =>
-      theme(c, (await options().service.site(staff(c).gymId)).gym.primaryColor, 'no-store')),
+      stylesheet(c, siteThemeCss((await options().service.site(staff(c).gymId)).gym.primaryColor), 'no-store')),
+    // The preview's copy of `/website/source-link.css`, which answers only while the website is on.
+    route({ method: 'get', path: '/api/website/source-link.css', permission: { kind: 'staff', capability: 'settings.manage' },
+      responses: { 200: { description: 'The Source code link strip for the private preview' } } }, (c) => {
+      staff(c); return stylesheet(c, sourceGuardCss, 'no-store');
+    }),
     route({ ...websiteContracts.get, responses: settingsResponses }, async (c) => {
       staff(c); return settingsData(c, options().service.settings(c.get('context').gym.gymId));
     }),
