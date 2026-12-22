@@ -72,10 +72,14 @@ member's records first (deletion moves those a linked staff profile keeps before
   the record audit fields, so the holder change shows). Records of a `members` type are deleted as before. A moved
   record keeps its type, so a restricted one still reaches only `credentials.restricted`. The move itself is
   `moveStaffCredentials`, which the staff profile service also calls when an edit clears or changes a profile's
-  member (`areas/staff/profiles.ts`): the old member's `staff` and `both` records move to the profile in the save's
-  transaction, unless another profile stays linked to that member. The save locks the old member for update before
-  the profile, as deletion does, so an unlink and a deletion of that member run one after the other and the records
-  end on the profile either way.
+  member (`areas/staff/profiles.ts`): by default the old member's `staff` and `both` records move to the profile in
+  the save's transaction, unless another profile stays linked to that member. For the `both` records the save may
+  choose instead: `sharedCredentials` lists them on the profile's read, for a reader with `credentials.read`
+  (restricted types only with `credentials.restricted`), and the save names every one of them as moving or staying.
+  Under the row locks, names that aren't exactly the records that user may see now are refused with a 409
+  `credentials_changed`, and nothing is saved; `staff` records, and any that user may not see, follow the default. The
+  save locks the old member for update before the profile, as deletion does, so an unlink and a deletion of that
+  member run one after the other, and a record being added lands before the check or after the save.
 * The CSV import (`areas/imports/mappers/credentials.ts`) adds records on members and updates a member's records
   (including those on a staff profile linked to the member), never of a restricted type, with the same audit actions
   and an import ID.

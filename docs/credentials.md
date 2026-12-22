@@ -57,11 +57,16 @@ member, so the same records count for both. A staff profile with no linked membe
 profile also reads any record kept on another profile linked to the same member (one added before it was
 linked), so every profile on one member shows the same records.
 
-Editing a staff profile to unlink it from its member, or to link it to another member, takes the coach's
-records with it: each record on the old member of a type staff hold (**Who holds it** is **Staff** or **Members
-and staff**) moves to the staff profile, with its proof file and history, and the audit log notes each move. The
-member keeps its records of types members hold. While another staff profile stays linked to the old member, the
-records stay on the member, where that profile reads them.
+Editing a staff profile to unlink it from its member, or to link it to another member, can take records with it. A
+record that moves goes to the staff profile with its proof file, and the audit log notes each move:
+
+* Records of a type both hold (**Who holds it** is **Members and staff**) are listed on the form with their dates and
+  status, earlier ones included, and whoever edits checks the ones to move. The others stay on the member. All start
+  checked, or none while another staff profile stays linked to that member. If the member's records change before the
+  save, nothing is saved and the form shows the list again.
+* Records of a type only staff hold (**Staff**) move without asking. While another staff profile stays linked to the
+  old member they stay on the member, where that profile reads them.
+* Records of a type only members hold stay on the member.
 
 To bring many records over at once, from another system or a governing body's roster export, import a CSV
 of credentials ([importing.md](importing.md#credentials-columns)). An import never takes a restricted type, and

@@ -2,6 +2,7 @@
 import { z } from 'zod';
 import type { EndpointContract } from './definition.js';
 import { staffRoles } from '../permissions.js';
+import { credentialRecordSchema } from './credentials.js';
 import { storedLanguageSchema } from './language.js';
 import {
   idSchema, instantSchema, listResponseSchema, paginationSchema, revisionSchema,
@@ -63,7 +64,26 @@ export const createStaffProfileRequestSchema = staffProfileEditableSchema.partia
 export const updateStaffProfileRequestSchema = staffProfileEditableSchema.partial().extend({
   // Typed as a nullable string so the generated client keeps the field; only null passes validation.
   photoKey: z.string().nullable().refine((value) => value === null, 'Use the profile photo upload endpoint').optional(),
+  /**
+   * For a save that clears or changes `memberId`: every record the profile's read listed in `sharedCredentials`, by ID,
+   * to move to the profile or keep on the old member. Refused with a 409 whose reason is `credentials_changed` when
+   * they aren't exactly the member's records at the save. Left out, the records follow `movesByDefault`.
+   */
+  credentials: z.strictObject({ move: z.array(idSchema), keep: z.array(idSchema) }).optional(),
   revision: revisionSchema,
+});
+/** A record on the profile's linked member, of a type both members and staff hold. */
+export const sharedCredentialSchema = credentialRecordSchema.pick({ id: true, issuedOn: true, expiresOn: true, status: true, state: true })
+  .extend({ typeName: z.string(), /** Whether its type expires; a date kept from before it stopped doesn't count. */ expires: z.boolean() });
+/** What unlinking the profile from its member asks about: which of these records move to the profile. */
+export const sharedCredentialsSchema = z.strictObject({
+  records: z.array(sharedCredentialSchema),
+  /** Whether they move when a save doesn't choose: not while another staff profile stays linked to the member. */
+  movesByDefault: z.boolean(),
+});
+/** `sharedCredentials` is left out for a profile without a linked member, and for a reader who may not see credentials. */
+export const staffProfileDetailResponseSchema = z.strictObject({
+  data: staffProfileSchema.extend({ sharedCredentials: sharedCredentialsSchema.optional() }),
 });
 export const staffProfileParamsSchema = z.strictObject({ staffProfileId: idSchema });
 export const staffProfileListQuerySchema = paginationSchema.extend({
@@ -120,7 +140,7 @@ export const staffContracts = {
   listProfiles: { method: 'get', path: '/api/staff/profiles', permission: { kind: 'staff', capability: 'staff.manage' },
     query: staffProfileListQuerySchema, response: staffProfileListResponseSchema },
   getProfile: { method: 'get', path: '/api/staff/profiles/{staffProfileId}', permission: { kind: 'staff', capability: 'staff.manage' },
-    params: staffProfileParamsSchema, response: staffProfileResponseSchema },
+    params: staffProfileParamsSchema, response: staffProfileDetailResponseSchema },
   createProfile: { method: 'post', path: '/api/staff/profiles', permission: { kind: 'staff', capability: 'staff.manage' },
     body: createStaffProfileRequestSchema, response: staffProfileResponseSchema },
   updateProfile: { method: 'patch', path: '/api/staff/profiles/{staffProfileId}', permission: { kind: 'staff', capability: 'staff.manage' },
@@ -155,11 +175,14 @@ export type GrantStaffRoleRequest = z.infer<typeof grantStaffRoleRequestSchema>;
 export type UpdateStaffRoleRequest = z.infer<typeof updateStaffRoleRequestSchema>;
 export type RevokeStaffRoleRequest = z.infer<typeof revokeStaffRoleRequestSchema>;
 export type StaffProfile = z.infer<typeof staffProfileSchema>;
+export type SharedCredential = z.infer<typeof sharedCredentialSchema>;
+export type SharedCredentials = z.infer<typeof sharedCredentialsSchema>;
 export type PublicStaffProfile = z.infer<typeof publicStaffProfileSchema>;
 export type CreateStaffProfileRequest = z.infer<typeof createStaffProfileRequestSchema>;
 export type UpdateStaffProfileRequest = z.infer<typeof updateStaffProfileRequestSchema>;
 export type StaffProfileListQuery = z.infer<typeof staffProfileListQuerySchema>;
 export type StaffProfileResponse = z.infer<typeof staffProfileResponseSchema>;
+export type StaffProfileDetailResponse = z.infer<typeof staffProfileDetailResponseSchema>;
 export type StaffProfileListResponse = z.infer<typeof staffProfileListResponseSchema>;
 export type InviteStaffRequest = z.infer<typeof inviteStaffRequestSchema>;
 export type InviteStaffResponse = z.infer<typeof inviteStaffResponseSchema>;

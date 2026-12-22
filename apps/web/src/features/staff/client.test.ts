@@ -26,6 +26,22 @@ it('uses generated invitation and profile-photo routes with same-origin credenti
   expect(requests.every((request) => request.credentials === 'same-origin' && request.method === 'POST')).toBe(true);
   expect(await requests[1]!.json()).toEqual({ revision: 1, contentType: 'image/jpeg', base64: '/9j/4A==' });
 });
+it('reads the credentials an unlink asks about from the profile, and sends the choice with the save', async () => {
+  browserRequests();
+  const requests: Request[] = [], id = '01900000-0000-7000-8000-000000000005';
+  const shared = { movesByDefault: true, records: [{ id, typeName: 'First aid', issuedOn: null, expiresOn: null, expires: false, status: 'current', state: 'current' }] };
+  let sharedCredentials: typeof shared | undefined = shared;
+  const client = createStaffClient(async (input) => {
+    const request = input as Request; requests.push(request.clone());
+    return Response.json({ data: { ...profile, ...(request.method === 'GET' && sharedCredentials && { sharedCredentials }) } });
+  });
+  expect(await client.sharedCredentials(profile.id)).toEqual(shared);
+  sharedCredentials = undefined;
+  expect(await client.sharedCredentials(profile.id)).toBeNull();
+  await client.updateProfile(profile.id, { revision: 2, memberId: null, credentials: { move: [id], keep: [] } });
+  expect(requests.map((request) => request.method + ' ' + new URL(request.url).pathname)).toEqual([...Array<string>(2).fill('GET'), 'PATCH'].map((method) => `${method} /api/staff/profiles/${profile.id}`));
+  expect(await requests[2]!.json()).toEqual({ revision: 2, memberId: null, credentials: { move: [id], keep: [] } });
+});
 it('reports generated-client errors without exposing server details', async () => {
   browserRequests();
   const client = createStaffClient(async () => Response.json({ error: 'private SQL details' }, { status: 409 }));

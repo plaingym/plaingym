@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // @vitest-environment jsdom
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { StaffProfile } from '@plaingym/shared/contracts';
+import type { SharedCredential, SharedCredentials, StaffProfile } from '@plaingym/shared/contracts';
 import { StaffManagement } from './management.js';
 import { StaffRequestError, type OpenedNotes, type StaffClient } from './client.js';
 import { resizeStaffPhoto } from './photo.js';
@@ -21,7 +21,8 @@ function services(): StaffClient {
     roles: vi.fn().mockResolvedValue({ data: [{ id: 'coach-role', userId: profile.userId, displayName: 'Alex Coach', role: 'coach', revision: 2, createdAt: profile.createdAt }, { id: 'owner-role', userId: 'owner', displayName: 'Morgan Owner', role: 'owner', revision: 1, createdAt: profile.createdAt }], pagination: { limit: 25, offset: 0, total: 2 } }),
     createProfile: vi.fn().mockResolvedValue(profile), updateProfile: vi.fn().mockResolvedValue(profile),
     invite: vi.fn().mockResolvedValue({ delivery: 'print', staffRole: { id: 'new-role', userId: 'new-user', role: 'coach', revision: 1, createdAt: profile.createdAt }, invitationUrl: 'https://gym.example.test/staff-invitation#private-token' }),
-    grantRole: vi.fn().mockResolvedValue(undefined), changeRole: vi.fn().mockResolvedValue(undefined), revokeRole: vi.fn().mockResolvedValue(undefined), resetPassword: vi.fn().mockResolvedValue(undefined), uploadPhoto: vi.fn().mockResolvedValue(profile), opensStaffNotes: vi.fn().mockResolvedValue({ linked: false, others: false }) };
+    grantRole: vi.fn().mockResolvedValue(undefined), changeRole: vi.fn().mockResolvedValue(undefined), revokeRole: vi.fn().mockResolvedValue(undefined), resetPassword: vi.fn().mockResolvedValue(undefined), uploadPhoto: vi.fn().mockResolvedValue(profile), opensStaffNotes: vi.fn().mockResolvedValue({ linked: false, others: false }),
+    sharedCredentials: vi.fn().mockResolvedValue(null) };
 }
 // The warnings tests stub `fetch`; a failed one must not leave the stub to the tests after it.
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -138,6 +139,112 @@ it('says when the chosen member must be the account\'s own person, in a new prof
   await user.click(await dialog.findByRole('button', { name: 'Sam Member' }));
   expect(await dialog.findByText(/must be the account's own person/)).toBeDefined();
   expect(dialog.getByText(/they can open those notes/)).toBeDefined();
+});
+describe('credentials of a type members and staff hold, when the linked member changes', () => {
+  const linked: StaffProfile = { ...profile, userId: null, memberId: '01900000-0000-7000-8000-000000000008' };
+  const record = (last: string, typeName: string, more: Partial<SharedCredential> = {}): SharedCredential => ({ id: '01900000-0000-7000-8000-0000000000' + last, typeName,
+    issuedOn: '2026-01-10', expiresOn: '2029-01-09', expires: true, status: 'current', state: 'current', ...more });
+  const firstAid = record('21', 'First aid'), old = record('22', 'First aid', { issuedOn: '2023-01-10', expiresOn: '2026-01-09', state: 'expired' }),
+    license = record('23', 'Coaching license', { issuedOn: null, expires: false, status: 'revoked', state: null });
+  const checkbox = (name: RegExp) => screen.getByRole<HTMLInputElement>('checkbox', { name });
+  const save = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Save profile' });
+  async function unlinking(shared: SharedCredentials | null) {
+    const service = services(), user = userEvent.setup();
+    vi.mocked(service.profiles).mockResolvedValue({ data: [linked], pagination: { limit: 25, offset: 0, total: 1 } });
+    vi.mocked(service.updateProfile).mockResolvedValue({ ...linked, memberId: null, revision: 8 });
+    vi.mocked(service.sharedCredentials).mockResolvedValue(shared);
+    render(<StaffManagement roles={['owner']} passwordEnabled services={service}/>);
+    await user.click(await screen.findByRole('button', { name: 'Edit Alex Coach' }));
+    const clear = await within(screen.getByRole('dialog')).findByRole('button', { name: 'Clear selection' });
+    expect(service.sharedCredentials).not.toHaveBeenCalled();
+    return { service, user, clear };
+  }
+  it('lists each with its type, dates and status, starts with what moves by default and sends what is picked', async () => {
+    const { service, user, clear } = await unlinking({ records: [firstAid, old, license], movesByDefault: true });
+    expect(screen.queryByRole('group', { name: 'Credentials to move to this profile' })).toBeNull();
+    await user.click(clear);
+    const list = within(await screen.findByRole('group', { name: 'Credentials to move to this profile' }));
+    expect(list.getAllByRole<HTMLInputElement>('checkbox').map((box) => box.checked)).toEqual([true, true, true]);
+    expect(list.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      'First aid Current Issued: Jan 10, 2026 · Expires: Jan 9, 2029', 'First aid Expired Issued: Jan 10, 2023 · Expired: Jan 9, 2026', 'Coaching license Revoked Doesn\'t expire']);
+    await user.click(checkbox(/First aid Current/));
+    await user.click(save());
+    await waitFor(() => expect(service.updateProfile).toHaveBeenCalledWith(linked.id, expect.objectContaining({ memberId: null, revision: 7,
+      credentials: { move: [old.id, license.id], keep: [firstAid.id] } })));
+    expect(service.sharedCredentials).toHaveBeenCalledExactlyOnceWith(linked.id);
+  });
+  it('starts with none picked while another profile stays linked', async () => {
+    const { service, user, clear } = await unlinking({ records: [firstAid, old], movesByDefault: false });
+    await user.click(clear);
+    await user.click(await screen.findByRole('checkbox', { name: /First aid Current/ }));
+    expect(checkbox(/First aid Expired/).checked).toBe(false);
+    await user.click(save());
+    await waitFor(() => expect(service.updateProfile).toHaveBeenCalledWith(linked.id, expect.objectContaining({ credentials: { move: [firstAid.id], keep: [old.id] } })));
+  });
+  it('asks nothing without such a record, or for someone who may not see them', async () => {
+    const { service, user, clear } = await unlinking({ records: [], movesByDefault: true });
+    await user.click(clear);
+    await waitFor(() => expect(save().disabled).toBe(false));
+    expect(screen.queryByRole('group', { name: 'Credentials to move to this profile' })).toBeNull();
+    await user.click(save());
+    // Naming none lets the server refuse if one was added since.
+    await waitFor(() => expect(service.updateProfile).toHaveBeenCalledWith(linked.id, expect.objectContaining({ credentials: { move: [], keep: [] } })));
+    cleanup();
+    const hidden = await unlinking(null);
+    await hidden.user.click(hidden.clear);
+    await waitFor(() => expect(save().disabled).toBe(false));
+    await hidden.user.click(save());
+    await waitFor(() => expect(hidden.service.updateProfile).toHaveBeenCalled());
+    expect(vi.mocked(hidden.service.updateProfile).mock.lastCall![1]).not.toHaveProperty('credentials');
+  });
+  it('waits for the list to save, and offers to read it again when it fails', async () => {
+    const { service, user, clear } = await unlinking(null), answer = Promise.withResolvers<SharedCredentials | null>();
+    vi.mocked(service.sharedCredentials).mockReturnValueOnce(answer.promise);
+    await user.click(clear);
+    expect(save().disabled).toBe(true);
+    answer.reject(new Error('offline'));
+    expect(await screen.findByText(/credentials couldn't load/)).toBeDefined();
+    expect(save().disabled).toBe(true);
+    vi.mocked(service.sharedCredentials).mockResolvedValueOnce({ records: [firstAid], movesByDefault: true });
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByRole('checkbox', { name: /First aid/ })).toBeDefined();
+    expect(screen.queryByText(/credentials couldn't load/)).toBeNull();
+    expect(save().disabled).toBe(false);
+  });
+  it('shows the list again when the save is refused because it changed, keeping the picks and the form', async () => {
+    const { service, user, clear } = await unlinking({ records: [firstAid, old], movesByDefault: true });
+    await user.click(clear);
+    await user.click(await screen.findByRole('checkbox', { name: /First aid Current/ }));
+    await user.type(screen.getByLabelText('Rank'), ' plus');
+    vi.mocked(service.updateProfile).mockRejectedValueOnce(new StaffRequestError(409, ['credentials_changed']));
+    vi.mocked(service.sharedCredentials).mockResolvedValue({ records: [license, firstAid], movesByDefault: true });
+    await user.click(save());
+    const refusal = async () => (await screen.findByText(/nothing was saved. Check them/)).closest('[role="alert"]');
+    expect(await refusal()).toBe(document.activeElement);
+    // Refused again, the same message takes the focus again.
+    vi.mocked(service.updateProfile).mockRejectedValueOnce(new StaffRequestError(409, ['credentials_changed']));
+    await waitFor(() => expect(save().disabled).toBe(false));
+    await user.click(save());
+    await waitFor(async () => expect(await refusal()).toBe(document.activeElement));
+    expect((await screen.findByRole<HTMLInputElement>('checkbox', { name: /Coaching license/ })).checked).toBe(true);
+    expect(checkbox(/First aid Current/).checked).toBe(false);
+    expect(screen.queryByText(/Reload staff before saving/)).toBeNull();
+    await user.click(save());
+    await waitFor(() => expect(service.updateProfile).toHaveBeenLastCalledWith(linked.id, expect.objectContaining({ rank: 'Level 2 plus', credentials: { move: [license.id], keep: [firstAid.id] } })));
+  });
+  it('takes the question back with the change, and starts over the next time', async () => {
+    const { service, user, clear } = await unlinking({ records: [firstAid], movesByDefault: true });
+    vi.mocked(service.people).mockImplementation(async (kind) => ({ data: kind === 'member' ? [{ id: linked.memberId!, displayName: 'Alex Member', email: null }] : [], total: 1 }));
+    await user.click(clear);
+    await user.click(await screen.findByRole('checkbox', { name: /First aid/ }));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.type(dialog.getByLabelText('Find a member to link (optional)'), 'Alex');
+    await user.click(await dialog.findByRole('button', { name: 'Alex Member' }));
+    expect(screen.queryByRole('checkbox', { name: /First aid/ })).toBeNull();
+    await user.click(dialog.getAllByRole('button', { name: 'Clear selection' })[0]!);
+    expect((await screen.findByRole<HTMLInputElement>('checkbox', { name: /First aid/ })).checked).toBe(true);
+    expect(service.sharedCredentials).toHaveBeenCalledTimes(2);
+  });
 });
 it('denies coaches without fetching staff data', () => {
   const service = services(); render(<StaffManagement roles={['coach']} passwordEnabled services={service}/>);

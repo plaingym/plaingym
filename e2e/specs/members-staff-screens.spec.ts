@@ -72,6 +72,48 @@ for (const width of [360, 1280]) {
     expect(saved).toHaveLength(1); expect(saved[0]?.memberId).toBe(member.id); expect(saved[0]?.userId).toBeNull();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   });
+  test(`unlinking a coach asks which shared credentials move, and asks again when they changed, at ${width}px`, async ({ page, context, install }, info) => {
+    await page.setViewportSize({ width, height: 800 });
+    const owner = install.clients.owner, name = `Moving Coach ${width}`;
+    const home = (await owner.json<{ data: RecordId }>('/api/households', 'POST', { name: 'Shared credentials ' + width })).data;
+    const member = (await owner.json<{ data: Person }>('/api/members', 'POST', { householdId: home.id, firstName: 'Robin', lastName: 'Shared' + width })).data;
+    const typeName = `Emergency first aid at sport ${width}`;
+    const type = (await owner.json<{ data: RecordId & { revision: number } }>('/api/credentials/types', 'POST',
+      { name: typeName, holders: 'both', hasNumber: false, expires: true, validityMonths: 36, restricted: false })).data;
+    const record = async (issuedOn: string, expiresOn: string) => (await owner.json<{ data: RecordId }>('/api/credentials/records', 'POST',
+      { typeId: type.id, memberId: member.id, issuedOn, expiresOn })).data.id;
+    const lapsed = await record('2020-01-10', '2023-01-09'), current = await record('2023-01-10', '2099-01-09');
+    const profile = (await owner.json<{ data: RecordId }>('/api/staff/profiles', 'POST', { displayName: name, memberId: member.id })).data;
+    await owner.browser(context);
+    await page.goto(gymOrigin + '/admin/staff');
+    await page.getByLabel('Search profiles', { exact: true }).fill(name);
+    await page.getByRole('button', { name: 'Edit ' + name, exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit staff profile' }), list = dialog.getByRole('group', { name: 'Credentials to move to this profile' });
+    await expect(list).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Clear selection', exact: true }).click();
+    await expect(list.getByRole('checkbox')).toHaveCount(2);
+    const kept = list.getByRole('checkbox', { name: /Expired/ });
+    await kept.uncheck();
+    await list.scrollIntoViewIfNeeded();
+    for (const row of await list.locator('label').all()) expect((await row.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await info.attach('staff-credential-moves-' + width, { body: await page.screenshot(), contentType: 'image/png' });
+    expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    // One added meanwhile: nothing is saved, and the form shows the list with it, keeping what was picked.
+    const added = await record('2024-01-10', '2099-06-09'), save = dialog.getByRole('button', { name: 'Save profile', exact: true });
+    await save.click();
+    await expect(dialog.getByRole('alert')).toContainText("The member's credentials changed while you were editing, so nothing was saved.");
+    await expect(list.getByRole('checkbox')).toHaveCount(3);
+    await expect(kept).not.toBeChecked();
+    await info.attach('staff-credential-moves-again-' + width, { body: await page.screenshot(), contentType: 'image/png' });
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    const held = async (path: string) => (await owner.json<{ data: { credentials: { type: RecordId; history: RecordId[] }[] } }>(path)).data.credentials
+      .find((row) => row.type.id === type.id)!.history.map((row) => row.id).sort();
+    expect(await held('/api/credentials/members/' + member.id)).toEqual([lapsed]);
+    expect(await held('/api/credentials/staff/' + profile.id)).toEqual([current, added].sort());
+    // The install is shared with the specs after this one, which show no such type.
+    await owner.json(`/api/credentials/types/${type.id}/archive`, 'POST', { revision: type.revision });
+  });
   test(`a staff invitation to an address whose login has a portal password says why at ${width}px`, async ({ page, context, install }, info) => {
     await page.setViewportSize({ width, height: 800 });
     const owner = install.clients.owner, guest = new Client(gymOrigin), email = `portal-login-${width}-${Date.now()}@example.invalid`;

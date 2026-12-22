@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { parseResponse } from '../../lib/response.js';
 import { createApiClient, reasonsIn } from '../../lib/api.js';
-import { staffProfileListResponseSchema, staffProfileResponseSchema, staffRoleListResponseSchema, inviteStaffResponseSchema,
+import { staffProfileListResponseSchema, staffProfileResponseSchema, staffProfileDetailResponseSchema, staffRoleListResponseSchema, inviteStaffResponseSchema,
   createStaffProfileRequestSchema, updateStaffProfileRequestSchema, inviteStaffRequestSchema, grantStaffRoleRequestSchema,
   staffAccountListResponseSchema, memberListResponseSchema, memberResponseSchema, portalAccessContracts,
   type CreateStaffProfileRequest, type UpdateStaffProfileRequest, type InviteStaffRequest, type AssignableStaffRole } from '@plaingym/shared/contracts';
@@ -99,6 +99,8 @@ export function createStaffClient(fetcher: typeof fetch = fetch) {
       }))).data;
     },
     async profiles(offset: number, search: string) { return parseResponse(staffProfileListResponseSchema, check(await api.GET('/api/staff/profiles', { params: { query: { limit: 25, offset, ...(search ? { search } : {}) } } }))); },
+    /** The records on the profile's linked member that unlinking it asks about; null when there is no such question. */
+    async sharedCredentials(id: string) { return parseResponse(staffProfileDetailResponseSchema, check(await api.GET('/api/staff/profiles/{staffProfileId}', { params: { path: { staffProfileId: id } } }))).data.sharedCredentials ?? null; },
     async roles(offset: number) { return parseResponse(staffRoleListResponseSchema, check(await api.GET('/api/staff/roles', { params: { query: { limit: 25, offset } } }))); },
     async createProfile(input: CreateStaffProfileRequest) { return parseResponse(staffProfileResponseSchema, check(await api.POST('/api/staff/profiles', { body: defined(createStaffProfileRequestSchema.parse(input)) }))).data; },
     async updateProfile(id: string, input: UpdateStaffProfileRequest) { return parseResponse(staffProfileResponseSchema, check(await api.PATCH('/api/staff/profiles/{staffProfileId}', { params: { path: { staffProfileId: id } }, body: defined(updateStaffProfileRequestSchema.parse(input)) }))).data; },

@@ -19,6 +19,7 @@ import { useSendGeneration } from '../../lib/send-generation.js';
 import { ApiError } from '../../lib/api.js';
 import { createStaffClient, StaffRequestError, type ProfileLinks, type StaffClient } from './client.js';
 import { resizeStaffPhoto } from './photo.js';
+import { CredentialMovePicker, useCredentialMoves } from './credential-moves.js';
 import { PersonPicker } from './person-picker.js';
 import { refreshCredentials, StaffCredentialWarnings, warningBatch } from '../credentials/warning-badge.js';
 const client = createStaffClient();
@@ -76,6 +77,7 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, timezone =
   // The links chosen in the open form; one not touched is the saved profile's.
   const [chosen, setChosen] = useState<Partial<ProfileLinks>>({});
   const notes = useOpensNotes(services, editing, { userId: editing?.userId ?? null, memberId: editing?.memberId ?? null, ...chosen }, timezone);
+  const moves = useCredentialMoves(services, editing, chosen.memberId === undefined ? editing?.memberId ?? null : chosen.memberId);
   const [message, setMessage] = useState(''), [busy, setBusy] = useState(false), [invitationUrl, setInvitationUrl] = useState('');
   const inviteSend = useSendGeneration('staff-invitation'), { uncertain } = inviteSend;
   const [revoking, setRevoking] = useState<string | null>(null);
@@ -85,6 +87,7 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, timezone =
   const cache = useContext(QueryClientContext);
   function error(e: unknown) {
     if (e instanceof StaffRequestError && e.reason.includes('existing_login')) { setMessage(label('existingLogin')); return; }
+    if (e instanceof StaffRequestError && e.reason.includes('credentials_changed')) { moves.refuse(); return; }
     setMessage(label((e instanceof StaffRequestError || e instanceof ApiError) && e.status === 409 ? 'conflict' : 'error'));
   }
   async function readProfiles(offset: number, term: string) {
@@ -175,7 +178,7 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, timezone =
         const file = photoInput instanceof HTMLInputElement ? photoInput.files?.[0] : undefined;
         const photo = file instanceof File && file.size > 0 ? await resizeStaffPhoto(file) : null;
         const input = { displayName: value(data, 'displayName'), bio: value(data, 'bio') || null, rank: value(data, 'rank') || null, ...(data.has('removePhoto') ? { photoKey: null } : {}), memberId: value(data, 'memberId') || null, userId: value(data, 'userId') || null, isPublic: data.has('isPublic') };
-        const saved = editing ? await services.updateProfile(editing.id, { ...input, revision: editing.revision }) : await services.createProfile(input);
+        const saved = editing ? await services.updateProfile(editing.id, { ...input, ...(moves.choice && { credentials: moves.choice }), revision: editing.revision }) : await services.createProfile(input);
         // A link to a member made or undone changes which credential types apply to both.
         if ((editing?.memberId ?? null) !== saved.memberId) refreshCredentials(cache);
         // Keep the saved identity/revision if the separate storage request fails, so retrying cannot create a duplicate.
@@ -197,7 +200,8 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, timezone =
           <CheckboxField className="sm:col-span-2" name="isPublic" defaultChecked={editing?.isPublic} label={label('public')}/>
         </fieldset>
         {notes !== 'checking' && notes.map((message) => <Alert key={message}>{label(message)}</Alert>)}
-        <div className="flex flex-col gap-2 sm:flex-row"><Button type="submit" disabled={busy || notes === 'checking'}>{label('save')}</Button><Button variant="outline" disabled={busy} onClick={closeEditor}>{label('cancel')}</Button></div>
+        <CredentialMovePicker moves={moves} disabled={busy}/>
+        <div className="flex flex-col gap-2 sm:flex-row"><Button type="submit" disabled={busy || notes === 'checking' || !moves.ready}>{label('save')}</Button><Button variant="outline" disabled={busy} onClick={closeEditor}>{label('cancel')}</Button></div>
       </form>
       {editing && ProfileSection && <div className="mt-6"><ProfileSection staffProfileId={editing.id}/></div>}
     </Dialog>}

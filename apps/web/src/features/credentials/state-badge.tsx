@@ -11,7 +11,7 @@ export function StateBadge({ state }: { state: CredentialState }) {
 }
 
 /** One record's badge: its standing while it counts, else revoked or rejected. */
-export function RecordBadge({ record }: { record: CredentialRecord }) {
+export function RecordBadge({ record }: { record: Pick<CredentialRecord, 'state' | 'status'> }) {
   if (record.state) return <StateBadge state={record.state}/>;
   return <Badge tone="muted">{recordsText(record.status === 'rejected' ? 'status.rejected' : 'status.revoked')}</Badge>;
 }

@@ -31,6 +31,17 @@ describe('staff profiles and roles', () => {
     expect(updateStaffProfileRequestSchema.safeParse({ revision: 1, roles: ['owner'] }).success).toBe(false);
     expect(staffProfileSchema.safeParse({ ...profile, tokenHash: 'secret' }).success).toBe(false);
   });
+  it('takes the credentials to move and to keep on an update only, both lists together', () => {
+    const credentials = { move: [id], keep: [] };
+    expect(updateStaffProfileRequestSchema.parse({ revision: 1, memberId: null, credentials }).credentials).toEqual(credentials);
+    expect(updateStaffProfileRequestSchema.safeParse({ revision: 1, memberId: null, credentials: { move: [id] } }).success).toBe(false);
+    expect(createStaffProfileRequestSchema.safeParse({ displayName: 'Coach', credentials }).success).toBe(false);
+    const shared = { records: [{ id, typeName: 'First aid', issuedOn: null, expiresOn: '2027-01-01', expires: true, status: 'current', state: 'current' }], movesByDefault: true };
+    expect(staffContracts.getProfile.response.parse({ data: { ...profile, sharedCredentials: shared } }).data.sharedCredentials).toEqual(shared);
+    // Only the read for editing lists them, and never a record's number.
+    expect(staffProfileSchema.safeParse({ ...profile, sharedCredentials: shared }).success).toBe(false);
+    expect(staffContracts.getProfile.response.safeParse({ data: { ...profile, sharedCredentials: { ...shared, records: [{ ...shared.records[0], number: '1' }] } } }).success).toBe(false);
+  });
   it('makes the public projection explicitly exclude login, membership and revision fields', () => {
     const publicProfile = { id, displayName: 'Coach', bio: null, photoKey: null, rank: null };
     expect(publicStaffProfileSchema.parse(publicProfile)).toEqual(publicProfile);
