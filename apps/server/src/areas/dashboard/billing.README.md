@@ -46,9 +46,9 @@ Definitions, also explained on each widget:
   disputed amounts. This widget and the independent `billing.disputes` alert are
   omitted when there are no open disputes. An invoice with several disputes counts once, as long as any is open.
 * Lost disputes (`lost_disputes`) totals what disputes lost in the last 30 gym days, today included, took out of the
-  books, and counts them. It sums the same reversals, by the day the app recorded the loss, as the revenue report's
-  **Lost disputes** column. It is omitted when there are none, and links to the invoice list filtered to them
-  (`dispute=lost`), which lists those of every date.
+  books, and counts them, by the day the app recorded the loss. It sums what they reverse now, so a refund recorded later
+  lowers it, while the revenue report's **Lost disputes** column counts that in the month of the refund. It is omitted when
+  there are none, and links to the invoice list filtered to them (`dispute=lost`), which lists those of every date.
 * Owed back (`refundsOwed`, beside the widgets, omitted while nothing is owed) counts the cancelled private
   lessons the cancellation audited as `privates.booking.refund_owed` (the lesson came back and was paid by cash,
   check or another way, so no money moved; `areas/privates/README.md`) whose invoice's manual payments still hold

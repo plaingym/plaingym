@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, asc, eq, isNotNull } from 'drizzle-orm';
-import { invoiceDisputeRecords, invoices, payments, refunds, type forGym, type Transaction } from '@plaingym/db';
+import { and, asc, eq, inArray, isNotNull } from 'drizzle-orm';
+import { disputeReversalEntries, invoiceDisputeRecords, invoices, payments, refunds, type forGym, type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { refundReleased, stripeTestPaymentReference } from '@plaingym/shared/contracts';
 import { minorUnitStep } from '@plaingym/shared/money';
@@ -80,15 +80,41 @@ export async function attachDispute(tx: Transaction, context: MutationContext, c
   await record(value.id, { paymentId: payment.id, status: value.status,
     disputedAmountCents: usable ? Math.min(Math.ceil(value.amount / step) * step, taken) : null,
     ...(lost ? { reversedAmountCents: 0, reversedAt: clock.now() } : {}) });
-  if (lost) await settleReversals(tx, context, clock, invoice.id, payment.id);
+  if (lost) await settleReversals(tx, context, clock, invoice.id, payment.id, value.id);
   return { outcome: 'recorded', first: !known };
+}
+
+type LostDispute = typeof invoiceDisputeRecords.$inferSelect;
+
+/**
+ * Caller holds the invoice. Enters what the disputes' dated entries lack of what they reverse: the whole reversal on the day
+ * of the loss when a dispute has no entry, also when refunds left nothing of it, else the change since the last one, at `at`.
+ * An entry is never dated before the dispute's earlier ones, even if the clock stepped back, so what they add up to by any
+ * day is never negative.
+ *
+ * Without `at` the change is one an earlier release made without an entry, on a day nobody kept. It goes on the last entry's
+ * day, where the revenue report already counts it (`datedReversals`), so entering it moves no month.
+ */
+async function enterReversals(tx: Transaction, lost: readonly LostDispute[], at?: Date) {
+  const entries = lost.length ? await tx.select().from(disputeReversalEntries)
+    .where(inArray(disputeReversalEntries.disputeRecordId, lost.map(dispute => dispute.id))).orderBy(asc(disputeReversalEntries.occurredAt)) : [];
+  for (const dispute of lost) {
+    const own = entries.filter(entry => entry.disputeRecordId === dispute.id), last = own.at(-1)?.occurredAt;
+    const amountCents = dispute.reversedAmountCents! - own.reduce((sum, entry) => sum + entry.amountCents, 0);
+    if (last && !amountCents) continue;
+    await tx.insert(disputeReversalEntries).values({ gymId: dispute.gymId, disputeRecordId: dispute.id, amountCents,
+      occurredAt: !last ? dispute.reversedAt! : at && at > last ? at : last });
+  }
 }
 
 /**
  * Caller holds the invoice. Sets what each lost dispute of a payment takes out of the books: what the dispute took
  * (`takenByDisputes`) as far as the payment's refunds, pending ones too, and the disputes lost before it leave that much. So
  * refunds and reversals together never pass what Stripe took, whichever is reported first. Every refund write of the payment
- * runs this again: a late refund lowers the reversal, and a failed one raises it. The reversal keeps its day.
+ * runs this again: a late refund lowers the reversal, and a failed one raises it.
+ *
+ * The reversal keeps its day (`reversedAt`), and each change of it is a dated entry of its own, which the reports read: the
+ * month of the loss, which may be closed, stays as it was. `recorded` is the dispute whose loss the caller just recorded.
  *
  * The invoice's own total leaves out a duplicate payment's, which never settled it. Staff are told of a dispute that takes
  * money of the invoice, since nothing collects it again by itself. A refund can take all of a reversal before its notice
@@ -98,12 +124,15 @@ export async function attachDispute(tx: Transaction, context: MutationContext, c
  * A refund that lowers a reversal can leave an invoice that collects the money again asking for too much (`overAsking`):
  * staff are told once for each lowering, and the notice reads what is still too much when it goes out.
  */
-export async function settleReversals(tx: Transaction, context: MutationContext, clock: Clock, invoiceId: string, paymentId: string) {
+export async function settleReversals(tx: Transaction, context: MutationContext, clock: Clock, invoiceId: string, paymentId: string, recorded?: string) {
   const lost = await tx.select().from(invoiceDisputeRecords).where(and(eq(invoiceDisputeRecords.invoiceId, invoiceId),
     eq(invoiceDisputeRecords.paymentId, paymentId), isNotNull(invoiceDisputeRecords.reversedAt)))
     .orderBy(asc(invoiceDisputeRecords.reversedAt), asc(invoiceDisputeRecords.id));
   const [payment] = lost.length ? await tx.select().from(payments).where(eq(payments.id, paymentId)) : [];
   if (!payment) return;
+  // What an earlier release reversed without an entry, after a rollback, comes before the changes below.
+  const at = clock.now();
+  await enterReversals(tx, lost.filter(row => row.disputeId !== recorded));
   const amounts = (await stripeAmounts(tx, invoiceId))(payment), taken = takenByDisputes(amounts, lost.map(row => row.disputedAmountCents));
   const returned = (await tx.select({ amountCents: refunds.amountCents, status: refunds.status }).from(refunds).where(eq(refunds.paymentId, paymentId)))
     .filter(refund => !refundReleased(refund)).reduce((sum, refund) => sum + refund.amountCents, 0);
@@ -111,12 +140,16 @@ export async function settleReversals(tx: Transaction, context: MutationContext,
   for (const [index, row] of lost.entries()) {
     const amountCents = Math.min(left, taken[index]!);
     left -= amountCents;
-    if (amountCents === row.reversedAmountCents) continue;
+    if (amountCents === row.reversedAmountCents) {
+      if (row.disputeId === recorded) await enterReversals(tx, [row], at);
+      continue;
+    }
     changed = true;
     lowered ||= amountCents < row.reversedAmountCents!;
     await tx.update(invoiceDisputeRecords).set({ reversedAmountCents: amountCents }).where(eq(invoiceDisputeRecords.id, row.id));
     await audit(tx, context, clock, disputeReversed, 'invoice', invoiceId,
       { disputeId: row.disputeId, paymentId, amountCents, currency: payment.currency }, { amountCents: row.reversedAmountCents });
+    await enterReversals(tx, [{ ...row, reversedAmountCents: amountCents }], at);
     if (!payment.accepted || row.reversedAmountCents !== 0) continue;
     const notice: TransitionEffect = { kind: 'staff_notice', notice: 'dispute_lost', invoiceId, paymentId, disputeId: row.disputeId };
     if (!await hasUncompleted(tx, context.gymId, notice)) await effect(tx, context, clock, notice);

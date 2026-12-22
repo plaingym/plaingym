@@ -22,8 +22,11 @@ const groupKey = (group: Group) => `${group.kind}:${group.id ?? (group.kind === 
 const zeroTotals = () => ({ payments: 0, refunds: 0, reversals: 0, net: 0, netBeforeTax: 0, netTax: 0 });
 const net = (amounts: { payments: number; refunds: number; reversals: number }) => add(add(amounts.payments, -amounts.refunds), -amounts.reversals);
 type Row = Pick<RevenueData['received'][number], 'payment' | 'invoiceAmount' | 'soldOnInvoiceId'>;
-/** Money of a payment that went back: a refund, its later failure (`failed`, a negative amount), or a lost dispute. */
-interface Returned { row: Row; id: string; instant: number; amount: number; failed: boolean; field: 'refunds' | 'reversals' }
+/**
+ * Money of a payment that went back: a refund or a lost dispute, named by `id`, or a negative amount that takes some of it back
+ * again: the refund's later failure, or a refund of what the dispute took.
+ */
+interface Returned { row: Row; id: string; instant: number; amount: number; field: 'refunds' | 'reversals' }
 function add(a: number, b: number) {
   const result = a + b;
   if (!Number.isSafeInteger(result)) throw new RangeError('Revenue exceeds safe integer minor units');
@@ -80,14 +83,15 @@ export function buildRevenueReport(data: RevenueData, boundaries: readonly Repor
     const success = row.originalResolvedAt ? new Date(row.originalResolvedAt) : row.refund.resolvedAt;
     const refund = { row, id: row.refund.id, field: 'refunds' as const };
     // A failure never precedes its own success, even if a clock stepped back between them; the running total stays nonnegative.
-    return success ? [{ ...refund, instant: success.getTime(), amount: row.refund.amountCents, failed: false },
+    return success ? [{ ...refund, instant: success.getTime(), amount: row.refund.amountCents },
       ...(row.reversedAt ? [{ ...refund, instant: Math.max(row.reversedAt.getTime(), success.getTime()),
-        amount: -row.refund.amountCents, failed: true }] : [])] : [];
-  }), ...data.lost.map((row): Returned => ({ row, id: row.dispute.id, field: 'reversals', instant: row.dispute.reversedAt!.getTime(),
-    amount: row.dispute.amountCents!, failed: false }))]
-    .sort((a, b) => a.instant - b.instant || a.id.localeCompare(b.id) || Number(a.failed) - Number(b.failed));
+        amount: -row.refund.amountCents }] : [])] : [];
+  }), ...data.lost.map((row): Returned => ({ row, id: row.entry.disputeRecordId, field: 'reversals', instant: row.entry.occurredAt.getTime(),
+    amount: row.entry.amountCents }))]
+    .sort((a, b) => a.instant - b.instant || a.id.localeCompare(b.id) || Number(a.amount < 0) - Number(b.amount < 0));
   // What was returned of each payment so far, whichever way: together refunds and lost disputes return at most the payment,
-  // so line by line they add up to exactly what it paid.
+  // so line by line they add up to exactly what it paid. A refund a dispute's loss makes room for is recorded just before the
+  // reversal goes down by it, so the total can pass the payment in between.
   const running = new Map<string, { amount: number; values: ReturnType<typeof allocatePayment> }>();
   for (const { row, instant, amount, field } of events) {
     const parts = paymentParts(row), previous = running.get(row.payment.id);

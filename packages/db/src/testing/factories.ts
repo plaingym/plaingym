@@ -113,6 +113,7 @@ const defaults = {
   householdStripeCustomers: () => ({ customerId: 'cus_' + uuidv7() }),
   stripeCustomerCreations: () => ({}),
   invoiceDisputeRecords: () => ({ disputeId: 'dp_' + uuidv7() }),
+  disputeReversalEntries: () => ({ amountCents: 10000, occurredAt: date }),
   paymentMethodImports: () => ({ importedAt: date }),
   erasureCustomerRedactions: () => ({ householdId: uuidv7(), stripeCustomerId: `cus_test${uuidv7().replaceAll('-', '')}` }),
   erasureRedactionJobs: () => ({ jobKey: `redact-earlier:${uuidv7()}` }),

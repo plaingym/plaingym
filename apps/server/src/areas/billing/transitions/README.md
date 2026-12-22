@@ -214,6 +214,15 @@ of it before, as with a returned bank debit:
   least 99% of it, and at most what the payment's refunds (pending ones too) and its other reversals leave. So refunds and
   reversals together never pass the payment. Every refund recorded later settles the reversals again: one that succeeds lowers
   them and one that fails raises them, and the day stays.
+* Each change of that amount is also an entry in `dispute_reversal_entries`, written in the same transaction: the loss on its
+  own day (0 when refunds left nothing), a later change on the day the app recorded it, negative when the reversal went
+  down. The entries of a dispute add up to its `reversed_amount_cents`, and a repeated report adds none. The revenue report
+  counts a dispute by its entries, so a refund never changes the month of the loss, which may be closed. Everything else
+  reads the amount on the record.
+* An earlier release running after a rollback changes the record and writes no entry. The revenue report then counts what
+  the entries lack of the record's amount on the day of the dispute's last entry, or of the loss when it has none. The next
+  change of the payment's reversals first enters it there (`enterReversals`), which moves no month. So a loss recorded that
+  way keeps its day, while a later change loses its own day and counts in the month of the entry before it.
 * Of a payment Stripe took more for than the invoice (above), the record keeps what the dispute is really over
   (`disputed_amount_cents`), also when that is more than the payment, and the disputes take first what refunds left of the
   excess (`takenByDisputes`, `../dispute-records.ts`). Of 150.00 taken for a 100.00 invoice, a loss of 50.00 reverses

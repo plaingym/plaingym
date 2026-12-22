@@ -1,10 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { sqlInstant } from '@plaingym/shared/time';
-import { and, eq, gt, gte, isNull, lt, or } from 'drizzle-orm';
+import { and, eq, gte, isNotNull, isNull, lt, ne, or } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Reviewed reversal JSON projection and UUID-array predicates; values are bound and all reads remain gym-scoped.
 import { sql } from 'drizzle-orm';
-import { auditEvents, chargeTypes, classPacks, classPackSales, invoiceDisputeRecords, invoiceLineItems, invoices, memberships, payments, plans, refunds, taxRates,
+import { auditEvents, chargeTypes, classPacks, classPackSales, disputeReversalEntries, invoiceDisputeRecords, invoiceLineItems, invoices, memberships, payments, plans, refunds, taxRates,
   type Transaction } from '@plaingym/db';
+
+/**
+ * The gym's lost disputes as dated changes of what they reversed. What a record reverses beyond its entries, as after a
+ * rollback to a release that writes none, counts where the next change of the dispute would enter it (`enterReversals`):
+ * on the day of its last entry, or of the loss when it has none. A gym has few lost disputes, so each is compared.
+ */
+function datedReversals(tx: Transaction, gymId: string) {
+  const missingCents = sql<number>`(${invoiceDisputeRecords.reversedAmountCents} - coalesce(sum(${disputeReversalEntries.amountCents}), 0))::integer`;
+  return tx.select({ disputeRecordId: disputeReversalEntries.disputeRecordId, amountCents: disputeReversalEntries.amountCents,
+    occurredAt: disputeReversalEntries.occurredAt }).from(disputeReversalEntries)
+    .where(and(eq(disputeReversalEntries.gymId, gymId), ne(disputeReversalEntries.amountCents, 0)))
+    .unionAll(tx.select({ disputeRecordId: invoiceDisputeRecords.id, amountCents: missingCents,
+      occurredAt: sql<Date>`coalesce(max(${disputeReversalEntries.occurredAt}), ${invoiceDisputeRecords.reversedAt})` }).from(invoiceDisputeRecords)
+      .leftJoin(disputeReversalEntries, and(eq(disputeReversalEntries.gymId, invoiceDisputeRecords.gymId),
+        eq(disputeReversalEntries.disputeRecordId, invoiceDisputeRecords.id)))
+      .where(and(eq(invoiceDisputeRecords.gymId, gymId), isNotNull(invoiceDisputeRecords.reversedAt)))
+      .groupBy(invoiceDisputeRecords.id).having(ne(missingCents, 0)))
+    .as('dated_reversals');
+}
 
 /** Four bounded statements, regardless of month, payment or line count; all names remain under RLS. */
 export async function readRevenue(tx: Transaction, gymId: string, startsAt: Date, endsAt: Date) {
@@ -24,8 +43,11 @@ export async function readRevenue(tx: Transaction, gymId: string, startsAt: Date
         or(and(gte(sql`(${originalResolvedAt})::timestamptz`, sqlInstant(startsAt)),
           lt(sql`(${originalResolvedAt})::timestamptz`, sqlInstant(endsAt))),
         and(gte(auditEvents.occurredAt, startsAt), lt(auditEvents.occurredAt, endsAt))))));
-  const reversedPaymentsInRange = tx.select({ id: invoiceDisputeRecords.paymentId }).from(invoiceDisputeRecords)
-    .where(and(eq(invoiceDisputeRecords.gymId, gymId), gte(invoiceDisputeRecords.reversedAt, startsAt), lt(invoiceDisputeRecords.reversedAt, endsAt)));
+  // A lost dispute counts by its dated entries, so a refund recorded later leaves the month of the loss as it was.
+  const reversals = datedReversals(tx, gymId);
+  const reversalRecord = and(eq(invoiceDisputeRecords.gymId, gymId), eq(invoiceDisputeRecords.id, reversals.disputeRecordId));
+  const reversedPaymentsInRange = tx.select({ id: invoiceDisputeRecords.paymentId }).from(reversals).innerJoin(invoiceDisputeRecords, reversalRecord)
+    .where(and(gte(reversals.occurredAt, startsAt), lt(reversals.occurredAt, endsAt)));
   // Refunds and lost disputes of one payment share its cumulative rounding, so activity of either kind reads both.
   const touchedPayments = sql`any(array(${refundPaymentsInRange.getSQL()} union (${reversedPaymentsInRange.getSQL()})))`;
   // An invoice that collects reversed money again has one line of its own; its revenue belongs to what the first invoice sold.
@@ -42,12 +64,13 @@ export async function readRevenue(tx: Transaction, gymId: string, startsAt: Date
     // ARRAY runs the candidate query once as an InitPlan and permits indexed payment-ID lookups.
     .where(and(eq(refunds.gymId, gymId), sql`${refunds.paymentId} = ${touchedPayments}`, lt(succeededAt, sqlInstant(endsAt)),
       or(eq(refunds.status, 'succeeded'), eq(auditEvents.action, 'billing.refund.reversed'))));
-  const lost = await tx.select({ dispute: { id: invoiceDisputeRecords.id, amountCents: invoiceDisputeRecords.reversedAmountCents,
-    reversedAt: invoiceDisputeRecords.reversedAt }, payment: payments, ...invoice }).from(invoiceDisputeRecords)
+  const lost = await tx.select({ entry: { disputeRecordId: reversals.disputeRecordId, amountCents: reversals.amountCents,
+    occurredAt: reversals.occurredAt }, payment: payments, ...invoice }).from(invoiceDisputeRecords)
+    .innerJoin(reversals, reversalRecord)
     .innerJoin(payments, and(eq(payments.gymId, invoiceDisputeRecords.gymId), eq(payments.id, invoiceDisputeRecords.paymentId)))
     .innerJoin(invoices, and(eq(invoices.gymId, payments.gymId), eq(invoices.id, payments.invoiceId)))
     .where(and(eq(invoiceDisputeRecords.gymId, gymId), sql`${invoiceDisputeRecords.paymentId} = ${touchedPayments}`,
-      gt(invoiceDisputeRecords.reversedAmountCents, 0), lt(invoiceDisputeRecords.reversedAt, endsAt)));
+      lt(reversals.occurredAt, endsAt)));
   // Reuse IDs already read instead of scanning payments again. One bound UUID-array literal per
   // statement keeps both the bind count and indexed lookups independent of the number of IDs.
   const touched = [...received, ...returned, ...lost];

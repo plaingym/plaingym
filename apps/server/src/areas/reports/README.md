@@ -174,10 +174,13 @@ refunds do not reduce revenue. No invoice means no revenue, including
 a frozen month without an invoice.
 
 A lost dispute or returned bank debit counts in its own column, `reversals`, in the local month the app recorded the loss
-(`invoice_dispute_records.reversed_at`), leaving the payment's month unchanged. Its amount is the dispute's current
-reversal (`areas/billing/transitions/README.md`, Disputes), so a refund recorded later that lowers the reversal changes
-that month. Open, won and closed disputes, and those lost before the app recorded reversals, do not reduce revenue. A
-payment of an invoice that collects reversed money again counts in its own month, in the groups of what the original
+(`invoice_dispute_records.reversed_at`), leaving the payment's month unchanged. The report reads its dated entries
+(`dispute_reversal_entries`; `areas/billing/transitions/README.md`, Disputes): a refund recorded later lowers the reversal
+in the month it was recorded, as a negative amount in the same column, and one that then fails raises it in the month of
+the failure, so the month of the loss doesn't change. All months together add up to what the dispute reversed. What its
+record reverses beyond its entries, as after a rollback to a release that writes none, counts on the day of its last entry,
+or of the loss when it has none. Open, won and closed disputes, and those lost before the app recorded reversals, do not
+reduce revenue. A payment of an invoice that collects reversed money again counts in its own month, in the groups of what the original
 invoice sold: its allocation uses the original's lines.
 
 Payment amounts up to the invoice amount are allocated proportionally to its
@@ -191,7 +194,7 @@ Unapplied until a successful refund reverses it. The report reads the field
 from the payment rows it already selects, matching billing transitions. An empty
 or zero-amount invoice also leaves its receipt Unapplied. Refunds and lost disputes are allocated
 over their own payment's allocated parts, including discounts and Unapplied,
-with the same exact integer rule. For each payment, refund successes, refund failures and lost disputes are
+with the same exact integer rule. For each payment, refund successes, refund failures and lost disputes' entries are
 ordered by instant and ID. Each contributes the allocation of the running
 total returned minus its previous allocation. Earlier events outside the range
 establish the starting allocation; a payment returned in full therefore nets every group to
@@ -219,12 +222,12 @@ reversals = net`, including signed discount refunds; groups add exactly to month
 internally, returning safe integer minor units. `createRevenueReportService`
 reuses the shared local-month boundaries. `revenue.query.ts` performs four
 statements in one short `forGym` call: received payments, refund histories with
-their payments and reversal snapshots, lost disputes with their payments, touched invoice lines joined to current
+their payments and reversal snapshots, lost disputes' entries with their payments, touched invoice lines joined to current
 catalog names. Payment acceptance is a column of the payments the first three reads
 return. Touched lines use the IDs from those reads as bound UUID arrays, so bind counts stay
 fixed as payment counts grow without re-reading payment history. The
 candidate subquery of the refund and dispute reads unions the indexed success range, reversal audit events and
-the indexed range of lost disputes; an `ARRAY` InitPlan supplies payment IDs for indexed history lookups.
+lost disputes' entries in the range, with what each of the gym's lost disputes has no entry for; an `ARRAY` InitPlan supplies payment IDs for indexed history lookups.
 No statement is added per invoice or month.
 The report only reads billing data and requires no extra runtime configuration.
 

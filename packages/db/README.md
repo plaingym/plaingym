@@ -735,6 +735,17 @@ other invoice keep null. So do existing rows and those an earlier release writes
 No check holds it to the refund's amount: after a rollback, an earlier release splits a refund by lowering `amount_cents`
 alone, so billing counts it up to the amount.
 
+Migration `0099_dispute_reversal_entries.sql` adds the gym-owned `dispute_reversal_entries`: each change of what a lost
+dispute reversed, in the payment's currency (negative when the reversal went down, 0 for a loss that refunds left nothing
+of), and when it counts (`occurred_at`). A
+dispute's entries add up to its `reversed_amount_cents` (`areas/billing/transitions/README.md`, Disputes). They reference
+their dispute's record in the same gym and are deleted with it. `dispute_reversal_entries_occurred_idx` on
+`(gym_id, occurred_at)` serves the revenue report, and `dispute_reversal_entries_record_idx` a dispute's own entries and the
+foreign key. The migration writes one entry for each reversal there is, on its own day with its present amount, so no
+month's figures change. An earlier release neither reads nor writes the table. What one changes on a dispute's record after
+a rollback loses its own day: it counts on the day of the dispute's last entry, or of the loss when it has none, and is
+entered there with the next change. Like the dispute records, the entries are left out of gym exports.
+
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
 error as a cause. `isConnectionError(error)` says whether an error, or one of its causes, means the
 database itself is unusable: a lost, refused or timed-out connection (SQLSTATE class `08`, the
@@ -1119,6 +1130,7 @@ guaranteed order either.
 | household_stripe_customers | Every Stripe customer a household was linked to, how, and when it was adopted |
 | stripe_customer_creations | Per-household state of creating its Stripe customer: reservation, attempt and hold |
 | invoice_dispute_records | Stripe disputes seen on an invoice, the disputed payment and amount, their status, what losing one reversed, and when clearing test data closed them |
+| dispute_reversal_entries | Each change of what a lost dispute reversed, and the day it counts in the reports |
 | payment_method_imports | Saved payment methods imported from Stripe, and when |
 | erasure_customer_redactions | Each erasure that cleared a Stripe customer, keeping the customer ID until its redaction is confirmed and no redaction job for it, or card detach of the household's revoked methods, is pending or running |
 | erasure_redaction_jobs | The daily erasure check's queued redaction jobs, with their keys, ends, releases and resets |

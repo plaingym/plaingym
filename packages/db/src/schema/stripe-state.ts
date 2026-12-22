@@ -79,7 +79,7 @@ export const stripeCustomerCreations = pgTable('stripe_customer_creations', {
  * (`dispute_id`), the invoice's own `dispute_status` counts instead: an earlier release updates only that one.
  * `reversed_amount_cents` is what losing the dispute takes out of the books, at most what the payment's refunds leave of it,
  * and `reversed_at` is when the app recorded the loss. Both stay null for a dispute that isn't lost, and for one already
- * lost before the app recorded reversals.
+ * lost before the app recorded reversals. `dispute_reversal_entries` says when that amount changed.
  *
  * `owner_alerted_at` is when this release settled the owner's alert of the dispute (sent, or possibly sent), null for one an
  * earlier release alerted.
@@ -98,6 +98,22 @@ export const invoiceDisputeRecords = pgTable('invoice_dispute_records', {
   index('invoice_dispute_records_reversed_idx').on(t.gymId, t.reversedAt).where(sql`${t.reversedAt} is not null`),
   check('invoice_dispute_records_reversed_check', sql`(${t.reversedAmountCents} is null) = (${t.reversedAt} is null)
     and (${t.reversedAmountCents} is null or (${t.reversedAmountCents} >= 0 and ${t.paymentId} is not null))`),
+]).enableRLS();
+
+/**
+ * What a lost dispute took out of the books, as dated changes: the loss on its own day (`reversed_at`), 0 when refunds left
+ * nothing of it, and a later change of it, as by a refund, on the day the app recorded that. Amounts are in the payment's
+ * currency, negative when the reversal went down, and a dispute's entries add up to its `reversed_amount_cents`, except after
+ * an earlier release changed that, which writes none. The revenue report reads these, so a month that is over keeps its
+ * figures. They go with their dispute's record.
+ */
+export const disputeReversalEntries = pgTable('dispute_reversal_entries', {
+  ...base(), disputeRecordId: uuid('dispute_record_id').notNull(), amountCents: integer('amount_cents').notNull(),
+  occurredAt: instant('occurred_at').notNull(),
+}, (t) => [...scoped('dispute_reversal_entries', t),
+  ref('dispute_reversal_entries_record_fk', t.gymId, t.disputeRecordId, invoiceDisputeRecords).onDelete('cascade'),
+  index('dispute_reversal_entries_record_idx').on(t.gymId, t.disputeRecordId),
+  index('dispute_reversal_entries_occurred_idx').on(t.gymId, t.occurredAt),
 ]).enableRLS();
 
 /** Saved payment methods the app imported from Stripe rather than collected itself, and when. */

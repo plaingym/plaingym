@@ -2,7 +2,7 @@
 import { eq } from 'drizzle-orm';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { uuidv7 } from './id.js';
-import { expiredCheckoutSessions, gymStripeStates, householdStripeCustomers, invoiceDisputeRecords, paymentMethodImports,
+import { disputeReversalEntries, expiredCheckoutSessions, gymStripeStates, householdStripeCustomers, invoiceDisputeRecords, paymentMethodImports,
   stripeCustomerCreations, stripeDisconnects } from './schema/stripe-state.js';
 import { assertCatalog } from './security/catalog.js';
 import { useTestDatabase } from './testing/database.js';
@@ -19,12 +19,12 @@ const tables = [
   ['gymStripeStates', gymStripeStates], ['householdStripeCustomers', householdStripeCustomers],
   ['stripeCustomerCreations', stripeCustomerCreations], ['invoiceDisputeRecords', invoiceDisputeRecords],
   ['paymentMethodImports', paymentMethodImports], ['stripeDisconnects', stripeDisconnects],
-  ['expiredCheckoutSessions', expiredCheckoutSessions],
+  ['expiredCheckoutSessions', expiredCheckoutSessions], ['disputeReversalEntries', disputeReversalEntries],
 ] as const;
 
 describe('Stripe state storage boundaries', () => {
   it('passes the live forced-RLS and composite-reference catalog check', async () => {
-    expect(await assertCatalog(database.app.sql)).toEqual({ tableCount: 115, tenantTableCount: 103 });
+    expect(await assertCatalog(database.app.sql)).toEqual({ tableCount: 116, tenantTableCount: 104 });
   });
 
   it.each(tables)('keeps %s rows to their own gym', async (name, table) => {
@@ -48,13 +48,15 @@ describe('Stripe state storage boundaries', () => {
     const household = await factory('households', gymB), invoice = await factory('invoices', gymB, { householdId: household.id });
     const payment = await factory('payments', gymB, { invoiceId: invoice.id });
     const method = await factory('paymentMethods', gymB, { householdId: household.id });
-    const ownInvoice = await factory('invoices', gymA);
+    const ownInvoice = await factory('invoices', gymA), dispute = await factory('invoiceDisputeRecords', gymB, { invoiceId: invoice.id });
     const attempts = [
       () => database.forGym(gymA, tx => tx.insert(householdStripeCustomers).values({ gymId: gymA, householdId: household.id, customerId: 'cus_other' })),
       () => database.forGym(gymA, tx => tx.insert(stripeCustomerCreations).values({ gymId: gymA, householdId: household.id })),
       () => database.forGym(gymA, tx => tx.insert(invoiceDisputeRecords).values({ gymId: gymA, invoiceId: invoice.id, disputeId: 'dp_other' })),
       () => database.forGym(gymA, tx => tx.insert(invoiceDisputeRecords).values({ gymId: gymA, invoiceId: ownInvoice.id, disputeId: 'dp_other',
         paymentId: payment.id })),
+      () => database.forGym(gymA, tx => tx.insert(disputeReversalEntries).values({ gymId: gymA, disputeRecordId: dispute.id, amountCents: 5,
+        occurredAt: date })),
       () => database.forGym(gymA, tx => tx.insert(paymentMethodImports).values({ gymId: gymA, paymentMethodId: method.id, importedAt: date })),
     ];
     for (const attempt of attempts) await expect(attempt()).rejects.toMatchObject(missingParent);
@@ -115,6 +117,12 @@ describe('Stripe state keys and values', () => {
     for (const reversal of [{ paymentId: payment.id, reversedAmountCents: 5 }, { paymentId: payment.id, reversedAt: date },
       { paymentId: payment.id, reversedAmountCents: -1, reversedAt: date }, { reversedAmountCents: 5, reversedAt: date }])
       await expect(factory('invoiceDisputeRecords', gymA, { invoiceId: dispute.invoiceId, ...reversal })).rejects.toMatchObject(check);
+
+    // An entry changes the reversal, up or down, and goes with its dispute.
+    const entry = await factory('disputeReversalEntries', gymA, { amountCents: -5 });
+    expect(entry).toMatchObject({ amountCents: -5, occurredAt: date });
+    await database.forGym(gymA, tx => tx.delete(invoiceDisputeRecords).where(eq(invoiceDisputeRecords.id, entry.disputeRecordId)));
+    expect(await database.forGym(gymA, tx => tx.select().from(disputeReversalEntries).where(eq(disputeReversalEntries.id, entry.id)))).toEqual([]);
 
     const imported = await factory('paymentMethodImports', gymA);
     await expect(factory('paymentMethodImports', gymA, { paymentMethodId: imported.paymentMethodId })).rejects.toMatchObject(duplicate);
