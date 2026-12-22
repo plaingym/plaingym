@@ -10,6 +10,7 @@ import { refundLostToDispute, type RefundTransition, type ProcessorRefundTransit
 import type { Refund } from '../../../infra/payments/index.js';
 import { holdGymSettings } from '../../settings/settings.js';
 import { lostToDispute } from '../alerts/refund-owed.js';
+import { overchargedAmounts } from '../collection.js';
 import { chargedAmounts, excessCents, excessRefunds, failedRefunds, recordedCheckouts, refusedPayment, reviewEnd, reviewState, unrefundable,
   type RefusedCheckout } from '../refused-checkout.js';
 import { collectingInvoices, soldInvoiceId } from '../sale-invoices.js';
@@ -25,14 +26,33 @@ export type RefundWarning = {
   fields: { gymId: string; invoiceId: string; refundId: string };
 };
 type RefundRow = typeof refunds.$inferSelect;
+/** A refund staff ask for. `overcharge`: whether they say it gives back an overcharge (true) or is goodwill (false), for a new
+ * refund of an invoice that collects lost money again. Without it, as for one made in Stripe, it gives the overcharge back
+ * first. How much that was is worked out here, and only once: a repeated request keeps the first answer. */
+export interface StaffRefund extends RefundTransition { readonly overcharge?: boolean }
 
-/** The caller holds the invoice lock; every reservation, audit and effect commits with the refund. `verified` marks a
- * report or pending read the processor returned for the row's own processor ID, which only the processor refund path
+/** Locks the invoice a refund is of, after the one whose lost money it collects again, if any: refunds of all the invoices
+ * that collect the same money then follow each other, and count an overcharge once. */
+export async function lockRefundInvoice(tx: Transaction, invoiceId: string): Promise<InvoiceRow> {
+  const [named] = await tx.select({ collectsInvoiceId: invoices.collectsInvoiceId }).from(invoices).where(eq(invoices.id, invoiceId));
+  if (named?.collectsInvoiceId) await lockInvoice(tx, named.collectsInvoiceId);
+  return lockInvoice(tx, invoiceId);
+}
+
+/** Splits what a refund gave back of an overcharge between a part of `amountCents` and the rest of it: the part's goes first. */
+const splitOvercharge = (row: RefundRow, amountCents: number) => {
+  if (row.overchargeCents === null) return { part: null, rest: null };
+  const all = Math.min(row.overchargeCents, row.amountCents), part = Math.min(all, amountCents);
+  return { part, rest: all - part };
+};
+
+/** The caller holds the invoice's locks (`lockRefundInvoice`); every reservation, audit and effect commits with the refund.
+ * `verified` marks a report or pending read the processor returned for the row's own processor ID, which only the processor refund path
  * passes. `tookBack` marks a failure that took money back out of other rows, so the invoice status is recomputed.
  * `handedOver` releases a reservation the processor never answered for as missing, without a notice of its own: the
  * caller tells staff that the money is theirs to give back. */
 export async function applyRefund(tx: Transaction, context: MutationContext, clock: Clock, invoice: InvoiceRow,
-  request: RefundTransition, { appCreated, missing, verified, tookBack, handedOver }: { appCreated?: boolean; missing?: boolean;
+  request: StaffRefund, { appCreated, missing, verified, tookBack, handedOver }: { appCreated?: boolean; missing?: boolean;
     verified?: boolean; tookBack?: boolean; handedOver?: boolean }, warnings: RefundWarning[]): Promise<InvoiceTransitionResult> {
   idSchema.parse(request.refundId); moneySchema.parse({ amountCents: request.amountCents, currency: request.currency });
   if (invoice.status === 'processing') conflict('Payment is processing');
@@ -112,11 +132,14 @@ export async function applyRefund(tx: Transaction, context: MutationContext, clo
     resolvedAt: request.status === 'pending' ? null : clock.now() };
   const missingEffectId = missing && request.status === 'failed' ? uuidv7() : undefined;
   const failure = request.status === 'failed' ? { releasedMissing: missingEffectId !== undefined || handedOver === true } : {};
+  // What a new refund gives back of an overcharge, by what is overcharged before it. One that failed gave nothing back.
+  const overchargeCents = previous || !invoice.collectsInvoiceId || !payment.accepted || refundReleased(request) ? null
+    : request.overcharge === false ? 0 : Math.min(request.amountCents, (await overchargedAmounts(tx, invoice))(payment));
   if (previous) await tx.update(refunds).set({ ...values, ...failure, ...(reversed ? { reversedAt: clock.now() } : {}) })
     .where(eq(refunds.id, request.refundId));
   else {
     const tagged = request.tagged && request.status === 'pending';
-    const inserted = await tx.insert(refunds).values({ ...values, ...failure, id: request.refundId, gymId: context.gymId,
+    const inserted = await tx.insert(refunds).values({ ...values, ...failure, overchargeCents, id: request.refundId, gymId: context.gymId,
       paymentId: request.paymentId, amountCents: request.amountCents, currency: request.currency, createdAt: clock.now(),
       taggedAt: tagged ? clock.now() : null,
       legacyAppReservation: !tagged && request.status === 'pending' && values.processorId === null })
@@ -124,7 +147,7 @@ export async function applyRefund(tx: Transaction, context: MutationContext, clo
     if (!inserted.length) conflict('Refund identity already recorded');
   }
   const recordedRefund = { paymentId: payment.id, amountCents: request.amountCents, currency: request.currency, ...values, ...failure,
-    ...(missingEffectId === undefined ? {} : { missingEffectId }) };
+    ...(missingEffectId === undefined ? {} : { missingEffectId }), ...(overchargeCents === null ? {} : { overchargeCents }) };
   if (!reversed) await audit(tx, context, clock, 'billing.refund.recorded', 'refund', request.refundId, recordedRefund);
   else await audit(tx, context, clock, 'billing.refund.reversed', 'refund', request.refundId, recordedRefund,
     { status: 'succeeded', resolvedAt: previous?.resolvedAt ?? null });
@@ -206,8 +229,8 @@ export async function applyProcessorRefund(tx: Transaction, context: MutationCon
     const review = (await recordedCheckouts(tx, invoice.id)).get(payment.paymentIntentId ?? '');
     if (review && excessCents(payment, review) > 0) return applyOverpaidRefund(tx, context, clock, invoice, payment, review, input, request, warnings);
   }
-  const appCreated = rows.some(row => row.taggedAt !== null && row.id === value.reservationId
-    && row.amountCents === value.amount && row.currency === request.currency);
+  const sent = rows.find(row => row.taggedAt !== null && row.id === value.reservationId
+    && row.amountCents === value.amount && row.currency === request.currency), appCreated = sent !== undefined;
   const recorded = rows.find(row => row.processorId === value.id);
   if (recorded) return applyRefund(tx, context, clock, invoice, { ...request, refundId: recorded.id }, { appCreated, verified: true }, warnings);
   const reservations = rows.filter(row => row.processorId === null && row.status === 'pending');
@@ -235,7 +258,9 @@ export async function applyProcessorRefund(tx: Transaction, context: MutationCon
       { ...request, refundId: matched ?? request.refundId, status: value.status === 'succeeded' ? 'succeeded' : 'failed' }, { tookBack }, warnings);
   }
   if (!refundReleased(value)) await makeRoom(tx, context, clock, invoice, payment, rows, input, request, warnings);
-  return applyRefund(tx, context, clock, invoice, request, { appCreated }, warnings);
+  // One the app sent whose reservation was released meanwhile keeps that reservation's answer about an overcharge.
+  const answer = sent?.overchargeCents == null ? {} : { overcharge: sent.overchargeCents > 0 };
+  return applyRefund(tx, context, clock, invoice, { ...request, ...answer }, { appCreated }, warnings);
 }
 
 const newestFirst = (a: RefundRow, b: RefundRow) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id);
@@ -505,8 +530,11 @@ async function matchByHand(tx: Transaction, context: MutationContext, clock: Clo
   }
   const larger = byHand.find(row => row.amountCents > request.amountCents);
   if (larger) {
-    await tx.update(refunds).set({ amountCents: larger.amountCents - request.amountCents }).where(eq(refunds.id, larger.id));
-    await tx.insert(refunds).values({ ...larger, id: request.refundId, amountCents: request.amountCents, processorId });
+    // The money that stays returned gave the overcharge back first: the matched part, or what a failed one leaves.
+    const leftCents = larger.amountCents - request.amountCents, made = request.status === 'succeeded';
+    const { part, rest } = splitOvercharge(larger, made ? request.amountCents : leftCents);
+    await tx.update(refunds).set({ amountCents: leftCents, overchargeCents: made ? rest : part }).where(eq(refunds.id, larger.id));
+    await tx.insert(refunds).values({ ...larger, id: request.refundId, amountCents: request.amountCents, overchargeCents: made ? part : rest, processorId });
     await matchedAudit(request.refundId, larger.id);
     return { matched: request.refundId };
   }
@@ -532,8 +560,10 @@ async function endRefunds(tx: Transaction, context: MutationContext, clock: Cloc
     const taken = Math.min(row.amountCents, left), part = taken < row.amountCents, id = part ? uuidv7() : row.id, now = clock.now();
     const ended = { status, resolvedAt: now, releasedMissing: false }, processorId = part ? null : row.processorId;
     if (part) {
-      await tx.update(refunds).set({ amountCents: row.amountCents - taken }).where(eq(refunds.id, row.id));
-      await tx.insert(refunds).values({ ...row, ...ended, id, processorId, amountCents: taken, reversedAt: now });
+      // What is left gave the overcharge back first, so the ended part takes goodwill back before it.
+      const overcharge = splitOvercharge(row, row.amountCents - taken);
+      await tx.update(refunds).set({ amountCents: row.amountCents - taken, overchargeCents: overcharge.part }).where(eq(refunds.id, row.id));
+      await tx.insert(refunds).values({ ...row, ...ended, id, processorId, amountCents: taken, overchargeCents: overcharge.rest, reversedAt: now });
     } else await tx.update(refunds).set({ ...ended, reversedAt: now }).where(eq(refunds.id, id));
     if (status === 'canceled') await audit(tx, context, clock, 'billing.refund.replaced', 'refund', id,
       { processorId: by, amountCents: taken, ...(part ? { fromRefundId: row.id } : {}) });

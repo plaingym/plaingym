@@ -77,6 +77,12 @@ export const refundSchema = z.strictObject({
 export const createRefundRequestSchema = moneySchema.extend({
   amountCents: amountCentsSchema.positive(),
   reason: z.string().trim().min(1).nullable().default(null),
+  /**
+   * For a payment with `overchargedCents`: true when the refund gives that overcharge back, false when it is goodwill. The
+   * server works out how much of it did, never more than was overcharged. Without it, the overcharge goes back first. A
+   * repeated request keeps the first answer, and a refund of any other payment has none.
+   */
+  overcharge: z.boolean().optional(),
 });
 export const refundResponseSchema = z.strictObject({ data: refundSchema });
 export const refundListResponseSchema = listResponseSchema(refundSchema);

@@ -6,7 +6,7 @@ import type { Clock } from '@plaingym/shared';
 import { idSchema } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../../core/clock.js';
 import { conflict, instant, notFound, requireMoney, type MutationContext } from '../../../core/interfaces/common.js';
-import type { CardSuccess, CardFailure, ManualPayment, ProcessingFailure, RefundTransition, ProcessorRefundTransition, InvoiceTransitions, InvoiceTransitionResult } from '../../../core/interfaces/invoice-transitions.js';
+import type { CardSuccess, CardFailure, ManualPayment, ProcessingFailure, ProcessorRefundTransition, InvoiceTransitions, InvoiceTransitionResult } from '../../../core/interfaces/invoice-transitions.js';
 import { withJobTransaction, type JobRecovery } from '../../../infra/jobs/index.js';
 import type { ChargeOutcome } from '../../../infra/payments/index.js';
 import type { PaymentsResolver } from '../webhooks/inbox.js';
@@ -20,8 +20,8 @@ import { nextProcessingAudit } from './processing-audit.js';
 import { logError, logWarn } from '../../../core/log.js';
 import { checkoutReviewAction } from '../runner/reconciliation.js';
 import { holdGymSettings, readBillingEnabled, readBillingRules } from '../../settings/settings.js';
-import { applyProcessorRefund, applyRefund, provenanceNeeded, recordRefundProvenance, reviewRefund, type CheckoutRefundTransitions,
-  type RefundWarning } from './refunds.js';
+import { applyProcessorRefund, applyRefund, lockRefundInvoice, provenanceNeeded, recordRefundProvenance, reviewRefund,
+  type CheckoutRefundTransitions, type RefundWarning, type StaffRefund } from './refunds.js';
 import { createInvoiceVoid } from './void.js';
 import { createDisputeTransitions, type DisputeTransitions } from './disputes.js';
 import { createCheckoutReviews, endMatchedReview, heldByReview, type CheckoutReviewTransitions } from './refused-checkout.js';
@@ -55,8 +55,9 @@ export const processingReleased = 'billing.invoice.processing_released';
  */
 export interface FlaggedDebitRecord extends Omit<CardSuccess, 'attemptId'> { stripeCustomerId: string }
 export const flaggedDebitRecorded = 'billing.invoice.flagged_debit_recorded';
-export type BillingInvoiceTransitions = Omit<InvoiceTransitions, 'processingFailed'> & CheckoutReviewTransitions & CheckoutRefundTransitions & DisputeTransitions & {
+export type BillingInvoiceTransitions = Omit<InvoiceTransitions, 'processingFailed' | 'refund'> & CheckoutReviewTransitions & CheckoutRefundTransitions & DisputeTransitions & {
   processingFailed: (context: MutationContext, request: CheckoutProcessingFailure) => Promise<InvoiceTransitionResult>;
+  refund: (context: MutationContext, request: StaffRefund) => Promise<InvoiceTransitionResult>;
   releaseProcessing: (context: MutationContext, request: ProcessingRelease) => Promise<InvoiceTransitionResult>;
   recordFlaggedDebit: (context: MutationContext, request: FlaggedDebitRecord) => Promise<InvoiceTransitionResult>;
   /** Staff release an invoice held for review; applied once, ignored when it isn't held, and queues the notice a held debit skipped. */
@@ -403,11 +404,11 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
           request.outcome !== 'canceled' ? false : row.status === 'requires_action' ? 'action_needed' : 'other');
       });
     },
-    async refund(context: MutationContext, request: RefundTransition) {
+    async refund(context: MutationContext, request: StaffRefund) {
       let warnings: RefundWarning[] = [];
       const value = await scope(context.gymId, async tx => {
         warnings = [];
-        const invoice = await lockInvoice(tx, request.invoiceId);
+        const invoice = await lockRefundInvoice(tx, request.invoiceId);
         return applyRefund(tx, context, clock, invoice, request, {}, warnings);
       });
       for (const { event, fields } of warnings) logWarn(event, fields);
@@ -417,7 +418,7 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       let warnings: RefundWarning[] = [];
       const apply = (asked: boolean) => scope(context.gymId, async (tx): Promise<{ needed: string[] } | { value: InvoiceTransitionResult }> => {
         warnings = [];
-        const invoice = await lockInvoice(tx, request.invoiceId);
+        const invoice = await lockRefundInvoice(tx, request.invoiceId);
         if (!asked) {
           const needed = await provenanceNeeded(tx, context, invoice, request);
           if (needed.length) return { needed };

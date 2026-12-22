@@ -10,7 +10,6 @@ import { localDate } from '@plaingym/shared/time';
 import { clock as systemClock } from '../../core/clock.js';
 import { logError } from '../../core/log.js';
 import { notFound, type MutationContext } from '../../core/interfaces/common.js';
-import type { InvoiceTransitions } from '../../core/interfaces/invoice-transitions.js';
 import type { GymSettingsAccessor } from '../../core/interfaces/gym-settings.js';
 import { stripeSwitch, stripeSwitchSnapshot, stripeWriteCurrent } from './stripe-writes.js';
 import { catalogAudit } from './catalog.js';
@@ -19,6 +18,7 @@ import { loadHousehold, loadInvoice, presentRefund, type PaymentOptions } from '
 import { paymentConflict, paymentUnavailable } from './payments.errors.js';
 import { recordedCheckouts, unrefundable } from './refused-checkout.js';
 import { markRefundSending, markRefundSent, pastRefundWindow, sameRefund, settleLapsed } from './transitions/lapsed-refunds.js';
+import type { BillingInvoiceTransitions } from './transitions/index.js';
 import { duplicateReservation } from './transitions/store.js';
 import { withJobTransaction } from '../../infra/jobs/index.js';
 import { CardImportRefused, isProviderOutage, PaymentMethodCustomerDeleted } from '../../infra/payments/index.js';
@@ -26,7 +26,7 @@ import { holdGymSettings, readGymSettings } from '../settings/settings.js';
 import { bankAccountType, cardImportSnapshotVersion, customerCardImportJob } from './customer-card-import.js';
 import { customerAdoptedAction, recordCustomerAdoption } from './customer-adoption.js';
 
-type Options = PaymentOptions & { scope: typeof forGym; clock: Clock; transitions: InvoiceTransitions; settings: GymSettingsAccessor;
+type Options = PaymentOptions & { scope: typeof forGym; clock: Clock; transitions: BillingInvoiceTransitions; settings: GymSettingsAccessor;
   caughtUp: NonNullable<PaymentOptions['caughtUp']> };
 export const receiptJob = 'billing.payments.receipt';
 export const detachJob = 'billing.payments.detach';
@@ -307,8 +307,10 @@ export function createPaymentMutations({ scope, clock, settings, transitions, jo
       }
       const refundId = pending?.id ?? uuidv7(), base = { invoiceId: invoice.id, paymentId, refundId, amountCents: request.amountCents, currency: request.currency };
       // Only a new card reservation is tagged. Whether its request names the row comes from the stored row, never from
-      // this call, so a retry repeats the parameters its idempotency key was first sent with.
-      await transitions.refund(context, { ...base, status: 'pending', ...(provider ? { tagged: true } : {}) });
+      // this call, so a retry repeats the parameters its idempotency key was first sent with. The answer about an overcharge
+      // is stored with the new reservation too, so a retry keeps the first one.
+      await transitions.refund(context, { ...base, status: 'pending', ...(provider ? { tagged: true } : {}),
+        ...(request.overcharge === undefined ? {} : { overcharge: request.overcharge }) });
       // A switch from test to live holds the gym row for its whole save. Waiting for it once the reservation has committed
       // means the switch either sees this pending refund (and refuses to run) or committed first and marked the payment
       // as test, which the refund then refuses. A disconnect holds the same row. This request has sent nothing yet.

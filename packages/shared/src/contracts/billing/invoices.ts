@@ -111,10 +111,11 @@ export const invoiceDetailSchema = z.strictObject({
    * so a refund the app makes can't take it again. A lost dispute recorded without its amount counts as the whole payment.
    * A payment staff recorded from a Checkout that didn't match its invoice says what the app can't refund:
    * `refundInStripeOnly` when Stripe took it in another currency, and `notChargedCents` for the part of the recorded amount
-   * Stripe never took.
+   * Stripe never took. `overchargedCents` is how much of a payment of an invoice that collects lost money again is more than
+   * is still owed, while the invoices collecting it ask for too much: a refund of it says whether it gives that back.
    */
   payments: z.array(paymentSchema.extend({ lostToDisputeCents: amountCentsSchema.positive().optional(),
-    refundInStripeOnly: z.literal(true).optional(), notChargedCents: amountCentsSchema.positive().optional() })),
+    overchargedCents: amountCentsSchema.positive().optional(), refundInStripeOnly: z.literal(true).optional(), notChargedCents: amountCentsSchema.positive().optional() })),
   refunds: z.array(refundSchema),
   /**
    * The earliest completed Checkout of this invoice whose payment the app couldn't record and staff haven't settled, with

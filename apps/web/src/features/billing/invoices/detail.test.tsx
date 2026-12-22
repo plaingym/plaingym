@@ -146,10 +146,12 @@ const message = (words: string) => screen.getAllByText(words).map(element => ele
 const focusMovesTo = (element: () => unknown) => waitFor(() => expect(document.activeElement).toBe(element()));
 function startRefund(answer: () => Response, initial: InvoiceDetail = paid) {
   let shown = initial;
+  const bodies: unknown[] = [];
   const refundClient = createInvoiceClient(async (path, init) => {
     const url = new URL(String(path), 'http://gym.test');
     if (url.pathname === '/api/billing/invoices/' + invoice.id) return Response.json({ data: shown });
     if (url.pathname === `/api/billing/payments/${id(4)}/refunds` && init?.method === 'POST') {
+      bodies.push(JSON.parse(String(init.body)));
       const response = answer();
       if (response.ok) {
         const refund = ((await response.clone().json()) as { data: InvoiceDetail['refunds'][number] }).data;
@@ -164,6 +166,7 @@ function startRefund(answer: () => Response, initial: InvoiceDetail = paid) {
     <ShellServicesContext.Provider value={createShellServices(async () => bootstrap)}>
       <InvoiceDetails gymId={gymId} invoiceId={invoice.id} client={refundClient} access={{ record: true, refund: true, links: true }}/>
     </ShellServicesContext.Provider></QueryClientProvider>);
+  return bodies;
 }
 const failedText = "The refund didn't go through. Nothing was returned to the member.";
 const pendingText = 'The refund is processing. It shows as pending until Stripe confirms it.';
@@ -542,6 +545,31 @@ it('offers nothing of a payment a lost dispute took whole', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Refund' }));
   expect(screen.getByText('Remaining refundable amount: $0.00')).toBeDefined();
   expect(screen.getByText(/A lost dispute took \$80\.00 of this payment/)).toBeDefined();
+});
+const refunded = () => Response.json({ data: { id: id(6), createdAt, paymentId: id(4), amountCents: 2500, currency: 'USD', status: 'succeeded',
+  reason: null, resolvedAt: createdAt } });
+it.each([
+  ['It gives back the overcharge', true],
+  ['It is goodwill', false],
+] as const)('asks what a refund of an overcharged payment is for before it sends one: %s', async (choice, overcharge) => {
+  const bodies = startRefund(refunded, { ...paid, payments: [{ ...paid.payments[0]!, overchargedCents: 1000 }] });
+  fireEvent.click(await screen.findByRole('button', { name: 'Refund' }));
+  const question = within(screen.getByRole('group', { name: 'What is this refund for?' }));
+  expect(question.getByText(/\$10\.00 of this payment is an overcharge/)).toBeDefined();
+  // Nothing is chosen for staff, and the form isn't sent without an answer.
+  expect(question.getAllByRole('radio').map(radio => (radio as HTMLInputElement).checked)).toEqual([false, false]);
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
+  expect(bodies).toEqual([]);
+  fireEvent.click(question.getByRole('radio', { name: new RegExp('^' + choice) }));
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
+  await waitFor(() => expect(bodies).toEqual([{ amountCents: 2500, currency: 'USD', reason: null, overcharge }]));
+});
+it('asks nothing about a refund of any other payment', async () => {
+  const bodies = startRefund(refunded);
+  fireEvent.click(await screen.findByRole('button', { name: 'Refund' }));
+  expect(screen.queryByRole('radio')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: submitAction }));
+  await waitFor(() => expect(bodies).toEqual([{ amountCents: 2500, currency: 'USD', reason: null }]));
 });
 /** A $25.00 payment a lost dispute took whole, with the invoices staff made to collect it and what none collects yet. */
 const reversedDetail = (leftCents: number, made: NonNullable<InvoiceDetail['collectAgain']>['invoices'] = []): InvoiceDetail => ({ ...paid,

@@ -33,7 +33,7 @@
   "collectionTooHighBody": "A refund reported after a lost payment dispute, or a returned bank debit, means less is owed on invoice {number} than is being collected again. Billing doesn't change or void any invoice by itself.",
   "collectionTooHigh.unpaid": "Invoice {collecting} asks for {asked}, of which {owed} is still owed. It isn't paid, so void it. If something is still left to collect, then choose Collect again on invoice {number} to make a new invoice.",
   "collectionTooHigh.processing": "Invoice {collecting} asks for {asked}, of which {owed} is still owed. Its payment is still processing. If the payment succeeds, refund {difference} of it. If it fails, void the invoice and, if something is still left to collect, choose Collect again on invoice {number}.",
-  "collectionTooHigh.paid": "Invoice {collecting} asks for {asked} and is paid, but only {owed} of it is owed. Refund {difference} of its payment. This allows for anything already refunded of it.",
+  "collectionTooHigh.paid": "Invoice {collecting} asks for {asked} and is paid, but only {owed} of it is owed. Refund {difference} of its payment. This allows for anything already refunded of it, except goodwill.",
   "checkoutMismatch.invoice": "The payment names another invoice.",
   "checkoutMismatch.customer": "Its Stripe customer isn't the one saved for this household.",
   "checkoutMismatch.currency": "It was made in another currency than the invoice.",

@@ -20,6 +20,7 @@ import { checkoutReviewAction, createReconciliation } from './runner/reconciliat
 import { processingIntents } from './transitions/bank.js';
 import { paymentIntentsCatchup } from './transitions/intents.catchup.js';
 import { collectAgainDetail, createCollectAgain } from './collect-again.js';
+import { overchargedAmounts } from './collection.js';
 import { invoiceReversals, reversedInvoice } from './dispute-records.js';
 import { hasOpenDispute } from './disputes-refunds.js';
 import { lostToDispute, owedBackInvoiceCondition } from './alerts/refund-owed.js';
@@ -182,13 +183,13 @@ export function createPaymentService(options: PaymentOptions = {}) {
       const debitMismatch = flagged !== null && await recordableMismatch(tx, id, flagged);
       const stripeRefundLeftCents = await stripeRefundLeft(tx, id);
       // What a lost dispute took of each payment, which a refund the app makes can't take again (`applyRefund`).
-      const lost = await lostToDispute(tx, id);
+      const lost = await lostToDispute(tx, id), overcharged = await overchargedAmounts(tx, row);
       const reversals = await invoiceReversals(tx, id), again = await collectAgainDetail(tx, row);
       const review = await openCheckoutReview(tx, id), settled = await recordedCheckouts(tx, id);
       const withLost = (payment: typeof paid[number]) => {
-        const lostToDisputeCents = lost(payment);
+        const lostToDisputeCents = lost(payment), overchargedCents = overcharged(payment);
         const { stripeOnly, notChargedCents } = unrefundable(payment, settled.get(payment.paymentIntentId ?? ''));
-        return { ...presentPayment(payment), ...(lostToDisputeCents > 0 ? { lostToDisputeCents } : {}),
+        return { ...presentPayment(payment), ...(lostToDisputeCents > 0 ? { lostToDisputeCents } : {}), ...(overchargedCents > 0 ? { overchargedCents } : {}),
           ...(stripeOnly ? { refundInStripeOnly: true as const } : {}), ...(notChargedCents ? { notChargedCents } : {}) };
       };
       return c.invoiceDetailSchema.parse({ invoice: presentInvoice(row), debitFlagged, debitMismatch, ...(stripeRefundLeftCents ? { stripeRefundLeftCents } : {}),

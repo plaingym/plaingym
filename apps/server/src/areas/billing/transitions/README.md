@@ -235,8 +235,9 @@ of it before, as with a returned bank debit:
 * A refund that lowers a reversal after the money was collected again can leave the invoices made for it asking for more
   than is still owed (`overAsking`, `../collection.ts`). Owners and admins get a `collection_too_high` notice naming each,
   what it asks for and what of that is owed: void one that isn't paid, or refund the difference of one that is. Void
-  invoices don't count, and what staff refunded of a paid one counts as given back, as does what Stripe never took or already
-  returned of a payment staff recorded from a Checkout (`stripeAmounts`). One notice is queued for each lowering, in the
+  invoices don't count. What a refund of a paid one gave back of the overcharge does (`refunds.overcharge_cents`, worked out
+  by `applyRefund`; `../payments.README.md`), and a goodwill refund doesn't, nor does it lower what is owed. What Stripe never took or already returned of a
+  payment staff recorded from a Checkout counts as given back too (`stripeAmounts`). One notice is queued for each lowering, in the
   refund's transaction, so a repeated report queues none. It reads what is still too much as it goes out, and
   completes unsent when nothing is: the refund failed, staff voided the invoice, or a switch to live marked the payment as a
   test one. Billing changes no invoice itself, and the reversal keeps its amount and day.

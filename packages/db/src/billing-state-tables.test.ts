@@ -214,7 +214,7 @@ describe('billing state tables', () => {
     expect(read.attempt).toMatchObject({ reservedMode: null, reservedJobId: null });
     expect(read.refund).toMatchObject({ releasedMissing: null, missingFoundAt: null, missingFoundFailedAt: null,
       missingFailedBeforeFoundAt: null, releaseCorrectedAt: null, reversedAt: null, staffRequestedAt: null, duplicateReservedAt: null,
-      legacyAppReservation: false });
+      legacyAppReservation: false, overchargeCents: null });
     expect(read.sale).toMatchObject({ creditsNotGrantedAt: null });
 
     const at = new Date('2026-02-01T00:00:00Z');
@@ -226,6 +226,11 @@ describe('billing state tables', () => {
     const [updatedRefund] = await db.forGym(gymA, tx => tx.update(refunds).set({ releasedMissing: true, reversedAt: at,
       legacyAppReservation: true }).where(eq(refunds.id, refund.id)).returning());
     expect(updatedRefund).toMatchObject({ releasedMissing: true, reversedAt: at, legacyAppReservation: true });
+    const change = (values: Partial<typeof refunds.$inferInsert>) => db.forGym(gymA, tx => tx.update(refunds).set(values).where(eq(refunds.id, refund.id)));
+    await change({ overchargeCents: refund.amountCents });
+    await expect(change({ overchargeCents: -1 })).rejects.toMatchObject(rejected('23514'));
+    // An earlier release, back after a rollback, splits a refund by lowering its amount alone.
+    await expect(change({ amountCents: refund.amountCents - 1 })).resolves.toBeDefined();
     const [updatedSale] = await db.forGym(gymA, tx => tx.update(classPackSales).set({ creditsNotGrantedAt: at })
       .where(eq(classPackSales.id, sale.id)).returning());
     expect(updatedSale).toMatchObject({ creditsNotGrantedAt: at });

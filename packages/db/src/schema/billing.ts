@@ -288,7 +288,12 @@ export const refunds = pgTable('refunds', {
   staffRequestedAt: instant('staff_requested_at'), duplicateReservedAt: instant('duplicate_reserved_at'),
   /** True for an untagged reservation the app created (recorded pending with no processor ID), not an external refund. */
   legacyAppReservation: boolean('legacy_app_reservation').notNull().default(false),
+  /** Of a refund of an invoice that collects lost money again, how much gave an overcharge back; the rest was goodwill. Null
+   * for a refund of any other invoice, and for one from before the column. It can exceed the amount only when an earlier
+   * release split the refund after a rollback, so no check refuses that, and billing counts it up to the amount. */
+  overchargeCents: integer('overcharge_cents'),
 }, (t) => [...scoped('refunds', t),
+  check('refunds_overcharge_check', sql`${t.overchargeCents} >= 0`),
   foreignKey({ name: 'refunds_payment_fk', columns: [t.gymId, t.paymentId, t.currency], foreignColumns: [payments.gymId, payments.id, payments.currency] }),
   unique('refunds_processor_key').on(t.gymId, t.processorId),
   index('refunds_payment_idx').on(t.gymId, t.paymentId),

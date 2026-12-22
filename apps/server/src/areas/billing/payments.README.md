@@ -234,7 +234,7 @@ invoice or one made for it:
   retries skip it (`not_auto_collectable`), also after a staff charge that failed.
 * `invoices.collects_invoice_id` names the original. What is left is everything reversed on the original and on those
   invoices, which can be disputed too, less the amounts of those that aren't void. So voiding one lets staff collect again,
-  and refunding one doesn't. A payment that a switch from test to live marked as a Stripe test payment moved no money, so
+  and a goodwill refund of one doesn't. What a refund gave back of an overcharge (below) comes off those amounts. A payment that a switch from test to live marked as a Stripe test payment moved no money, so
   what a dispute reversed of it is never left to collect, and an invoice made for it in test mode takes nothing off what
   live disputes reversed.
 * A cancelled private lesson whose payment comes back (`returnedLessons`, `sale-invoices.ts`) has nothing left to collect:
@@ -243,6 +243,15 @@ invoice or one made for it:
 * A refund reported late lowers a reversal, and can leave the invoices made to collect it asking for more than is still
   owed. Billing changes none of them: owners and admins get a notice naming them ([invoice transitions](transitions/README.md),
   Disputes; `collection.ts`).
+* While they do, the detail says how much of each payment of such an invoice is an overcharge (`overchargedCents`), and a
+  refund of it says whether it gives that back (`overcharge` on `POST /api/billing/payments/{paymentId}/refunds`). The server
+  works out how much of the refund did, once, when it records the refund: at most what was overcharged, nothing for a goodwill
+  one, and the overcharge first without an answer, as for a refund made in Stripe. It stores that in
+  `refunds.overcharge_cents`, which **Collect again** and the notice both read. The refund holds the original invoice's lock
+  before its own (`lockRefundInvoice`), so two refunds never count the same overcharge. A retry keeps the first answer, and a
+  refund that fails gives its amount up. One that Stripe reports after its reservation was released keeps the
+  reservation's answer. One from before the column has none: the notice counts it as given back, and
+  **Collect again** as goodwill.
 * The body is the whole amount staff confirmed. Under the lock of the original invoice, and then of those already made to
   collect it, it refuses `nothing_to_collect`, and `collect_again_changed` for any other amount, so two requests make one
   invoice, and a refund of any of them recorded meanwhile is counted. Each is audited as

@@ -24,6 +24,7 @@ import { CustomerCardImport } from './customer-cards.js';
 import { CardList } from './card-list.js';
 import { CheckoutChoice, CheckoutReviewNotice, type CheckoutWay } from './settle-checkout.js';
 import { CollectAgainNotice, ReversedBadge } from './collect-again.js';
+import { RefundKind, refundKind } from './refund-kind.js';
 
 /** `settleDebit`: the owner-only record of a settled bank debit flagged for its Stripe customer. */
 export interface InvoiceAccess { record: boolean; refund: boolean; links: boolean; settleDebit?: boolean }
@@ -155,7 +156,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
       if (action.kind === 'refund') {
         const result = await client.call('createRefund', { amountCents: parseMinorUnits(String(form.get('amount')), action.payment.currency,
           { anyMinorUnit: action.payment.method !== 'card' }),
-          currency: action.payment.currency, reason: form.get('reason') || null }, { paymentId: action.payment.id });
+          currency: action.payment.currency, reason: form.get('reason') || null, ...refundKind(form) }, { paymentId: action.payment.id });
         creditChanged = result.data.status === 'succeeded';
         if (result.data.status !== 'succeeded') {
           setMessage(text(result.data.status === 'pending' ? 'refundPending' : 'refundFailed'));
@@ -197,6 +198,8 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
   // The server refuses every way of collecting or voiding while a completed Checkout waits, so none is offered.
   const collectible = unpaid && !data.checkoutReview;
   const stripeRefundLeft = access.refund ? data.stripeRefundLeftCents : undefined;
+  // From the current read, not the payment the form opened with: a refused refund reads the invoice again.
+  const overcharged = action?.kind === 'refund' ? data.payments.find(payment => payment.id === action.payment.id)?.overchargedCents : undefined;
   // The method list shows a default the run can't charge, so the disabled Charge button says why.
   const unchargedReason = allCards.data === 'uncharged';
   const amountDue = money(invoice.amountCents, invoice.currency);
@@ -316,6 +319,7 @@ export function InvoiceDetails({ gymId, invoiceId, access, client = invoiceClien
             {action.payment.notChargedCents !== undefined && <p>
               {text('notChargedHelp', { amount: money(action.payment.notChargedCents, action.payment.currency) })}</p>}
             <Label className="block">{text('amount')}<Input name="amount" required inputMode="decimal" defaultValue={minorUnitsToInput(refundable(data, action.payment), action.payment.currency)}/></Label>
+            {overcharged !== undefined && <RefundKind amount={money(overcharged, action.payment.currency)}/>}
             <Label className="block">{text('reason')}<Input name="reason"/></Label>
           </>}
           {action.kind === 'charge' && <p>{text('chargeHelp', { amount: amountDue })}</p>}

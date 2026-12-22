@@ -32,6 +32,9 @@ export function createStripeRefundRecord({ scope, clock, caughtUp }: { scope: ty
     // As for a refund made in the app: whether a payment is a duplicate may be only in audit rows.
     await caughtUp(context.gymId);
     return scope(context.gymId, async tx => {
+      // In the order `lockRefundInvoice` takes them.
+      const { collectsInvoiceId } = await loadInvoice(tx, invoiceId);
+      if (collectsInvoiceId) await loadInvoice(tx, collectsInvoiceId, true);
       let invoice = await loadInvoice(tx, invoiceId, true);
       const payments = await processorPaymentsLeftToStaff(tx, invoice.id);
       if (payments.some(row => row.pending)) paymentConflict('pending_refund', 'Resolve the pending refund first');

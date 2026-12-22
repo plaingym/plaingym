@@ -729,6 +729,12 @@ latest saved Stripe key gave a failed webhook event, which stays when `restarted
 used an older key. Existing rows keep null until the next saved key, and `restarted_at` stands in for it. The previous
 minor release neither reads nor writes it.
 
+Migration `0098_refund_overcharge.sql` adds the nullable `refunds.overcharge_cents`, checked as 0 or more: how much of a
+refund of an invoice that collects lost money again gave an overcharge back, the rest being goodwill. Refunds of any
+other invoice keep null. So do existing rows and those an earlier release writes, and billing counts those as it did before.
+No check holds it to the refund's amount: after a rollback, an earlier release splits a refund by lowering `amount_cents`
+alone, so billing counts it up to the amount.
+
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
 error as a cause. `isConnectionError(error)` says whether an error, or one of its causes, means the
 database itself is unusable: a lost, refused or timed-out connection (SQLSTATE class `08`, the

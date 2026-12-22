@@ -142,6 +142,9 @@ detail's `lostToDisputeCents`), and uses that amount as its initial input. When
 a lost dispute took any of the payment, the dialog says how much and that a
 refund made in Stripe's Dashboard is still recorded; the server's refusal of a
 refund over what is left (`refund_lost_to_dispute`) shows its own message.
+For a payment with `overchargedCents`, which only an invoice that collects lost
+money again has, the dialog also asks whether the refund gives that overcharge
+back or is goodwill (`refund-kind.tsx`). Staff must choose; neither is preset.
 
 Receipt view reads the stored invoice lines, payments and refunds. Pay links use
 the signed-link contracts directly, and are bound to one invoice and household.
