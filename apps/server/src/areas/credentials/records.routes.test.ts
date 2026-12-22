@@ -265,6 +265,52 @@ describe('credential records against PostgreSQL and forced RLS', () => {
     await gyms.factory('householdUsers', gyms.b.gymId, { householdId: foreignHome.id, userId: gyms.b.users.front_desk, scope: 'payer', memberId: null });
     expect((await send(app('front_desk', gyms.b), 'POST', '/api/credentials/records', { ...body, memberId: child.id })).status).toBe(404);
   });
+  it('keeps front desk staff without a portal login from checking a credential of anyone in the household of the member their staff profile is linked to', async () => {
+    const reasonOf = async (response: Response) => ((await response.json()) as { error: { details?: { reason?: string[] } } }).error.details?.reason;
+    const body = { typeId: regional, expiresOn: '2028-01-01' };
+    const parent = await member(), child = await member(), stranger = await member();
+    await db.forGym(gyms.a.gymId, tx => tx.update(members).set({ householdId: parent.householdId }).where(eq(members.id, child.id)));
+    // A coach who lives there too: their record sits on a profile linked to a member of the household.
+    const partner = await member();
+    await db.forGym(gyms.a.gymId, tx => tx.update(members).set({ householdId: parent.householdId }).where(eq(members.id, partner.id)));
+    const partnerProfile = await coach(partner.id);
+    // The user's portal logins from the tests above would refuse some of these by themselves.
+    const deskUser = (await gyms.factory('authUser', gyms.a.gymId)).id;
+    await gyms.factory('staffRoles', gyms.a.gymId, { userId: deskUser, role: 'front_desk' });
+    const deskProfile = await gyms.factory('staffProfiles', gyms.a.gymId, { userId: deskUser, displayName: 'Desk parent', memberId: parent.id });
+    const desk = credentialApp(db, gyms, 'front_desk', { ...gyms.a, users: { ...gyms.a.users, front_desk: deskUser } });
+    const refused = async (response: Response) => {
+      expect(response.status).toBe(403);
+      expect(await reasonOf(response)).toEqual(['own_credential']);
+    };
+    for (const holder of [{ memberId: parent.id }, { memberId: child.id }, { memberId: partner.id }, { staffProfileId: partnerProfile.id }])
+      await refused(await send(desk, 'POST', '/api/credentials/records', { ...body, ...holder }));
+    const checked = await add({ ...body, memberId: child.id }, 'admin');
+    const edit = (as: ReturnType<typeof credentialApp>) => send(as, 'PATCH', `/api/credentials/records/${checked.id}`, { revision: 1, expiresOn: '2030-01-01' });
+    await refused(await edit(desk));
+    expect((await edit(app('admin'))).status).toBe(200);
+    // Another household is theirs to check, and so is this one once the profile is no longer linked to its member.
+    expect((await send(desk, 'POST', '/api/credentials/records', { ...body, memberId: stranger.id })).status).toBe(200);
+    await db.forGym(gyms.a.gymId, tx => tx.update(staffProfiles).set({ memberId: null }).where(eq(staffProfiles.id, deskProfile.id)));
+    expect((await send(desk, 'POST', '/api/credentials/records', { ...body, memberId: child.id })).status).toBe(200);
+  });
+  it('counts only this gym\'s profile link when it reads the household, also where row-level security doesn\'t apply', async () => {
+    const login = await gyms.factory('authUser', gyms.a.gymId), kim = await member(), other = await member(gyms.b.gymId);
+    // The same login is staff in both gyms and linked to a member of the other one only.
+    await gyms.factory('staffProfiles', gyms.a.gymId, { userId: login.id, displayName: 'Here' });
+    await gyms.factory('staffProfiles', gyms.b.gymId, { userId: login.id, displayName: 'Elsewhere', memberId: other.id });
+    const theirs = await gyms.factory('credentialTypes', gyms.b.gymId, { name: 'Regional association', holders: 'both', expires: true });
+    const actor = (gymId: string) => ({ gymId, userId: login.id, roles: ['front_desk'] as const, timezone });
+    const open = openConnection(db.maintenanceUrl, 1);
+    try {
+      const unguarded = createCredentialRecordsService({ scope: scopedDatabase(open.db).forGym, clock: gyms.clock });
+      expect((await unguarded.create(actor(gyms.a.gymId), { typeId: regional, memberId: kim.id, expiresOn: '2028-01-01' })).data.status).toBe('current');
+      await expect(unguarded.create(actor(gyms.b.gymId), { typeId: theirs.id, memberId: other.id, expiresOn: '2028-01-01' }))
+        .rejects.toMatchObject({ code: 'forbidden', details: { reason: ['own_credential'] } });
+    } finally { await open.close(); }
+    // Through the routes, the other gym's household answers as missing here.
+    expect((await send(app('front_desk'), 'POST', '/api/credentials/records', { typeId: regional, memberId: other.id, expiresOn: '2028-01-01' })).status).toBe(404);
+  });
   it('renews a checked or a rejected record, never a submission still waiting for review', async () => {
     const kim = await member();
     const earlier = (status: string, values: Record<string, unknown> = {}) => gyms.factory('credentialRecords', gyms.a.gymId, { typeId: regional,

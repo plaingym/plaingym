@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { z } from 'zod';
 import { idSchema, revisionSchema } from './common.js';
-import { credentialProofRetentionSchema, credentialRecordResponseSchema, credentialTypeResponseSchema } from './credentials.js';
+import { credentialProofRetentionSchema, credentialRecordResponseSchema, credentialTypeResponseSchema, ownCredentialNote } from './credentials.js';
 import type { EndpointContract, RawEndpointContract } from './definition.js';
 
 /**
@@ -43,9 +43,11 @@ export const credentialProofContracts = {
     params: z.strictObject({ typeId: idSchema }), body: updateCredentialTypeProofsRequestSchema, response: credentialTypeResponseSchema },
   uploadProof: { method: 'put', path: '/api/credentials/proofs/{recordId}', permission: { kind: 'staff', capability: 'credentials.manage' },
     description: 'A PNG, JPEG, WebP or PDF of at most 10 MiB, checked by content; replaces the record\'s file. Refused when the '
-      + 'type takes no file (reason `no_proof`), and on a staff-recorded record of a type that deletes on approval (reason `retention`).',
+      + 'type takes no file (reason `no_proof`), and on a staff-recorded record of a type that deletes on approval (reason `retention`). '
+      + `Changing the file of a current record ${ownCredentialNote}`,
     params: recordParams, contentType: 'multipart/form-data', body: uploadCredentialProofRequestSchema, response: credentialRecordResponseSchema },
   removeProof: { method: 'delete', path: '/api/credentials/proofs/{recordId}', permission: { kind: 'staff', capability: 'credentials.manage' },
+    description: `Deletes the record's file and keeps the record. Removing the file of a current record ${ownCredentialNote}`,
     params: recordParams, body: removeCredentialProofRequestSchema, response: credentialRecordResponseSchema },
 } as const satisfies Record<string, EndpointContract>;
 /** The file itself, served to the gym's staff only, never through a public address. */

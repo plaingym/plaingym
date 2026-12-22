@@ -2,7 +2,7 @@
 // Credential expiry reminders: a daily scan per gym takes each due step in the transaction that queues its email, and
 // the send job rereads the record before the email goes, so a renewal recorded meanwhile cancels it.
 import { and, asc, eq, gt, gte, inArray, isNull, lte } from 'drizzle-orm';
-import { credentialRecords, credentialReminderSends, credentialTypes, forGym, members, staffProfiles, staffRoles, uuidv7, writeAudit,
+import { credentialRecords, credentialReminderSends, credentialTypes, forGym, members, staffProfiles, uuidv7, writeAudit,
   type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { dateSchema, idSchema } from '@plaingym/shared/contracts';
@@ -18,7 +18,8 @@ import { renderCredentialReminder } from '../../emails/credentials/reminders.js'
 import { readMemberNoticeEmails } from '../bookings/bookings.recipients.js';
 import { householdRecipient } from '../members/household-recipient.js';
 import { needsGuardian } from '../waivers/snapshot.js';
-import { readHolderStandings, type CredentialHolderKey, type CredentialRecordRow } from './holders.query.js';
+import { readHolderStandings, recordHolders, waitingMemberStatuses, type CredentialHolderKey,
+  type CredentialRecordRow } from './holders.query.js';
 import { dueStep, reminderHorizon, reminderSteps, takenForEarlierExpiry } from './reminders.steps.js';
 import { credentialDay } from './state.js';
 
@@ -80,41 +81,41 @@ export function renewalUrl(origin: string, record: Pick<CredentialRecordRow, 'ty
 type Recipient = { kind: 'member'; memberId: string; to: string; name: string; locale: Locale }
   | { kind: 'staff'; userId: string; name: string; locale: Locale };
 /**
- * Who a reminder reaches, read inside forGym: an adult member at their own address (else their household's), a
- * minor's household payers at the household's address, or a staff profile's login. A record left on a former staff
- * profile (its login lost its staff role) of a type members hold goes to the active or frozen member the profile is
- * linked to, as theirs. Null when nobody can get it: an erased or cancelled member, an address opted out or
- * undeliverable, member emails off, or a profile without a login.
+ * Who a reminder reaches, read inside forGym: the holder the digest and the Credentials report list the record under
+ * (`recordHolders`). A member holder is reached at their own address (else their household's), a minor through the
+ * household's payers at its address, and a staff holder at that profile's login. A record on the row of a trial,
+ * visitor or prospect member that nobody is listed for reaches that member, and so does one on a member's row listed
+ * under a profile without a login, unless the member is cancelled or erased. Null when nobody can get it: no holder, an
+ * address opted out or undeliverable, member emails off, or a profile's own record without a login.
  */
 async function recipient(tx: Transaction, gymId: string, record: CredentialRecordRow, now: Date, timezone: string,
   memberEmails: boolean): Promise<Recipient | null> {
-  const gym = await readGymLocale(tx, gymId);
-  const toMember = async (memberId: string, activeOnly: boolean): Promise<Recipient | null> => {
-    if (!memberEmails) return null;
-    const [member] = await tx.select({ householdId: members.householdId, firstName: members.firstName, dateOfBirth: members.dateOfBirth,
-      status: members.status, anonymizedAt: members.anonymizedAt }).from(members).where(eq(members.id, memberId));
-    if (!member || member.anonymizedAt || member.status === 'cancelled') return null;
-    if (activeOnly && member.status !== 'active' && member.status !== 'frozen') return null;
-    // A known birth date under adult age is a minor; an unknown one counts as an adult, as other member notices do.
-    if (member.dateOfBirth && needsGuardian(member.dateOfBirth, now, timezone)) {
-      const home = await householdRecipient(tx, gymId, member.householdId);
-      return home && !home.suppressed
-        ? { kind: 'member', memberId, to: home.email, name: member.firstName, locale: personLocale(home.language, gym) } : null;
-    }
-    const [reader] = await readMemberNoticeEmails(tx, gymId, [memberId]);
-    return reader ? { kind: 'member', memberId, to: reader.address, name: member.firstName, locale: personLocale(reader.language, gym) } : null;
-  };
-  if (record.memberId) return toMember(record.memberId, false);
-  const [profile] = await tx.select({ userId: staffProfiles.userId, name: staffProfiles.displayName, language: staffProfiles.language,
-    memberId: staffProfiles.memberId, roleId: staffRoles.id })
-    .from(staffProfiles).leftJoin(staffRoles, and(eq(staffRoles.gymId, staffProfiles.gymId), eq(staffRoles.userId, staffProfiles.userId)))
-    .where(eq(staffProfiles.id, record.staffProfileId!)).limit(1);
-  if (!profile) return null;
-  if (profile.userId && profile.roleId) return { kind: 'staff', userId: profile.userId, name: profile.name, locale: personLocale(profile.language, gym) };
-  // A former profile (a login without a staff role) stays a link to its member, for a type members hold.
-  if (!profile.userId || !profile.memberId) return null;
   const [type] = await tx.select({ holders: credentialTypes.holders }).from(credentialTypes).where(eq(credentialTypes.id, record.typeId));
-  return type && type.holders !== 'staff' ? toMember(profile.memberId, true) : null;
+  if (!type) return null;
+  const kinds = { memberTypes: new Set(type.holders === 'staff' ? [] : [record.typeId]), staffTypes: new Set(type.holders === 'members' ? [] : [record.typeId]) };
+  const holder = (await recordHolders(tx, [record], kinds))(record)
+    ?? (record.memberId ? (await recordHolders(tx, [record], kinds, waitingMemberStatuses))(record) : null);
+  if (!holder) return null;
+  const gym = await readGymLocale(tx, gymId);
+  if (holder.kind === 'staff') {
+    const [profile] = await tx.select({ userId: staffProfiles.userId, name: staffProfiles.displayName, language: staffProfiles.language })
+      .from(staffProfiles).where(eq(staffProfiles.id, holder.id));
+    if (profile?.userId) return { kind: 'staff', userId: profile.userId, name: profile.name, locale: personLocale(profile.language, gym) };
+  }
+  // A coach without a login is still reached as the member the record sits on, unless their membership ended.
+  const memberId = holder.kind === 'member' ? holder.id : record.memberId;
+  if (!memberId || !memberEmails) return null;
+  const [member] = await tx.select({ householdId: members.householdId, firstName: members.firstName, dateOfBirth: members.dateOfBirth,
+    status: members.status, anonymizedAt: members.anonymizedAt }).from(members).where(eq(members.id, memberId));
+  if (!member || member.anonymizedAt || member.status === 'cancelled') return null;
+  // A known birth date under adult age is a minor; an unknown one counts as an adult, as other member notices do.
+  if (member.dateOfBirth && needsGuardian(member.dateOfBirth, now, timezone)) {
+    const home = await householdRecipient(tx, gymId, member.householdId);
+    return home && !home.suppressed
+      ? { kind: 'member', memberId, to: home.email, name: member.firstName, locale: personLocale(home.language, gym) } : null;
+  }
+  const [reader] = await readMemberNoticeEmails(tx, gymId, [memberId]);
+  return reader ? { kind: 'member', memberId, to: reader.address, name: member.firstName, locale: personLocale(reader.language, gym) } : null;
 }
 
 export function createCredentialReminders(options: CredentialNoticeOptions) {

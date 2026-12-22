@@ -34,7 +34,8 @@ record shows who checked it and when.
 
 Front desk staff can't check a credential of their own or their household's: adding or renewing a record, approving
 a submission, editing a current one, and attaching or removing the proof file of a current one, need an owner or
-admin when the record is one they hold or sent in, or belongs to anyone in a household they have a portal login for.
+admin when the record is one they hold or sent in, or belongs to anyone in their household: a household they have a
+portal login for, or the household of the member their staff profile is linked to, with or without a login.
 That includes a child's record they never sent in, and a payer's portal login that names no member (one who signed up
 online, say). Theirs are also the records on their staff profile and on the member it is linked to. Adding one of a
 type they sent in for the same person while it waits for review needs an owner or admin too. Front desk staff still
@@ -129,7 +130,7 @@ waits, the **Members** list shows a **Credentials to review (n)** link for every
 Credentials** links **Review credentials sent in** (also while a type takes submissions); with none waiting
 neither shows anything new. Owners, admins and front desk staff approve or reject (a restricted type's records:
 owners and admins only). Only an owner or admin approves a submission the reviewer holds or sent in themselves, or
-one for anyone in a household the reviewer has a portal login for, a child say. Approving makes the record current, checked by the reviewer at that moment, and applies
+one for anyone in the reviewer's household (as under **Records**), a child say. Approving makes the record current, checked by the reviewer at that moment, and applies
 the type's proof file choice. It also deletes the files of the holder's current records of that type it
 replaces: those expiring on or before it, or, when it has no expiry, those issued on or before it (none when
 either has no issue date). A record expiring later, one issued later, or one with no expiry when the approved
@@ -193,16 +194,24 @@ still queued for the old date, and frees its reminder day for the new date unles
 reached the holder (then it counts as sent). Moving the date later starts the reminder days again for the new
 date, each once; a reminder already sent that still fits an earlier date counts for it.
 
-The email goes to:
+The email goes to the holder the weekly digest and the Credentials report list the record under:
 
 | Holder | Address |
 | :--- | :--- |
 | An adult member (or one without a birth date) | Their own address, else their household's billing address. |
 | A member under 18 | The household's billing address, read by its payers. |
-| A staff profile | The address of its staff login; a profile without a login gets none. A former coach (their login lost its staff role) who is still an active or frozen member gets a record of a type members hold left on the old profile as a member would: at their own address, or their household's payer's for a minor. |
+| A current staff profile | The address of its staff login. Without a login, a record kept on the member it is linked to goes to that member as above, unless they are cancelled or erased; one kept on the profile itself sends nothing. |
+
+So a record of a type members hold goes to the active or frozen member, also when it was left on a staff profile linked
+to them, a former coach's included (their login lost its staff role). A record of a type staff hold goes to the coach's
+staff login: also when it sits on a member whose membership ended, or on a former profile while the same member has a
+current one. A type both hold goes to the member while they are active or frozen, else to the staff login. A record of a
+type members hold, kept on a trial, visitor or prospect member, reaches them too, though the report doesn't list it; for
+a type both hold, only while they aren't also a current coach. A staff type's record that no current coach holds sends
+nothing.
 
 It is in the reader's own language, else the gym's. Like other member notices, it skips an address that opted
-out of email or bounced, a cancelled or erased member, and every member while the gym has member emails off.
+out of email or bounced, a cancelled or erased member (a coach is still reached as staff), and every member while the gym has member emails off.
 When the morning job finds no address it can use, it leaves the step open, so the reminder can still go on a
 later day before the expiry date.
 Nothing is sent, and no step is taken, while the gym has no email settings. When the type lets holders send
@@ -349,7 +358,7 @@ revision and writes an audit row.
 | Set a type's reminders and turn the staff digest on or off | Owner, admin |
 | Get the staff digest | Owner, admin, front desk |
 | See the submissions waiting for review | Every staff role (restricted ones: owner and admin) |
-| Approve and reject submissions | Owner, admin, front desk (restricted ones, and approving one they hold, sent in or have a household login for: owner and admin) |
+| Approve and reject submissions | Owner, admin, front desk (restricted ones, and approving one they hold, sent in or that is their household's: owner and admin) |
 | Send in their own credentials | Every staff role, from their account page |
 | See and send in credentials in the portal | Adult members for themselves, the payer for the household's children |
 

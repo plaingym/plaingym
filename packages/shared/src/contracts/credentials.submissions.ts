@@ -4,7 +4,7 @@
 import { z } from 'zod';
 import { dateSchema, idSchema, instantSchema, revisionSchema } from './common.js';
 import { credentialDateSchema, credentialHolderSchema, credentialRecordResponseSchema, credentialRecordSchema,
-  credentialRecordStatusSchema, credentialStateSchema, credentialTypeResponseSchema } from './credentials.js';
+  credentialRecordStatusSchema, credentialStateSchema, credentialTypeResponseSchema, ownCredentialNote } from './credentials.js';
 import { credentialProofMaxBytes } from './credentials.proofs.js';
 import type { EndpointContract } from './definition.js';
 import { portalAnswerSchema } from './portal.js';
@@ -108,7 +108,8 @@ export const credentialSubmissionContracts = {
   submissions: { method: 'get', path: '/api/credentials/submissions', permission: { kind: 'staff', capability: 'credentials.read' },
     description: 'Submissions waiting for review, oldest first.', response: credentialSubmissionListResponseSchema },
   approve: { method: 'post', path: '/api/credentials/submissions/{recordId}/approve', permission: { kind: 'staff', capability: 'credentials.manage' },
-    description: 'The submission becomes current, checked by the user now; the type\'s proof retention applies and the holder is emailed.',
+    description: 'The submission becomes current, checked by the user now; the type\'s proof retention applies and the holder is emailed. '
+      + `Approving one ${ownCredentialNote}`,
     params: reviewParams, body: approveCredentialSubmissionRequestSchema, response: credentialRecordResponseSchema },
   reject: { method: 'post', path: '/api/credentials/submissions/{recordId}/reject', permission: { kind: 'staff', capability: 'credentials.manage' },
     description: 'The submission is rejected with the reason, which the holder is emailed; its file is deleted.',

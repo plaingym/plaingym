@@ -110,6 +110,9 @@ const setup = { kind: 'staff', capability: 'settings.manage' } as const;
 const typeParams = z.strictObject({ typeId: idSchema });
 const recordParams = z.strictObject({ recordId: idSchema });
 const restrictedNote = 'A restricted type and its records need `credentials.restricted` too; without it they read as not found.';
+/** Whose credentials a staff user can't check without `credentials.restricted`, for the descriptions of the routes that refuse it. */
+export const ownCredentialNote = 'the user holds or sent in, or that belongs to anyone in their household (one they have a portal login for, or '
+  + 'that of the member their staff profile is linked to), needs `credentials.restricted` too (`forbidden`, reason `own_credential`).';
 export const credentialsContracts = {
   listTypes: { method: 'get', path: '/api/credentials/types', permission: read, description: restrictedNote,
     query: credentialTypeListQuerySchema, response: credentialTypeListResponseSchema },
@@ -130,9 +133,12 @@ export const credentialsContracts = {
   staffCredentials: { method: 'get', path: '/api/credentials/staff/{staffProfileId}', permission: read,
     description: `A profile linked to a member reads the member's records too. ${restrictedNote}`,
     params: z.strictObject({ staffProfileId: idSchema }), response: credentialHolderResponseSchema },
-  createRecord: { method: 'post', path: '/api/credentials/records', permission: manage, description: restrictedNote,
+  createRecord: { method: 'post', path: '/api/credentials/records', permission: manage,
+    description: `${restrictedNote} Recording a credential ${ownCredentialNote} One they sent in counts while it waits for review. `
+      + 'A renewal that names a submission still waiting for review is refused (`conflict`, reason `renews_pending`).',
     body: createCredentialRecordRequestSchema, response: credentialRecordResponseSchema },
-  updateRecord: { method: 'patch', path: '/api/credentials/records/{recordId}', permission: manage, description: restrictedNote,
+  updateRecord: { method: 'patch', path: '/api/credentials/records/{recordId}', permission: manage,
+    description: `${restrictedNote} Editing a current record ${ownCredentialNote}`,
     params: recordParams, body: updateCredentialRecordRequestSchema, response: credentialRecordResponseSchema },
   revokeRecord: { method: 'post', path: '/api/credentials/records/{recordId}/revoke', permission: manage, description: restrictedNote,
     params: recordParams, body: credentialRecordRevisionRequestSchema, response: credentialRecordResponseSchema },

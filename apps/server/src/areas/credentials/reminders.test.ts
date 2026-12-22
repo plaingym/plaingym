@@ -247,6 +247,91 @@ describe('expiry reminders', () => {
     expect(await f.sends()).toHaveLength(2);
   });
 
+  it('reach the coach the digest lists a record under, once: one linked to a cancelled member, and one whose member has a former profile too', async () => {
+    const f = await fixture(), license = await f.type({ name: 'Coaching license', holders: 'staff', allowsSelfSubmission: true });
+    const login = async (name: string, current: boolean) => {
+      const user = await factory('authUser', f.gymId, { email: `${name}.${f.gymId.slice(-12)}@example.invalid` });
+      if (current) await factory('staffRoles', f.gymId, { userId: user.id, role: 'coach' });
+      return user;
+    };
+    const profile = async (name: string, current: boolean, memberId: string) =>
+      factory('staffProfiles', f.gymId, { userId: (await login(name, current)).id, displayName: name, memberId });
+    // A current coach whose own membership ended; the record sits on the member.
+    const left = await f.member({ firstName: 'Bo', email: 'bo@example.invalid', status: 'cancelled' });
+    await profile('bo', true, left);
+    const onMember = await f.record(license, { memberId: left, expiresOn: '2026-06-10' });
+    // A coach who came back with a new login; the record sits on the profile of the old one.
+    const back = await f.member({ firstName: 'Ana', email: 'ana@example.invalid' });
+    const old = await profile('ana.old', false, back);
+    await profile('ana.new', true, back);
+    const onFormer = await f.record(license, { staffProfileId: old.id, expiresOn: '2026-06-10' });
+    // Another gym's coach linked to a cancelled member there gets nothing from this gym's run.
+    const other = await fixture(), otherType = await other.type({ name: 'Coaching license', holders: 'staff' });
+    const gone = await other.member({ status: 'cancelled' });
+    const elsewhere = await factory('authUser', other.gymId, { email: `elsewhere.${other.gymId.slice(-12)}@example.invalid` });
+    await factory('staffRoles', other.gymId, { userId: elsewhere.id, role: 'coach' });
+    await factory('staffProfiles', other.gymId, { userId: elsewhere.id, displayName: 'Elsewhere', memberId: gone });
+    await other.record(otherType, { memberId: gone, expiresOn: '2026-06-10' });
+
+    await day(f, '2026-05-11T15:00:00Z');
+    await day(f, '2026-05-12T15:00:00Z');
+    const suffix = `.${f.gymId.slice(-12)}@example.invalid`;
+    expect(f.email.messages.map(message => message.to).sort()).toEqual([`ana.new${suffix}`, `bo${suffix}`]);
+    for (const message of f.email.messages) {
+      expect(message.subject).toBe('Coaching license expires on June 10, 2026');
+      expect(message.text).toContain(`https://gym.example.invalid/admin/account?type=${license}`);
+    }
+    expect((await f.sends()).map(send => send.recordId).sort()).toEqual([onMember, onFormer].sort());
+    expect(await other.sends()).toHaveLength(0);
+  });
+
+  it('go to the member while they are listed for a type both hold, and still to a trial member', async () => {
+    const f = await fixture(), shared = await f.type();
+    const coachOf = async (name: string, memberId: string) => {
+      const user = await factory('authUser', f.gymId, { email: `${name}.${f.gymId.slice(-12)}@example.invalid` });
+      await factory('staffRoles', f.gymId, { userId: user.id, role: 'coach' });
+      return factory('staffProfiles', f.gymId, { userId: user.id, displayName: name, memberId });
+    };
+    const kim = await f.member(), bo = await f.member({ firstName: 'Bo', email: 'bo@example.invalid', status: 'cancelled' });
+    const trial = await f.member({ firstName: 'Tia', email: 'tia@example.invalid', status: 'trial' });
+    await f.record(shared, { staffProfileId: (await coachOf('kim', kim)).id, expiresOn: '2026-06-10' });
+    await coachOf('bo', bo);
+    await f.record(shared, { memberId: bo, expiresOn: '2026-06-10' });
+    await f.record(shared, { memberId: trial, expiresOn: '2026-06-10' });
+    // A coach on a trial: the report lists the coach.
+    const coaching = await f.member({ firstName: 'Uma', email: 'uma@example.invalid', status: 'trial' });
+    await coachOf('uma', coaching);
+    await f.record(shared, { memberId: coaching, expiresOn: '2026-06-10' });
+    await day(f, '2026-05-11T15:00:00Z');
+    // Kim's own address, not the staff login; Bo's staff login, since their membership ended, and Uma's.
+    const suffix = `.${f.gymId.slice(-12)}@example.invalid`;
+    expect(f.email.messages.map(message => message.to).sort()).toEqual([`bo${suffix}`, 'kim@example.invalid', 'tia@example.invalid', `uma${suffix}`]);
+    expect(await f.sends()).toHaveLength(4);
+  });
+
+  it('reach a coach without a login as the member the record sits on, once, unless their membership ended', async () => {
+    const f = await fixture(), license = await f.type({ name: 'Coaching license', holders: 'staff' });
+    const profile = (memberId: string, userId: string | null = null) =>
+      factory('staffProfiles', f.gymId, { userId, displayName: 'Coach', memberId });
+    const kim = await f.member(), ana = await f.member({ firstName: 'Ana', email: 'ana@example.invalid' });
+    await profile(kim);
+    // The report lists the older profile, which has no login; the newer one has.
+    await profile(ana);
+    const login = await factory('authUser', f.gymId, { email: `ana.${f.gymId.slice(-12)}@example.invalid` });
+    await factory('staffRoles', f.gymId, { userId: login.id, role: 'coach' });
+    await profile(ana, login.id);
+    const left = await f.member({ firstName: 'Bo', email: 'bo@example.invalid', status: 'cancelled' });
+    const erased = await f.member({ firstName: 'Gone', email: 'gone@example.invalid', anonymizedAt: new Date('2026-05-01T00:00:00Z') });
+    for (const memberId of [left, erased]) await profile(memberId);
+    for (const memberId of [kim, ana, left, erased]) await f.record(license, { memberId, expiresOn: '2026-06-10' });
+    const own = await factory('staffProfiles', f.gymId, { userId: null, displayName: 'Guest coach' });
+    await f.record(license, { staffProfileId: own.id, expiresOn: '2026-06-10' });
+    await day(f, '2026-05-11T15:00:00Z');
+    await day(f, '2026-05-12T15:00:00Z');
+    expect(f.email.messages.map(message => message.to).sort()).toEqual(['ana@example.invalid', 'kim@example.invalid']);
+    expect(await f.sends()).toHaveLength(2);
+  });
+
   it('link only a type that takes submissions to the renewal form, and send the others to the desk', async () => {
     const f = await fixture(), online = await f.type({ allowsSelfSubmission: true }), desk = await f.type({ name: 'First aid' });
     const memberId = await f.member();

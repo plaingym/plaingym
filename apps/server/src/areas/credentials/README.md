@@ -53,7 +53,8 @@ member's records first (deletion moves those a linked staff profile keeps before
   (`own.ts`) answers 403 `own_credential` to recording or renewing one, editing a current one, approving a submission and
   attaching or removing the proof file of a current record, when the user sent it in, holds it (it sits on their staff
   profile or another profile linked to the same member), or it belongs to a member of a household the user has a portal
-  login for, whatever that login's scope and whether or not it names a member. Recording one for a holder the user sent
+  login for, whatever that login's scope and whether or not it names a member, or to one of the household of the member
+  the user's staff profile is linked to. Recording one for a holder the user sent
   that type in for is refused while the submission waits. They may still edit or revoke one that is waiting, attach a
   file to it, and reject it. Nor can they remove their own portal login; an owner, admin or
   colleague can (`members/household-users.ts`).
@@ -170,8 +171,11 @@ Both are off until a gym turns them on, and neither ever names a restricted type
   for older jobs), and rereads the record. A different date drops it and, with the record locked, deletes that row
   unless an attempt under the old key may have reached the holder (a delivery state other than `not_accepted`), so the
   next scan can take the step for the new date, also when the date moved earlier. It rereads its
-  type's steps and its standing, resolves the recipient (an adult member's own address else the household's, a
-  minor's household address, a staff profile's login), renders in their language and sends through
+  type's steps and its standing, resolves the recipient through `recordHolders`, the holder the digest and the report
+  list the record under (a member holder at their own address else the household's, a minor's household address, a staff
+  holder at that profile's login, or without one as the member the record sits on, unless they are cancelled or erased;
+  a member type's record nobody is listed for still reaches the trial, visitor or
+  prospect member it sits on, `waitingMemberStatuses`), renders in their language and sends through
   `createEmailDeliveries` under the key `credentials.reminder:<record>:<expiry date>:<step>`, so each date's step
   goes at most once (a job stored without the date keeps `credentials.reminder:<record>:<step>`). Audit rows are never read to decide.
   For a type that takes submissions the email links to the renewal form (`renewalUrl`): `/portal/credentials?member=…&type=…`

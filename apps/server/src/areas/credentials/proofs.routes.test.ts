@@ -242,6 +242,29 @@ describe('credential proof files against PostgreSQL and forced RLS', () => {
     }
   });
 
+  it('keeps front desk staff from changing the file of a checked record of the child of the member their staff profile is linked to', async () => {
+    const { member: child, record: saved } = await record(card);
+    const withFile = await attached(saved.id, saved.revision), heldKey = await keyOf(saved.id);
+    const parent = await gyms.factory('members', gyms.a.gymId, { householdId: child.householdId });
+    const own = and(eq(staffProfiles.gymId, gyms.a.gymId), eq(staffProfiles.userId, gyms.a.users.front_desk));
+    await db.forGym(gyms.a.gymId, tx => tx.update(staffProfiles).set({ memberId: parent.id }).where(own));
+    try {
+      for (const response of [await upload(app('front_desk'), saved.id, withFile.revision, png(), 'other.png'),
+        await send(app('front_desk'), 'DELETE', `/api/credentials/proofs/${saved.id}`, { revision: withFile.revision })]) {
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject({ error: { details: { reason: ['own_credential'] } } });
+      }
+      expect(await keyOf(saved.id)).toBe(heldKey);
+      // Another household's record stays theirs to change.
+      const { record: stranger } = await record(card);
+      const strangerFile = await attached(stranger.id, stranger.revision);
+      expect((await upload(app('front_desk'), stranger.id, strangerFile.revision, png())).status).toBe(200);
+      expect((await send(app('admin'), 'DELETE', `/api/credentials/proofs/${saved.id}`, { revision: withFile.revision })).status).toBe(200);
+    } finally {
+      await db.forGym(gyms.a.gymId, tx => tx.update(staffProfiles).set({ memberId: null }).where(own));
+    }
+  });
+
   it('answers another gym\'s record with 404 on every proof route, whatever the body', async () => {
     const { record: saved } = await record(card);
     const withFile = await attached(saved.id, saved.revision);
