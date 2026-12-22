@@ -13,7 +13,8 @@ import { PaymentWebhookError } from '../../../infra/payments/webhook-error.js';
 import { ensureCaughtUp } from '../../../core/ensure-caught-up.js';
 import { stripeDisconnected } from '../../settings/stripe-disconnected.js';
 import { recordExpiredSessions } from '../expired-sessions.js';
-import { createWebhookInboxRecovery, discountEarlierAttempt, putBackSkipped, recoveryStart, resetRedeliveredDispatch, restartTriedEvents } from './inbox-recovery.js';
+import { createWebhookInboxRecovery, discountEarlierAttempt, ownRequeueKey, putBackSkipped, recoveryStart, resetRedeliveredDispatch,
+  restartTriedEvents, untriedEvents } from './inbox-recovery.js';
 import { createMissedEventReader, deliveredEvent, isReadBack, type MissedEvents } from './inbox-missed.js';
 import { closingEvent, unprocessedStripeEvents } from './inbox-unfinished.js';
 import { expiryFinishedAction, latestTestSwitch, stripeSwitchSnapshot, StripeTestModeSwitched, withProviderWrites } from '../stripe-writes.js';
@@ -92,7 +93,10 @@ export function handlerFailureFields(error: unknown): LogFields {
 // Read from a stored job: unknown keys are ignored for the same reason.
 const dispatchSchema = z.object({ eventId: z.string().min(1), replay: z.boolean().optional() });
 // An earlier release's payload also lists the events its save restarted; the job reads their recovery rows instead.
-const requeueSchema = z.object({ sameAccount: z.boolean(), eventId: z.string().min(1).optional() });
+// `restartedAt`: the start the save gave its events; in an event's own job, the start it was queued under, or null when a
+// key had started none it still waits on.
+const requeueSchema = z.object({ sameAccount: z.boolean(), eventId: z.string().min(1).optional(),
+  restartedAt: z.string().nullable().optional() });
 const requeueAttempts = 10;
 
 export function createWebhookInbox(options: {
@@ -144,10 +148,64 @@ export function createWebhookInbox(options: {
     if (failed || row.error !== null)
       await resetRedeliveredDispatch({ job: webhookDispatchJob, scope, clock, recovery: options.recovery }, gymId, row.id, jobId, savedKey);
   }
+  const skip = (gymId: string, ids: string[], only?: Parameters<typeof putBackSkipped>[3]) =>
+    putBackSkipped({ job: webhookDispatchJob, scope, recovery: options.recovery }, gymId, ids, only);
+  /** A requeue job's work: the gym's whole list, or the one event of an event's own job (`eventId`). */
+  async function queueAgain(input: z.infer<typeof requeueSchema>, { gymId, timezone, jobId }: JobContext) {
+    const { sameAccount, eventId } = input;
+    const provider = await options.paymentsFor(gymId);
+    let cursor: string | undefined;
+    for (;;) {
+      let rows: (typeof stripeEvents.$inferSelect)[];
+      if (eventId === undefined) rows = await scope(gymId, tx => unprocessedStripeEvents(tx, gymId, cursor, 100));
+      else {
+        const row = cursor === undefined ? await stored(gymId, eventId) : undefined;
+        rows = row && !row.processedAt ? [row] : [];
+      }
+      if (!rows.length) break;
+      cursor = rows.at(-1)!.id;
+      // Disconnected again: the next saved key queues them, and every event is skipped.
+      if (!provider) {
+        await skip(gymId, rows.map(row => row.id));
+        continue;
+      }
+      for (const row of rows) {
+        try {
+          const event = storedEventSchema.parse(row.payload);
+          // A test event never runs with a live key, whatever its account: dispatch finishes it unread.
+          const unread = provider.keyMode === 'live' && await testMode(gymId, row, event);
+          if (provider.keyMode === 'test' && event.livemode === true) { await skip(gymId, [row.id]); continue; }
+          // The save had nothing of the gym's own to check the account with, so the event's own object decides.
+          if (!unread && !sameAccount && (await provider.readPaymentObject({ kind: event.objectKind, id: event.objectId })).status !== 'found') {
+            await skip(gymId, [row.id]);
+            continue;
+          }
+          await queueDispatch(gymId, timezone, row, true);
+        } catch (error) {
+          logError('billing.webhook.requeue_failed', { gymId, eventId: row.eventId, ...handlerFailureFields(error) });
+          if (eventId !== undefined) throw error;
+          await queueOwnRequeue(input, row, { gymId, timezone, jobId });
+        }
+      }
+    }
+  }
+  /**
+   * Gives an event the whole list's job (`list`) couldn't queue a job of its own, so retrying it retries no other event.
+   * Its key is the save's own, never the event's current start, so a retry of the list's job queues no second one, and a
+   * save that found the recovery row locked doesn't get an earlier save's job. An earlier release's list names no start.
+   */
+  async function queueOwnRequeue(list: z.infer<typeof requeueSchema>, row: typeof stripeEvents.$inferSelect,
+    { gymId, timezone, jobId }: Pick<JobContext, 'gymId' | 'timezone' | 'jobId'>) {
+    const start = await scope(gymId, async tx => (await untriedEvents(tx, gymId, [row.id]))[0]?.restartedAt);
+    await options.jobs.enqueue(webhookRequeueJob,
+      { sameAccount: list.sameAccount, eventId: row.eventId, restartedAt: start?.toISOString() ?? null }, { gymId, timezone,
+        idempotencyKey: list.restartedAt ? ownRequeueKey(row.id, new Date(list.restartedAt)) : jobId + ':' + row.id, maxAttempts: requeueAttempts });
+  }
   return {
     ...createMissedEventReader({ missed: options.paymentsFor.missedEvents, paymentsFor: options.paymentsFor, jobs: options.jobs,
       recovery: options.recovery, dispatchJob: webhookDispatchJob, types: () => [...handlers.keys()], scope, clock }),
-    recoverFailed: createWebhookInboxRecovery({ job: webhookDispatchJob, scope, clock, ...(options.recovery ? { recovery: options.recovery } : {}) }),
+    recoverFailed: createWebhookInboxRecovery({ job: webhookDispatchJob, requeueJob: webhookRequeueJob, scope, clock,
+      ...(options.recovery ? { recovery: options.recovery } : {}) }),
     register(type: string, handler: WebhookHandler) {
       if (!type || handlers.has(type)) throw new Error('Duplicate or empty webhook handler');
       handlers.set(type, handler);
@@ -179,58 +237,35 @@ export function createWebhookInbox(options: {
     async keySaved(transaction: JobTransaction, save: { id: string; timezone: string; sameAccount: boolean }): Promise<void> {
       const { tx, gymId } = transaction;
       if (!(await unprocessedStripeEvents(tx, gymId, undefined, 1)).length) return;
-      await restartTriedEvents(tx, gymId, clock.now());
-      await options.jobs.enqueue(webhookRequeueJob, { sameAccount: save.sameAccount },
+      const start = await restartTriedEvents(tx, gymId, clock.now());
+      await options.jobs.enqueue(webhookRequeueJob, { sameAccount: save.sameAccount, restartedAt: start.toISOString() },
         { gymId, timezone: save.timezone, idempotencyKey: save.id, maxAttempts: requeueAttempts }, transaction);
     },
     /**
      * Queues the unprocessed events of the saved key's account and mode, as a redelivery would, and under a live key the
      * leftover test events, which dispatch finishes unread. One it can't queue gets a job of its own (`eventId`), so
      * retrying that one gives the others no second fresh start. An event it skips, or whose own job runs out of attempts,
-     * goes back to not blocking a disconnect if a save had restarted it from there (`putBackSkipped`).
+     * goes back to not blocking a disconnect if a save had restarted it from there (`putBackSkipped`); the sweep does that
+     * for an own job whose last lease ran out.
      */
-    async requeue(payload: unknown, { gymId, timezone, jobId, attempt }: JobContext): Promise<void> {
-      const { sameAccount, eventId } = requeueSchema.parse(payload), provider = await options.paymentsFor(gymId);
-      const skip = (ids: string[]) => putBackSkipped({ job: webhookDispatchJob, scope, recovery: options.recovery }, gymId, ids);
-      let cursor: string | undefined;
-      for (;;) {
-        let rows: (typeof stripeEvents.$inferSelect)[];
-        if (eventId === undefined) rows = await scope(gymId, tx => unprocessedStripeEvents(tx, gymId, cursor, 100));
-        else {
-          const row = cursor === undefined ? await stored(gymId, eventId) : undefined;
-          rows = row && !row.processedAt ? [row] : [];
-        }
-        if (!rows.length) break;
-        cursor = rows.at(-1)!.id;
-        // Disconnected again: the next saved key queues them, and every event is skipped.
-        if (!provider) {
-          await skip(rows.map(row => row.id));
-          continue;
-        }
-        for (const row of rows) {
+    async requeue(payload: unknown, context: JobContext): Promise<void> {
+      const input = requeueSchema.parse(payload);
+      try {
+        await queueAgain(input, context);
+      } catch (error) {
+        const { gymId } = context, { eventId, restartedAt } = input;
+        // An event's own job on its last attempt: the key won't queue the event, wherever the attempt failed.
+        if (eventId !== undefined && context.attempt >= requeueAttempts) {
           try {
-            const event = storedEventSchema.parse(row.payload);
-            // A test event never runs with a live key, whatever its account: dispatch finishes it unread.
-            const unread = provider.keyMode === 'live' && await testMode(gymId, row, event);
-            if (provider.keyMode === 'test' && event.livemode === true) { await skip([row.id]); continue; }
-            // The save had nothing of the gym's own to check the account with, so the event's own object decides.
-            if (!unread && !sameAccount && (await provider.readPaymentObject({ kind: event.objectKind, id: event.objectId })).status !== 'found') {
-              await skip([row.id]);
-              continue;
-            }
-            await queueDispatch(gymId, timezone, row, true);
-          } catch (error) {
-            logError('billing.webhook.requeue_failed', { gymId, eventId: row.eventId, ...handlerFailureFields(error) });
-            if (eventId !== undefined) {
-              // Its last attempt: the key won't queue it.
-              if (attempt >= requeueAttempts) await skip([row.id]).catch((putBackError: unknown) =>
-                logError('billing.webhook.requeue_failed', { gymId, eventId: row.eventId, ...handlerFailureFields(putBackError) }));
-              throw error;
-            }
-            await options.jobs.enqueue(webhookRequeueJob, { sameAccount, eventId: row.eventId },
-              { gymId, timezone, idempotencyKey: jobId + ':' + row.id, maxAttempts: requeueAttempts });
+            const row = await stored(gymId, eventId);
+            // Left alone once started again. An earlier release's job names no start.
+            if (row) await skip(gymId, [row.id], restartedAt === undefined ? undefined
+              : event => event.restartedAt.toISOString() === restartedAt);
+          } catch (putBackError) {
+            logError('billing.webhook.requeue_failed', { gymId, eventId, ...handlerFailureFields(putBackError) });
           }
         }
+        throw error;
       }
     },
     async dispatch(payload: unknown, context: JobContext): Promise<void> {

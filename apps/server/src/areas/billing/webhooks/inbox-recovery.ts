@@ -82,26 +82,39 @@ export async function restartTriedEvents(tx: Transaction, gymId: string, now: Da
   return start;
 }
 
+/** The events among `eventIds` that a saved key queued again and that haven't failed under it, with that start. */
+export async function untriedEvents(tx: Transaction, gymId: string, eventIds: string[]): Promise<{ id: string; restartedAt: Date }[]> {
+  const rows = await tx.select({ id: stripeEvents.id, restartedAt: stripeEventRecovery.restartedAt })
+    .from(stripeEvents).innerJoin(stripeEventRecovery, recoveryOf(gymId, stripeEvents.id))
+    .where(and(unprocessed(gymId), inArray(stripeEvents.id, eventIds), untriedSinceSave, not(closedRecovery)));
+  return rows as { id: string; restartedAt: Date }[];
+}
+
 /**
- * For events a key save's requeue skips under the current key (`eventIds`, at most a page): one a saved key queued again
- * and that hasn't failed under it counts as tried again, with `restartedAt` set back to its failure time, so it goes on
- * not blocking a disconnect. That holds also when a later save restarted it before this requeue ran, or a try that
- * didn't count failed under it, since the current key won't try it either way. One whose dispatch job still waits or runs
- * keeps blocking until that try fails. The row is changed only while it holds the start read before the jobs were
- * checked: a save or a fresh start since leaves it for that save's requeue.
+ * The idempotency key of an event's own requeue job, queued for the save that gave its events the start `restartedAt`. It
+ * names that start, so the sweep finds the job if it fails and passes it over once the event is started again.
+ */
+export const ownRequeueKey = (eventId: string, restartedAt: Date) => eventId + ':' + restartedAt.toISOString();
+
+/**
+ * For events the current key won't try (`eventIds`, at most a page): a key save's requeue skipped them, or an event's
+ * own requeue job used its attempts. One a saved key queued again and that hasn't failed under it counts as tried again,
+ * with `restartedAt` set back to its failure time, so it goes on not blocking a disconnect. For a skipped event that
+ * holds also when a later save restarted it before the requeue ran, or a try that didn't count failed under it, since
+ * the current key won't try it either way; a failed own job passes `only`, which keeps to the start that job was queued
+ * under. One whose dispatch job still waits or runs keeps blocking until that try fails. The row is changed only while it
+ * holds the start read before the jobs were checked: a save or a fresh start since leaves it for that save's requeue.
  */
 export async function putBackSkipped(
   options: { job: string; scope: typeof forGym; recovery?: JobRecovery | undefined }, gymId: string, eventIds: string[],
+  only: (event: { id: string; restartedAt: Date }) => boolean = () => true,
 ): Promise<void> {
   const { job, scope, recovery } = options;
   if (!eventIds.length || !recovery?.unfinishedJobs) return;
-  const read = (tx: Transaction, ids: string[]) => tx.select({ id: stripeEvents.id, restartedAt: stripeEventRecovery.restartedAt })
-    .from(stripeEvents).innerJoin(stripeEventRecovery, recoveryOf(gymId, stripeEvents.id))
-    .where(and(unprocessed(gymId), inArray(stripeEvents.id, ids), untriedSinceSave, not(closedRecovery)));
-  const untried = await scope(gymId, tx => read(tx, eventIds));
+  const untried = (await scope(gymId, tx => untriedEvents(tx, gymId, eventIds))).filter(only);
   if (!untried.length) return;
   const waiting = new Set(await recovery.unfinishedJobs(job, untried.map(row => row.id), { gymId }));
-  const starts = new Map(untried.filter(row => !waiting.has(row.id)).map(row => [row.id, row.restartedAt!.getTime()]));
+  const starts = new Map(untried.filter(row => !waiting.has(row.id)).map(row => [row.id, row.restartedAt.getTime()]));
   if (!starts.size) return;
   await scope(gymId, async tx => {
     await lockStoredEvents(tx, gymId, [...starts.keys()]);
@@ -265,17 +278,38 @@ function markerUpdate(
   return null;
 }
 
-/** Reset the original dispatch (`job`), never a replay or a newly enqueued copy. */
-export function createWebhookInboxRecovery(options: { job: string; scope?: typeof forGym; clock?: Clock; recovery?: JobRecovery }) {
+/**
+ * Reset the original dispatch (`job`), never a replay or a newly enqueued copy. First, an untried event whose own
+ * `requeueJob` used its attempts without putting it back (its last lease ran out, or the put-back failed) is put back.
+ */
+export function createWebhookInboxRecovery(options: {
+  job: string; requeueJob?: string; scope?: typeof forGym; clock?: Clock; recovery?: JobRecovery;
+}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   return async (gymId: string) => {
     const recovery = options.recovery;
     let recovered = 0, exhausted = 0, cursor: string | undefined;
     if (!recovery) return { recovered, exhausted };
     for (;;) {
-      const rows = await scope(gymId, tx => webhookRecoveryPage(tx, gymId, cursor));
+      const { rows, untried } = await scope(gymId, async tx => {
+        const page = await webhookRecoveryPage(tx, gymId, cursor);
+        return { rows: page, untried: options.requeueJob && page.length
+          ? await untriedEvents(tx, gymId, page.map(row => row.id)) : [] };
+      });
       if (!rows.length) break;
       cursor = rows.at(-1)!.id;
+      // Before any reset below: a put-back leaves alone an event whose dispatch job waits.
+      if (options.requeueJob && untried.length) {
+        try {
+          const key = (event: { id: string; restartedAt: Date }) => ownRequeueKey(event.id, event.restartedAt);
+          const lost = new Set((await recovery.failedJobs(options.requeueJob, untried.map(key), { gymId }))
+            .map(job => job.idempotencyKey));
+          if (lost.size) await putBackSkipped({ job: options.job, scope, recovery }, gymId, untried.map(event => event.id),
+            event => lost.has(key(event)));
+        } catch (error) {
+          logError('billing.webhook.recovery_failed', { gymId }, error);
+        }
+      }
       const failed = await recovery.failedJobs(options.job, rows.map(row => row.id), { gymId });
       if (!failed.length) continue;
       // Decide the cooldown without a lock; only an event the sweep may mark, reset or close goes on to the locked step.

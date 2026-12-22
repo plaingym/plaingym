@@ -55,6 +55,8 @@ job's latest failure on `dispatch_failed` rows. On `handler_failed` rows it
 moves it only when `failed_at` is missing, or older than both the job's failure
 and the latest reset's time since the last exhaustion (the reset dispatch
 failed before its handler recorded a time); either way the marker stays.
+Before any of that, it puts back an event whose own requeue job used its attempts
+without doing so (below).
 
 Each event's recovery state is a `stripe_event_recovery` row (gym-scoped, keyed by
 the stored event's row ID), written under the event's row lock in the same
@@ -185,9 +187,16 @@ key, an object the key can't read, or every one when the gym has no key left by 
 job runs) goes back to not blocking, with `restarted_at` set back to its failure time, once no
 try of it waits or runs: the job reads this from the recovery row, so it holds also when two
 saves came before their jobs ran. One whose dispatch job still waits or runs blocks until that
-try fails. An event whose own requeue job fails its last attempt while queuing it goes back the
-same way; a last attempt that fails before it reaches the event (reading the key or the stored event fails) or whose
-lease runs out leaves it blocking until the sweep's next try. An event that first fails after the save blocks as any other does.
+try fails. An event whose own requeue job fails its last attempt goes back the same way, wherever
+that attempt failed, and the job still fails with that error. Where the job couldn't put it back
+(its last lease ran out, or the put-back failed, which is logged), the sweep does at its next run,
+before it resets any dispatch. The job's payload names the fresh start it was queued under, and only
+that start is put back: one that has moved since (a later save, or an earlier attempt's failure) is
+left alone. An own job's idempotency key names the start its save gave, so a retry of the list's job
+queues no second one, and the sweep finds the job by the event's current start. It doesn't find one
+whose event has another start than its save gave (the save found the recovery row locked, or the
+start had moved). Nor does it find an own job an earlier release queued, which names no start, so
+its last attempt puts the event back whatever its start. An event that first fails after the save blocks as any other does.
 
 ## Missed events
 
