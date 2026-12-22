@@ -287,6 +287,14 @@
     }
   },
   {
+    "method": "POST",
+    "path": "/api/health/erased-customers/confirm",
+    "permission": {
+      "kind": "staff",
+      "capability": "settings.manage"
+    }
+  },
+  {
     "method": "GET",
     "path": "/api/exports/{id}",
     "permission": {

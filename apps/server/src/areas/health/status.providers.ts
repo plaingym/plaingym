@@ -22,7 +22,7 @@ import { healthProvider, statusMessage } from './status.js';
 import { createBackupHealthProvider } from './status-backups.js';
 import { createUpdateAvailableProvider } from './updates.js';
 import { countExhaustedEffects } from '../billing/transitions/effects.js';
-import { unredactedCustomers } from '../members/erasure-redaction.query.js';
+import { householdsToCheck, unredactedCustomers } from '../members/erasure-redaction.query.js';
 
 export interface StatusOptions {
   env?: NodeJS.ProcessEnv;
@@ -41,6 +41,8 @@ const counted = <Name extends string>(name: Name, value: number) =>
   ({ count: value, [name]: formatCount(value, currentFormattingLocale()) });
 /** How many Stripe customer IDs the Erased customers in Stripe tile names. */
 const namedCustomers = 5;
+/** How many customers that tile lists to confirm; settling one makes room for the next. */
+const listedCustomers = 20;
 const emailTestActions = ['integrations.email_saved', 'integrations.email_removed', 'setup.step_completed', 'integrations.email_tested', 'setup.email_tested'];
 /**
  * The latest submitted SMTP test and its outcome, while the gym's own settings are in use (legacy saves too);
@@ -73,13 +75,16 @@ export function createStatusProviders(options: StatusOptions = {}) {
         message: statusMessage(exhausted ? 'effectsExhausted' : 'effectsHealthy', counted('exhausted', exhausted)), details: { exhausted } };
     }),
     healthProvider('customer_redactions', async context => {
-      const customers = await scope(context.gymId, tx => unredactedCustomers(tx, context.gymId));
-      const abandoned = customers.length, named = customers.slice(0, namedCustomers);
+      const { erased, kept } = await scope(context.gymId, async tx => ({ erased: await unredactedCustomers(tx, context.gymId),
+        kept: await householdsToCheck(tx, context.gymId) }));
       const list = new Intl.ListFormat(currentFormattingLocale(), { style: 'narrow', type: 'unit' });
+      const message = (key: string, customers: readonly string[]) => customers.length > 0 && statusMessage(customers.length > namedCustomers ? key + 'More' : key,
+        { ...counted('abandoned', customers.length), customers: list.format(customers.slice(0, namedCustomers)) });
+      const abandoned = erased.length + kept.length;
       return { id: 'customer_redactions', status: abandoned ? 'error' : 'healthy', checkedAt: context.clock.now().toISOString(),
-        message: abandoned ? statusMessage(abandoned > named.length ? 'redactionsAbandonedMore' : 'redactionsAbandoned',
-          { ...counted('abandoned', abandoned), customers: list.format(named) }) : statusMessage('redactionsHealthy'),
-        details: { abandoned } };
+        message: abandoned ? [message('redactionsAbandoned', erased), message('clearsAbandoned', kept.map(clear => clear.customerId))].filter(Boolean).join(' ')
+          : statusMessage('redactionsHealthy'),
+        details: { abandoned, customers: [...erased.map(customerId => ({ customerId, household: null })), ...kept].slice(0, listedCustomers) } };
     }),
     healthProvider('failed_jobs', async (context) => {
       const stats = await jobs.get(context.gymId);

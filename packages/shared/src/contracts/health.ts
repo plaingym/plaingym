@@ -84,13 +84,24 @@ export const updateAvailableHealthDetailsSchema = z.strictObject({
  * says which `GOOGLE_*` variable is malformed and why; the app then starts without the install's client.
  */
 export const googleLoginHealthDetailsSchema = z.strictObject({ configured: z.boolean() });
+const stripeCustomerIdSchema = z.string().regex(/^cus_[A-Za-z0-9_]+$/).max(255);
+/**
+ * Stripe customers that may still hold an erased person's details after the automatic cleanup gave up. `abandoned` counts
+ * them all; `customers` lists the first of them. `household` is null for an erased household's customer, and names the
+ * household to check for one it still uses, with a member whose page opens it. A response without `customers` comes from
+ * an app that predates the list.
+ */
+export const customerRedactionsHealthDetailsSchema = z.strictObject({
+  abandoned: count,
+  customers: z.array(z.strictObject({ customerId: stripeCustomerIdSchema,
+    household: z.strictObject({ id: idSchema, name: z.string(), memberId: idSchema.nullable() }).nullable() })).optional(),
+});
 export const updateAvailableHealthTileSchema =z.strictObject({ ...common, id: z.literal('update_available'), details: updateAvailableHealthDetailsSchema.nullable() });
 export const healthTileSchema = z.discriminatedUnion('id', [
   z.strictObject({ ...common, id: z.literal('last_backup'), details: backupHealthDetailsSchema.nullable() }),
   z.strictObject({ ...common, id: z.literal('failed_jobs'), details: failedJobsHealthDetailsSchema.nullable() }),
   z.strictObject({ ...common, id: z.literal('invoice_effects'), details: z.strictObject({ exhausted: count }).nullable() }),
-  /** `abandoned`: Stripe customers of erased households that still hold their details after the automatic redaction gave up. */
-  z.strictObject({ ...common, id: z.literal('customer_redactions'), details: z.strictObject({ abandoned: count }).nullable() }),
+  z.strictObject({ ...common, id: z.literal('customer_redactions'), details: customerRedactionsHealthDetailsSchema.nullable() }),
   z.strictObject({ ...common, id: z.literal('smtp'), details: smtpHealthDetailsSchema.nullable() }),
   z.strictObject({ ...common, id: z.literal('sms'), details: smsHealthDetailsSchema.nullable() }),
   z.strictObject({ ...common, id: z.literal('disk'), details: diskHealthDetailsSchema.nullable() }),
@@ -137,6 +148,9 @@ export type ExhaustedEffect = z.infer<typeof exhaustedEffectSchema>;
  */
 export const acknowledgeFailedJobsRequestSchema = z.strictObject({ through: instantSchema, failedVersion: z.string().min(1).max(64) });
 export const acknowledgeFailedJobsResponseSchema = z.strictObject({ data: z.strictObject({ acknowledged: count }) });
+/** Names a customer the Erased customers in Stripe tile lists, once staff deleted it, or removed the old details from it, in Stripe. */
+export const confirmErasedCustomerRequestSchema = z.strictObject({ customerId: stripeCustomerIdSchema });
+export const confirmErasedCustomerResponseSchema = z.strictObject({ data: z.strictObject({ confirmed: z.literal(true) }) });
 /** The most reports one dismissal names: the list holds at most 90 days of reports. */
 export const maxDismissedChargeRuns = 500;
 /**
@@ -250,6 +264,11 @@ export const healthContracts = {
     description: 'Acknowledges the failed jobs the Background jobs tile counted. When that set changed since `failedVersion` was read, '
       + 'it answers 409 and acknowledges nothing.',
     body: acknowledgeFailedJobsRequestSchema, response: acknowledgeFailedJobsResponseSchema },
+  confirmErasedCustomer: { method: 'post', path: '/api/health/erased-customers/confirm', permission: manageSettings,
+    description: 'Records that staff deleted an erased household\'s customer in Stripe, or removed an erased person\'s details from a '
+      + 'household\'s customer there, so the app stops trying. Only a customer the Erased customers in Stripe tile lists; any other '
+      + 'answers 404. Nothing is sent to Stripe.',
+    body: confirmErasedCustomerRequestSchema, response: confirmErasedCustomerResponseSchema },
 } as const satisfies Record<string, EndpointContract>;
 
 export type HealthTileId = z.infer<typeof healthTileIdSchema>;
@@ -257,6 +276,7 @@ export type HealthStatus = z.infer<typeof healthStatusSchema>;
 export type HealthTile = z.infer<typeof healthTileSchema>;
 export type HealthResponse = z.infer<typeof healthResponseSchema>;
 export type BackupHealthDetails = z.infer<typeof backupHealthDetailsSchema>;
+export type CustomerRedactionsHealthDetails = z.infer<typeof customerRedactionsHealthDetailsSchema>;
 export type FailedJobsHealthDetails = z.infer<typeof failedJobsHealthDetailsSchema>;
 export type SmtpHealthDetails = z.infer<typeof smtpHealthDetailsSchema>;
 export type DiskHealthDetails = z.infer<typeof diskHealthDetailsSchema>;

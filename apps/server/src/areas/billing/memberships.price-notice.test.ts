@@ -9,6 +9,7 @@ import { TestClock } from '../../core/clock.js';
 import { setLogSink } from '../../core/log.js';
 import { createServerRegistry } from '../../core/registry.js';
 import { areaContributions } from '../../core/registry-areas.js';
+import { createLoginIdentityReader } from '../../infra/auth/login-identities.js';
 import { DeliveryError, FakeEmail } from '../../infra/email/index.js';
 import { OutboxEmail } from '../../infra/email/outbox.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
@@ -39,7 +40,7 @@ async function fixture() {
 }
 
 async function erasePayer(f: Awaited<ReturnType<typeof fixture>>) {
-  return createMembersService({ scope: db.forGym, clock: f.clock }).eraseMember(
+  return createMembersService({ scope: db.forGym, clock: f.clock, loginIdentities: createLoginIdentityReader(() => db.system.db) }).eraseMember(
     { gymId: f.gymId, actor: { kind: 'system' } }, f.payer.id, { revision: f.payer.revision },
     // The erasure's own jobs stay out of the queue these tests run.
     { jobs: new FakeJobs(f.clock), timezone: 'America/Los_Angeles' });

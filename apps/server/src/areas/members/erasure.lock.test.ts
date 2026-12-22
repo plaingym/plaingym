@@ -202,8 +202,9 @@ it.each([['erase', 'invoice'], ['delete', 'member']] as const)('answers a confli
   // Only a member without billing records can be deleted.
   if (kind === 'delete') await database.forGym(f.gymId, tx => tx.delete(invoices));
   const before = await f.read();
-  let calls = 0;
-  // Every other transaction is a try. The row is let go between them, so each wait for it ends.
+  // An erasure first reads who the household's payers are, in a transaction of its own.
+  let calls = kind === 'erase' ? -1 : 0;
+  // Then every other transaction is a try. The row is let go between them, so each wait for it ends.
   const scope: typeof database.forGym = async (gymId, work) => {
     if (calls++ % 2) return database.forGym(gymId, work);
     return await holder.sql.begin(async tx => {

@@ -193,7 +193,7 @@ export class StripeFixtures implements PaymentTransport {
         const { metadata, invoice_settings: settings, ...rest } = params;
         Object.assign(object, rest, { metadata: { ...object.metadata as ObjectData, ...metadata as ObjectData } });
         // Stripe clears a field sent as an empty string.
-        for (const field of ['email', 'phone', 'address', 'shipping', 'description', 'individual_name', 'business_name']) if (object[field] === '') object[field] = null;
+        for (const field of ['name', 'email', 'phone', 'address', 'shipping', 'description', 'individual_name', 'business_name']) if (object[field] === '') object[field] = null;
         // Invoice settings merge by key, and an empty custom_fields clears the list.
         if (settings) {
           const merged = { ...object.invoice_settings as ObjectData | undefined, ...settings as ObjectData };

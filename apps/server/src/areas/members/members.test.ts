@@ -17,6 +17,7 @@ import { hashHouseholdPin, verifyHouseholdPin } from './pin.js';
 import { createKioskCheckin } from '../kiosk/standing/checkin.js';
 import { FakeUploads } from '../../infra/storage/index.js';
 import { FakePayments, type DetachOptions } from '../../infra/payments/index.js';
+import { createLoginIdentityReader } from '../../infra/auth/login-identities.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { TestClock } from '../../core/clock.js';
@@ -27,7 +28,8 @@ import type { Principal, RequestEnvironment } from '../../core/context.js';
 
 const database = useTestDatabase(), factory = createFactories(database), clock = new TestClock('2026-10-22T12:00:00Z');
 const gymA = uuidv7(), gymB = uuidv7(), secretA = new Uint8Array(32).fill(17), secretB = new Uint8Array(32).fill(29);
-const service = createMembersService({ scope: database.forGym, clock, pinSecret: async (gymId) => gymId === gymA ? secretA : secretB });
+const service = createMembersService({ scope: database.forGym, clock, pinSecret: async (gymId) => gymId === gymA ? secretA : secretB,
+  loginIdentities: createLoginIdentityReader(() => database.system.db) });
 const stores = new Map<string, FakeUploads>(), uploadsFor = async (gymId: string) => {
   if (!stores.has(gymId)) stores.set(gymId, new FakeUploads(gymId, clock)); return stores.get(gymId)!;
 };

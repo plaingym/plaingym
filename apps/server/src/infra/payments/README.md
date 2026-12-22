@@ -359,11 +359,14 @@ redacted and gets no further write. A failed clearing or placeholder write is ra
 before the detach, so the retry still finds the card attached; a card that is already
 detached keeps what it holds, since it can no longer be updated.
 
-`clearCustomerEmail(id, { householdId, emailDigest, secret, paymentMethodIds })` handles
-erasing a payer while other household members remain. It returns `{ matched, placeholderMethods, failedMethods }`:
-`matched` says whether an address matched and was cleared (false for a no-match, missing or deleted customer). It clears only the customer
+`clearCustomerEmail(id, { householdId, emailDigest, nameDigest, phoneDigests, country, secret, paymentMethodIds })` handles
+erasing a member while others remain in the household. It returns `{ matched, placeholderMethods, failedMethods }`:
+`matched` says whether anything matched and was cleared (false for a no-match, missing or deleted customer). It clears only the customer
 email and every specified card's billing email that match the digest of the
-trimmed, lowercased erased address. It preserves names and other billing fields,
+trimmed, lowercased erased address, and the customer's name, individual name and phone that match the digests of the
+household's cleared contact name (`contactNameDigest`, ignoring case and extra spaces) and phone (`contactPhoneDigests`, one
+for its international form and one for its digits, reading a national number in `country`). Each digest is optional: without `emailDigest` no card is
+read or written. It preserves the cards' names and other billing fields,
 and keeps the cards attached. A method Stripe won't leave without an email (a
 pre-authorized debit account, or a US bank account if Stripe refuses a blank email
 there) gets the placeholder `erased-member@example.com` instead, its name unchanged.

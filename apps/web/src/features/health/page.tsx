@@ -17,6 +17,7 @@ import { Page, PageHeader } from '../../components/ui/page.js';
 import { ErrorState } from '../../components/ui/states.js';
 import { ChargeFailures } from './charge-failures.js';
 import { EffectFailures } from './effect-failures.js';
+import { ErasedCustomers } from './erased-customers.js';
 import { BackupActions } from './backups.js';
 import { FailedJobsActions, parseHealthResponse, type ShownHealthTile } from './failed-jobs.js';
 import { updatingGuideUrl } from './update-banner.js';
@@ -90,6 +91,8 @@ function detailRows(tile: ShownHealthTile): [key: string, label: string, value: 
     // The version tile's message already says which version runs; saying it again in a row repeats it.
     && !(tile.id === 'version' && key === 'version' && typeof value === 'string' && tile.message.split(/[\s(),;]+|\.(?=\s|$)/).includes(value))
     && !(tile.id === 'failed_jobs' && key === 'failedVersion')
+    // Shown as a list with its actions (`ErasedCustomers`).
+    && !(tile.id === 'customer_redactions' && key === 'customers')
     && !(versions && (key === 'fromVersion' || key === 'toVersion') && value === null)
     && !(tile.id === 'failed_jobs' && key === 'oldestFailureAt' && value === null))
     .map(([key, value]) => [key, label(versions && (key === 'fromVersion' || key === 'toVersion') ? `field.${key}.${versions.result}` : 'field.' + key),
@@ -155,6 +158,7 @@ function HealthPanel({ gymId, owner, timezone, testInstall = false }: { gymId: s
         className="inline-flex min-h-11 items-center font-medium underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{t('health/updates:banner.guide')}</a></p>,
       last_backup: <BackupActions gymId={gymId} owner={owner}/>,
       failed_jobs: <FailedJobsActions gymId={gymId} tile={query.data.tiles.find(tile => tile.id === 'failed_jobs')}/>,
+      customer_redactions: <ErasedCustomers key={gymId} gymId={gymId} tile={query.data.tiles.find(tile => tile.id === 'customer_redactions')}/>,
       invoice_effects: <EffectFailures gymId={gymId} timezone={timezone} reporting={query.data.tiles.some(tile => tile.id === 'invoice_effects' && tile.status === 'error')}/>,
       last_charge_run: <ChargeFailures gymId={gymId} reporting={query.data.tiles.some((tile) => tile.id === 'last_charge_run' && tile.status === 'error')}/> }}/>}
   </Page>;

@@ -8,6 +8,7 @@ import type { RequestEnvironment } from '../../core/context.js';
 import { errorHandler } from '../../core/errors.js';
 import { setLogSink } from '../../core/log.js';
 import { createServerRegistry } from '../../core/registry.js';
+import { createLoginIdentityReader } from '../../infra/auth/login-identities.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
 import { createMembersService } from '../members/members.js';
 import { createMembersRoutes } from '../members/members.routes.js';
@@ -17,7 +18,7 @@ import { cancelFixture, fixtureNow, hours, lessonStart, type CancelFixture } fro
 import { createErasureCancelJobs, privateErasureCancelJob, privateErasureCancelKey } from './erasure.js';
 import { reservePrivateTime } from './reserve.js';
 
-const database = useTestDatabase();
+const database = useTestDatabase(), loginIdentities = createLoginIdentityReader(() => database.system.db);
 const billingEmailSecret = 'fixture-private-lesson-erasure-key';
 const at = (offset: number) => ({ startsAt: new Date(lessonStart.getTime() + hours(offset)), endsAt: new Date(lessonStart.getTime() + hours(offset + 1)) });
 
@@ -30,7 +31,7 @@ function eraser(f: CancelFixture, privateCancellation: Pick<PrivateCancellation,
     await next();
   });
   server.onError(errorHandler);
-  const service = createMembersService({ scope: database.forGym, clock: f.clock, billingEmailSecret });
+  const service = createMembersService({ scope: database.forGym, clock: f.clock, billingEmailSecret, loginIdentities });
   createServerRegistry({ routes: createMembersRoutes(service, undefined, { clock: f.clock, scope: database.forGym, jobs,
     privateCancellation }) }).mount(server, authorize, new Set());
   return (memberId: string) => server.request(`/api/members/${memberId}/anonymize`, {
@@ -143,7 +144,7 @@ describe('erasing a member with private lessons', () => {
 
   it('queues the cancellation jobs for an erasure by the system, and they cancel the lessons as the system', async () => {
     const f = await cancelFixture(database, { timezone: 'UTC' }), rows = await lessons(f), jobs = new FakeJobs(f.clock);
-    const service = createMembersService({ scope: database.forGym, clock: f.clock, billingEmailSecret });
+    const service = createMembersService({ scope: database.forGym, clock: f.clock, billingEmailSecret, loginIdentities });
     await service.eraseMember({ gymId: f.gymId, actor: { kind: 'system' } }, f.member.id, { revision: 1 }, { jobs, timezone: 'UTC' });
     const queued = jobs.jobs.filter(job => job.name === privateErasureCancelJob);
     expect(queued.map(job => (job.payload as { bookingId: string }).bookingId).sort()).toEqual([rows.credit.id, rows.open.id, rows.paid.id, rows.held.id].sort());

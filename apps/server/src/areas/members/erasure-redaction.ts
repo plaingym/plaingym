@@ -1,19 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, eq, inArray, isNull, ne } from 'drizzle-orm';
 import { classCreditEntries, forGym, households, paymentMethods, privateCreditEntries, writeAudit, type Transaction } from '@plaingym/db';
-import type { Clock } from '@plaingym/shared';
+import { AppError, type Clock } from '@plaingym/shared';
 import { z } from 'zod';
 import { withJobTransaction, type JobRecovery, type Jobs } from '../../infra/jobs/index.js';
 import type { Uploads } from '../../infra/storage/index.js';
 import { billingEmailKeyId, type ClearCustomerEmail, type ClearedCustomerEmail } from '../../infra/payments/index.js';
 import { detachJob } from '../billing/payments.mutations.js';
 import { logError, logInfo } from '../../core/log.js';
-import { billingEmailAbandonedAction, billingEmailClearedAction, billingEmailErasuresToRetry, billingEmailMissingAction, billingEmailNoMatchAction,
-  billingEmailOutcomes, billingEmailQueuedAction, billingEmailResetAction, billingEmailSkippedAction, customerRedactedAction,
+import { abandonedClears, billingEmailAbandonedAction, billingEmailClearedAction, billingEmailErasuresToRetry, billingEmailMissingAction, billingEmailNoMatchAction,
+  billingEmailOutcomes, billingEmailQueuedAction, billingEmailResetAction, billingEmailRetriedAction, billingEmailSkippedAction, customerConfirmedAction, customerRedactedAction,
   customerRedactionAbandonedAction, customerRedactionKeys, customerRedactionResetAction, customerRedactionRetriedAction, customerRedactionSkippedAction,
-  customerRedactionsToRetry, dropRedactedCustomers, erasuresToRedact, givenUpRedactions, lockBillingEmailErasure, recordBillingEmailEvent,
+  customerRedactionsToRetry, dropRedactedCustomers, erasuresToRedact, givenUpClears, givenUpRedactions, lockBillingEmailErasure, recordBillingEmailEvent,
   recordCustomerRedacted, recordLinkedSkip, recordRedactionEnded, recordRedactionQueued, recordRetryReset, redactedCustomers, redactedSinceErasure,
-  redactionMarkerFor, redactionQueuedAction, releaseGivenUpRedaction, resettableRedactionKeys } from './erasure-redaction.query.js';
+  redactionMarkerFor, redactionQueuedAction, releaseGivenUpRedaction, resettableRedactionKeys, unredactedCustomers } from './erasure-redaction.query.js';
 
 /**
  * With `eraseRemovalReasons`, the only updates of either credit ledger: erase free text while preserving the append-only
@@ -33,10 +33,12 @@ export async function eraseRemovalReasons(tx: Transaction, memberIds: readonly s
 
 /** Queues the provider redaction of the customer an erased household had. */
 export const redactCustomerJob = 'members.erasure.redact_customer';
-/** Clears the erased payer's email while the household keeps its customer and cards. */
+/** Clears the erased member's email, and the contact name and phone the erasure cleared, while the household keeps its customer and cards. */
 export const clearBillingEmailJob = 'members.erasure.clear_billing_email';
+const contactDigest = z.string().regex(/^k1:[a-f0-9]{64}$/);
 const billingEmailPayload = z.object({ householdId: z.uuid(), customerId: z.string().regex(/^cus_[A-Za-z0-9_]+$/),
-  erasureId: z.uuid().optional(), emailDigest: z.string().regex(/^(?:k1:)?[a-f0-9]{64}$/),
+  erasureId: z.uuid().optional(), emailDigest: z.string().regex(/^(?:k1:)?[a-f0-9]{64}$/).optional(), // Absent when only the name or phone goes.
+  nameDigest: contactDigest.optional(), phoneDigests: z.array(contactDigest).optional(), country: z.string().optional(),
   keyId: z.string().regex(/^[a-f0-9]{16}$/).optional(), // The key the digest was made with; older jobs carry none.
   paymentMethodIds: z.array(z.string().regex(/^(?:pm|card|ba|src)_[A-Za-z0-9_]+$/)).optional(),
   paymentMethodId: z.string().regex(/^(?:pm|card|ba|src)_[A-Za-z0-9_]+$/).optional() }); // Imported cards and already queued jobs keep legacy IDs.
@@ -63,7 +65,7 @@ const retiredReason = 'notice_email_erased';
 export async function clearErasedBillingEmail(payload: unknown, gymId: string, clear: ClearBillingEmail,
   config: { secret: string; clock: Clock; timezone: string; jobs?: Pick<Jobs, 'enqueue'> | undefined; scope?: typeof forGym }): Promise<void> {
   const { customerId, erasureId, keyId, ...options } = billingEmailPayload.parse(payload);
-  if (options.emailDigest.startsWith('k1:') && !config.secret) throw new Error('Billing email erasure is not configured');
+  if ([options.emailDigest, options.nameDigest, ...options.phoneDigests ?? []].some(digest => digest?.startsWith('k1:')) && !config.secret) throw new Error('Billing email erasure is not configured');
   const jobs = config.jobs;
   if (!jobs) throw new Error('Billing email erasure is not configured');
   const scope = config.scope ?? forGym;
@@ -173,7 +175,7 @@ export const redactedReadLimit = 1_000;
 /** At most four extra sets of queue attempts, after exponentially increasing delays from the final failure. */
 export const billingEmailMaxResets = 4;
 export const billingEmailResetDelayMs = 24 * 60 * 60_000;
-/** A customer redaction the daily check gave up is queued again this long after, as long as Health shows it. */
+/** A customer redaction or billing email clear the daily check gave up is tried again this long after, as long as Health shows it. */
 export const givenUpRetryDelayMs = 7 * 24 * 60 * 60_000;
 
 /**
@@ -204,7 +206,8 @@ export const givenUpRetryDelayMs = 7 * 24 * 60 * 60_000;
  * its customer is pending or running, or failed with resets left: the run logs that (info, identifiers only), and a later run decides again.
  * Health shows a customer whose redaction was given up (abandoned, or its job gone) until one succeeds
  * (`unredactedCustomers`), and a week after each is given up its erasure is queued again with a new marker and key, so
- * what staff fix at the provider settles it (`retryGivenUp`). First,
+ * what staff fix at the provider settles it (`retryGivenUp`). A billing email clear given up shows there too, and its own
+ * failed job is reset a week after each final failure (`retryGivenUpClears`). First,
  * drops the customer ID of redacted erasures once no redaction or card detach job that needs it waits or runs, and no
  * failed detach can still be retried (`dropRedactedIds`). Returns
  * the number of customer redactions queued plus email clears and customer redactions reset (each capped at `batch`).
@@ -267,7 +270,7 @@ export async function queueEarlierRedactions(options: { gymId: string; timezone:
     },
     reset: (tx, marker) => recordRetryReset(tx, gymId, 'billing_email', marker.id),
     abandoned: (tx, marker, at) => recordBillingEmailEvent(tx, gymId, marker, billingEmailAbandonedAction, at),
-  });
+  }) + await retryGivenUpClears(recovery);
   const customers = await resetExhausted(recovery, {
     job: redactCustomerJob, keyPrefix: 'redact-earlier:', resetAction: customerRedactionResetAction, abandonedAction: customerRedactionAbandonedAction,
     page: afterId => scope(gymId, tx => customerRedactionsToRetry(tx, gymId, batch, afterId)),
@@ -315,6 +318,65 @@ async function retryGivenUp(options: { gymId: string; clock: Clock; scope: typeo
         targetId: marker.id, after: { erasure: marker.erasureId }, occurredAt: now });
       await releaseGivenUpRedaction(tx, gymId, marker.id, retry.id);
     }
+  });
+}
+
+/**
+ * Resets the failed job of each billing email clear given up, once it was given up, and last failed, at least
+ * `givenUpRetryDelayMs` ago: only that job holds the erased address's digest, so a clear whose job is gone can't be tried again and waits for staff.
+ * The clear stays given up, on Health, until a run settles it. Returns the resets, at most `batch`.
+ */
+async function retryGivenUpClears(options: { gymId: string; jobs: Pick<JobRecovery, 'failedJobs' | 'retryFailed'>; clock: Clock; scope: typeof forGym; batch: number }) {
+  const { gymId, jobs, clock, scope, batch } = options, now = clock.now();
+  let retried = 0, afterId: string | undefined;
+  for (;;) {
+    const page = await scope(gymId, tx => abandonedClears(tx, gymId, batch, afterId));
+    const clears = new Map(page.map(clear => [`clear-billing-email:${clear.erasureId}`, clear]));
+    for (const job of await jobs.failedJobs(clearBillingEmailJob, [...clears.keys()], { gymId })) {
+      if (retried >= batch) return retried;
+      const clear = clears.get(job.idempotencyKey)!;
+      // From giving it up the first time, and from each retry's own final failure after that.
+      if (now.getTime() - Math.max(job.failedAt.getTime(), clear.abandonedAt!.getTime()) < givenUpRetryDelayMs) continue;
+      retried += await withJobTransaction(scope, gymId, async transaction => {
+        if (!await jobs.retryFailed(job.jobId, { gymId, runAt: now }, transaction)) return 0;
+        await writeAudit(transaction.tx, { gymId, actorKind: 'system', action: billingEmailRetriedAction, targetType: 'audit_event',
+          targetId: clear.id, after: { erasure: clear.erasureId, jobId: job.jobId }, occurredAt: now });
+        return 1;
+      });
+    }
+    if (page.length < batch) return retried;
+    afterId = page.at(-1)!.id;
+  }
+}
+
+/**
+ * Staff cleaned a customer Health's Erased customers in Stripe tile lists by hand, so nothing is owed for it any more and
+ * no later check tries it again: an erased household's customer deleted at Stripe counts as redacted, and a household's
+ * customer whose old details staff removed counts as cleared. Settles only a customer the tile lists for this gym;
+ * anything else is not found.
+ */
+export async function confirmErasedCustomer(actor: { gymId: string; userId: string }, customerId: string,
+  options: { clock: Clock; scope?: typeof forGym }): Promise<void> {
+  const { gymId, userId } = actor;
+  await (options.scope ?? forGym)(gymId, async tx => {
+    const now = options.clock.now();
+    const record = (targetType: string, targetId: string, erasure?: string) => writeAudit(tx, { gymId, actorKind: 'user', actorUserId: userId,
+      action: customerConfirmedAction, targetType, targetId, after: { stripeCustomerId: customerId, ...(erasure ? { erasure } : {}) }, occurredAt: now });
+    if ((await unredactedCustomers(tx, gymId)).includes(customerId)) {
+      await recordCustomerRedacted(tx, gymId, customerId, now);
+      await record('gym', gymId);
+      return;
+    }
+    let settled = 0;
+    for (const clear of (await givenUpClears(tx, gymId)).filter(clear => clear.customerId === customerId)) {
+      // As a run of the clear's job: its lock, then its outcomes again, so one settled meanwhile keeps its own.
+      await lockBillingEmailErasure(tx, gymId, clear.erasureId);
+      if ((await billingEmailOutcomes(tx, gymId, clear.householdId, clear.erasureId)).recorded.size > 0) continue;
+      await recordBillingEmailEvent(tx, gymId, clear, billingEmailClearedAction, now);
+      await record('household', clear.householdId, clear.erasureId);
+      settled++;
+    }
+    if (!settled) throw new AppError('not_found', 'Resource not found');
   });
 }
 

@@ -582,8 +582,11 @@ it('does not re-list an erased number when a STOP refusal waited on erasing the 
   await make('smsOptedOutNumbers', other.gymId, { phoneE164: phone, optedOutAt: f.clock.now() });
   const erasedLocked = Promise.withResolvers<void>(), releaseErasure = Promise.withResolvers<void>(), optOutStarted = Promise.withResolvers<void>();
   const holderConnection = openConnection(db.appUrl, 1);
+  let holderCalls = 0;
   const holderScope: typeof scope = (gymId, fn) => scopedDatabase(holderConnection.db).forGym(gymId, async tx => {
     const result = await fn(tx);
+    // The first transaction only reads who the household's payers are.
+    if (holderCalls++ === 0) return result;
     erasedLocked.resolve();
     await releaseErasure.promise;
     return result;

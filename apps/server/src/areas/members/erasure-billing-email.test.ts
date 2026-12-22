@@ -10,7 +10,7 @@ import { FakeJobs, PostgresJobs } from '../../infra/jobs/index.js';
 import { billingEmailDigest, billingEmailKeyId, FakePayments } from '../../infra/payments/index.js';
 import { createMembersService } from './members.js';
 import { createErasureJobs } from './members.routes.js';
-import { billingEmailClearedAction, billingEmailMaxResets, billingEmailResetDelayMs, clearBillingEmailJob, queueEarlierRedactions, redactEarlierJob } from './erasure-redaction.js';
+import { billingEmailClearedAction, billingEmailMaxResets, billingEmailResetDelayMs, clearBillingEmailJob, givenUpRetryDelayMs, queueEarlierRedactions, redactEarlierJob } from './erasure-redaction.js';
 import { billingEmailAbandonedAction, billingEmailErasuresToRetry, billingEmailMissingAction, billingEmailNoMatchAction, billingEmailResetAction, billingEmailSkippedAction } from './erasure-redaction.query.js';
 
 const database = useTestDatabase(), factory = createFactories(database), gymId = uuidv7(), otherGym = uuidv7();
@@ -106,7 +106,9 @@ describe.each(['fake', 'postgres'] as const)('%s payer email erasure', kind => {
   });
   it('rolls the email, member, audit and cleanup job back together after enqueue', async () => {
     const { home, person, customerId } = await fixture(), jobs = queue();
-    const scope: typeof forGym = (gym, fn) => database.forGym(gym, async tx => {
+    let calls = 0;
+    // The first transaction only reads who the household's payers are.
+    const scope: typeof forGym = (gym, fn) => calls++ === 0 ? database.forGym(gym, fn) : database.forGym(gym, async tx => {
       await fn(tx);
       if (kind === 'postgres') expect((await tx.select().from(jobRows).where(eq(jobRows.name, clearBillingEmailJob)))
         .some(row => JSON.stringify(row.payload).includes(customerId!))).toBe(true);
@@ -245,7 +247,11 @@ it('backs off exhausted email clears exponentially, caps resets and stops select
   const abandoned = await database.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, billingEmailAbandonedAction)));
   expect(abandoned.some(row => (row.after as { erasure: string }).erasure === (queued!.payload as { erasureId: string }).erasureId)).toBe(true);
   expect((await database.forGym(gymId, tx => billingEmailErasuresToRetry(tx, gymId, 1000))).some(row => row.householdId === home.id)).toBe(false);
-  recoveryClock.advance(100 * billingEmailResetDelayMs);
+  // Given up: from then on only a week after its final failure is it tried again, for as long as it stays unsettled.
+  recoveryClock.advance(givenUpRetryDelayMs - 1);
+  expect(await sweep()).toBe(0);
+  recoveryClock.advance(1);
+  expect(await sweep()).toBe(1);
   expect(await sweep()).toBe(0);
 });
 

@@ -3,9 +3,9 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { Clock } from '@plaingym/shared';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { clock as systemClock } from '../../core/clock.js';
-import { matchesBillingEmail, type ClearCustomerEmail } from './email-erasure.js';
+import { matchesBillingEmail, matchesContactName, matchesContactPhone, type ClearCustomerEmail } from './email-erasure.js';
 import { logWarn } from '../../core/log.js';
-export { billingEmailDigest, billingEmailKeyId, type ClearCustomerEmail } from './email-erasure.js';
+export { billingEmailDigest, billingEmailKeyId, contactNameDigest, contactPhoneDigests, type ClearCustomerEmail } from './email-erasure.js';
 
 export type ChargeReference = { kind: 'charge' | 'checkout'; id: string };
 export interface PaymentMetadata {
@@ -225,7 +225,7 @@ export interface PaymentEvent {
   readonly objectKind: PaymentObjectReference['kind'];
 }
 export interface DetachOptions { readonly redactBillingDetails?: boolean }
-/** Result of `clearCustomerEmail`: whether any email matched, and the methods left holding the placeholder email. */
+/** Result of `clearCustomerEmail`: whether any email, name or phone matched, and the methods left holding the placeholder email. */
 export interface ClearedCustomerEmail { matched: boolean; placeholderMethods: readonly string[]; failedMethods: readonly string[] }
 export class CardImportRefused extends Error {}
 /** The continuation card no longer exists in the customer's attached-card list. */
@@ -297,7 +297,8 @@ export interface Payments {
    */
   redactCustomer(customerId: string): Promise<void>;
   /**
-   * Clears only matching erased emails on this household's customer and specified cards. `matched` says whether any was cleared;
+   * Clears only matching erased emails on this household's customer and specified cards, and the customer's name and phone
+   * where they are the contact name and phone the erasure cleared (never a card's). `matched` says whether any was cleared;
    * `placeholderMethods` lists the specified bank accounts (`acss_debit` or `us_bank_account`) that hold the fixed placeholder email when the call ends
    * (a method that must keep an email), whether this call or an earlier one wrote it. `failedMethods` lists the specified
    * methods whose email write failed, plus all remaining methods after a 401 or 403 stops writes.
@@ -990,13 +991,16 @@ export class FakePayments implements Payments {
     if (!customer || customer.deleted) return { matched: false, placeholderMethods: [], failedMethods: [] };
     if (customer.gymId !== this.gymId) throw new Error('Customer belongs to another gym');
     if (customer.householdId !== undefined && customer.householdId !== options.householdId) throw new Error('Customer belongs to another household');
-    const methods = methodIds.flatMap(methodId => {
+    const methods = (options.emailDigest === undefined ? [] : methodIds).flatMap(methodId => {
       const method = this.#methods.get(methodId)?.method;
       return method && !this.#detached.has(method.id) ? [method] : [];
     });
     if (methods.some(method => method.customerId !== customerId)) throw new Error('Card belongs to another customer');
     let matched = false;
     if (matchesBillingEmail(customer.email, options.emailDigest, options.secret)) { customer.email = null; matched = true; }
+    if (matchesContactName(customer.name, options)) { delete customer.name; matched = true; }
+    if (matchesContactName(customer.individualName, options)) { customer.individualName = null; matched = true; }
+    if (matchesContactPhone(customer.phone, options)) { customer.phone = null; matched = true; }
     for (const method of methods) {
       const details = this.#billing.get(method.id);
       if (details && matchesBillingEmail(details.email, options.emailDigest, options.secret)) { details.email = null; matched = true; }

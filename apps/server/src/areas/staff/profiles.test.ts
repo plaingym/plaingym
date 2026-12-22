@@ -124,7 +124,9 @@ it.each(['erase', 'delete'] as const)('waits for member %s before locking a prof
   const profile = await factory('staffProfiles', gymA, { memberId: person.id });
   const locked = Promise.withResolvers<void>();
   const resume = Promise.withResolvers<void>();
-  const scope: typeof db.forGym = (gymId, fn) => db.forGym(gymId, async tx => {
+  // An erasure first reads who the household's payers are, in a transaction of its own.
+  let reads = kind === 'erase' ? 1 : 0;
+  const scope: typeof db.forGym = (gymId, fn) => reads-- > 0 ? db.forGym(gymId, fn) : db.forGym(gymId, async tx => {
     await tx.select().from(households).where(eq(households.id, home.id)).for('update');
     await tx.select().from(members).where(eq(members.id, person.id)).for('update');
     locked.resolve();

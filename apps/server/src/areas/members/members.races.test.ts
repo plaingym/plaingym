@@ -108,7 +108,9 @@ it('rechecks a member household move that commits while deletion waits', async (
 
 it('waits for household-first erasure and refuses its stale member revision without deadlocking', async () => {
   const f = await fixture(), held = gate(), release = gate();
-  const scope: typeof db.forGym = (gymId, fn) => db.forGym(gymId, async tx => {
+  let calls = 0;
+  // The first transaction only reads who the household's payers are; the erasure is the second.
+  const scope: typeof db.forGym = (gymId, fn) => calls++ === 0 ? db.forGym(gymId, fn) : db.forGym(gymId, async tx => {
     await tx.select().from(households).where(eq(households.id, f.home.id)).for('update');
     held.release(); await release.promise; return fn(tx);
   });

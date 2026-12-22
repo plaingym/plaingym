@@ -2,6 +2,7 @@
 import { and, asc, eq, inArray, isNotNull, type SQL } from 'drizzle-orm';
 import { householdUsers, households, leads, members, type Transaction } from '@plaingym/db';
 import { clock } from '../../core/clock.js';
+import type { LoginIdentity } from '../../infra/auth/login-identities.js';
 import { readGymTimezone } from '../settings/settings.js';
 import { needsGuardian } from '../waivers/snapshot.js';
 
@@ -83,6 +84,54 @@ function familyAddressLanguage(family: Family, address: string | undefined) {
   const there = family.filter(member => !member.anonymizedAt && folded(member.email) === address);
   const adults = there.some(member => member.payer) || !there.some(member => member.unlinkedPayer) ? [] : there.filter(member => member.adult);
   return addressLanguage(adults.length === 1 ? there.map(member => ({ ...member, payer: member === adults[0] })) : there);
+}
+
+/** Whether two names are the same person's: ignoring case and extra spaces. */
+export const sameName = (one: string, other: string) => plainName(one) === plainName(other);
+const plainName = (name: string) => name.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+
+/** The users behind the payer logins of a member's household, whose identities `isPayersOwnAddress` needs. Called inside forGym. */
+export async function payerLoginUsers(tx: Transaction, gymId: string, memberId: string): Promise<string[]> {
+  const rows = await tx.select({ userId: householdUsers.userId }).from(householdUsers)
+    .innerJoin(members, and(eq(members.gymId, householdUsers.gymId), eq(members.householdId, householdUsers.householdId)))
+    .where(and(eq(householdUsers.gymId, gymId), eq(householdUsers.scope, 'payer'), eq(members.id, memberId)));
+  return rows.map(row => row.userId);
+}
+
+/**
+ * Whether the member's address is theirs as the household's payer, and no other payer uses it.
+ *
+ * They hold a payer login linked to them. When none of the household's payer logins is linked to a member (`/join` and
+ * payer invitations create them so), being the one adult at the address isn't enough: the contact who joined their
+ * children online may be no member, and every child has the contact's address. So exactly one login must also have the
+ * member's name; `/join` creates the login with the contact's. A login an invitation created has its address for a name,
+ * and names nobody.
+ *
+ * Another payer uses the address when they sign in with it or their linked member has it. `identities` are read just
+ * before this transaction; a login missing from them was linked since, and counts as using the address. Read before an
+ * erasure changes the member or deletes the login. Called inside forGym.
+ */
+export async function isPayersOwnAddress(tx: Transaction, gymId: string, householdId: string, memberId: string,
+  identities: ReadonlyMap<string, LoginIdentity>): Promise<boolean> {
+  const logins = await tx.select({ id: householdUsers.id, userId: householdUsers.userId, memberId: householdUsers.memberId }).from(householdUsers)
+    .where(and(eq(householdUsers.gymId, gymId), eq(householdUsers.householdId, householdId), eq(householdUsers.scope, 'payer')));
+  if (!logins.length) return false;
+  const family = await readLanguageReaders(tx, gymId, eq(members.householdId, householdId));
+  const person = family.find(member => member.id === memberId), address = folded(person?.email);
+  if (!person || !address) return false;
+  const there = family.filter(member => !member.anonymizedAt && folded(member.email) === address);
+  let own = logins.find(login => login.memberId === memberId);
+  if (!own && person.unlinkedPayer) {
+    const adults = there.filter(member => member.adult);
+    const named = logins.filter(login => sameName(identities.get(login.userId)?.name ?? '', `${person.firstName} ${person.lastName}`));
+    if (adults.length === 1 && adults[0] === person && named.length === 1) own = named[0];
+  }
+  if (!own) return false;
+  return !logins.some(login => {
+    if (login === own) return false;
+    const identity = identities.get(login.userId);
+    return !identity || folded(identity.email) === address || there.some(member => member.id === login.memberId);
+  });
 }
 
 /** Called inside forGym. Null when the household has no address. `memberId` names a member who must also be

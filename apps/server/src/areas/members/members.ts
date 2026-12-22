@@ -18,7 +18,9 @@ import { withJobTransaction, type Jobs, type JobTransaction } from '../../infra/
 import { logError } from '../../core/log.js';
 import { lockWithoutWaiting, restartWhileBusy } from './erasure-locks.js';
 import { billingEmailQueuedAction, clearBillingEmailJob, eraseCreditReasons, recordBillingEmailQueued, recordErasedCustomer, redactCustomerJob, releaseErasedFilesJob } from './erasure-redaction.js';
-import { billingEmailDigest, billingEmailKeyId } from '../../infra/payments/index.js';
+import { billingEmailDigest, billingEmailKeyId, contactNameDigest, contactPhoneDigests } from '../../infra/payments/index.js';
+import { createLoginIdentityReader, type LoginIdentity, type LoginIdentityReader } from '../../infra/auth/login-identities.js';
+import { isPayersOwnAddress, payerLoginUsers, sameName } from './household-recipient.js';
 import { detachJob } from '../billing/payments.mutations.js';
 import { unscheduled } from '../billing/memberships.plan-change.js';
 import { endDiscount } from '../billing/discounts/apply.js';
@@ -124,14 +126,13 @@ type Contact = Phone & { name: string };
  * contact's phone, so one that a member who stays (`others`) has too is the erased member's only when the name is.
  */
 function matchingContact(home: Contact, person: Contact, others: readonly Phone[], country: string | null): { name: boolean; phone: boolean } {
-  const plain = (name: string) => name.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
   const digits = (contact: Phone) => contact.phone?.replace(/\D/g, '') ?? '';
   const international = (contact: Phone) => contact.phoneE164 ?? normalizePhone(contact.phone, country);
   const isHomePhone = (contact: Phone) => {
     const [homePhone, phone] = [international(home), international(contact)];
     return homePhone && phone ? homePhone === phone : digits(home) !== '' && digits(home) === digits(contact);
   };
-  const name = plain(home.name) === plain(person.name);
+  const name = sameName(home.name, person.name);
   return { name, phone: isHomePhone(person) && (name || !others.some(isHomePhone)) };
 }
 async function queueReleasedFiles(transaction: JobTransaction, cleanup: ErasureQueue, files: string[], key: string, now: Date) {
@@ -147,10 +148,12 @@ async function queueErasedLogins(transaction: JobTransaction, cleanup: ErasureQu
   await cleanup.jobs.enqueue(removeErasedLoginsJob, { ...erased, userIds: [...new Set(erased.userIds)], erasedAt: erased.erasedAt.toISOString() },
     { gymId: transaction.gymId, timezone: cleanup.timezone, maxAttempts: 12, idempotencyKey: key }, transaction);
 }
-/** `pinSecret` resolves the gym's random key (`areas/settings/gym-keys.ts`); without it, setting a PIN fails closed. */
-export interface MembersOptions extends PromotionNoticeOptions { scope?: typeof forGym; clock?: Clock; pinSecret?: HouseholdPinSecret; billingEmailSecret?: string }
+/** `pinSecret` resolves the gym's random key (`areas/settings/gym-keys.ts`); without it, setting a PIN fails closed.
+ * `loginIdentities` reads the household's payer logins for an erasure, by default on the authentication pool. */
+export interface MembersOptions extends PromotionNoticeOptions { scope?: typeof forGym; clock?: Clock; pinSecret?: HouseholdPinSecret; billingEmailSecret?: string;
+  loginIdentities?: LoginIdentityReader }
 export function createMembersService(options: MembersOptions = {}) {
-  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
+  const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock, loginIdentities = options.loginIdentities ?? createLoginIdentityReader();
   const phoneCountry = (tx: Transaction, gymId: string, phones: readonly (string | null | undefined)[]) =>
     readPhoneCountry(phones, async () => (await readGymSettings(tx, gymId)).address.country);
   const audit = (tx: Transaction, context: MutationContext, action: string, targetType: string, targetId: string, before?: Record<string, string | null>, after?: Record<string, string | boolean>) =>
@@ -172,6 +175,25 @@ export function createMembersService(options: MembersOptions = {}) {
   const refuseFutureBirthDate = async (tx: Transaction, gymId: string, date: string | null | undefined) => {
     if (date && date > localDate(clock.now(), await readGymTimezone(tx, gymId)))
       throw new AppError('invalid_request', 'Date of birth cannot be after today', { fields: ['dateOfBirth'] });
+  };
+  /**
+   * Mail to an address is held back while any member there opted out or it can't be delivered to. When one of them is
+   * erased or deleted, the household's members who stay at the address take both over, each with its own audit. Another
+   * household never changes. Called with the household locked, so those rows are locked without waiting.
+   */
+  const keepAddressSuppressed = async (tx: Transaction, context: MutationContext, householdId: string, leavingId: string,
+    leaving: { emailAddress: string | null; emailOptOut: boolean; emailDeliverable: boolean }) => {
+    if (!leaving.emailAddress || (!leaving.emailOptOut && leaving.emailDeliverable)) return;
+    const optOut = leaving.emailOptOut, undeliverable = !leaving.emailDeliverable;
+    const others = await lockWithoutWaiting(tx, members, and(eq(members.householdId, householdId), ne(members.id, leavingId),
+      eq(members.emailAddress, leaving.emailAddress), isNull(members.anonymizedAt),
+      or(optOut ? eq(members.emailOptOut, false) : undefined, undeliverable ? eq(members.emailDeliverable, true) : undefined)), 'update');
+    for (const other of others) {
+      await tx.update(members).set({ ...(optOut ? { emailOptOut: true } : {}), ...(undeliverable ? { emailDeliverable: false } : {}),
+        revision: sql`${members.revision} + 1` }).where(eq(members.id, other));
+      await audit(tx, context, 'member.email_suppression_kept', 'member', other, undefined,
+        { ...(optOut ? { emailOptOut: true } : {}), ...(undeliverable ? { emailDeliverable: false } : {}) });
+    }
   };
   const getMemberRow = async (tx: Transaction, id: string) => missing((await tx.select(memberFields).from(members).where(eq(members.id, id)))[0]);
   const getHouseholdRow = async (tx: Transaction, id: string) => missing((await tx.select(householdFields).from(households).where(eq(households.id, id)).for('update'))[0]);
@@ -434,6 +456,10 @@ export function createMembersService(options: MembersOptions = {}) {
      */
     async eraseMember(context: MutationContext, id: string, input: c.AnonymizeMemberRequest, cleanup: ErasureQueue) {
       const { revision } = c.anonymizeMemberRequestSchema.parse(input);
+      // The gym's transaction can't read logins' names and addresses. The erasure decides under its locks with the household's
+      // payer logins as they are then, and counts one linked since this read as another payer's.
+      const payers = await scope(context.gymId, tx => payerLoginUsers(tx, context.gymId, id));
+      const identities = payers.length ? await loginIdentities(payers) : new Map<string, LoginIdentity>();
       return restartWhileBusy(scope, context.gymId, () => withJobTransaction(scope, context.gymId, async (transaction) => {
         const { tx } = transaction;
         const found = missing((await tx.select({ householdId: members.householdId }).from(members).where(eq(members.id, id)))[0]);
@@ -445,6 +471,8 @@ export function createMembersService(options: MembersOptions = {}) {
         await lockWithoutWaiting(tx, members, eq(members.id, id), 'update');
         const before = missing((await tx.select({ ...memberFields, emailAddress: members.emailAddress }).from(members).where(eq(members.id, id)).for('update'))[0]);
         editable(before); const guard = revisionGuard(members.revision, revision), now = clock.now();
+        // Read before the erasure clears their birth date and deletes the login.
+        const payersOwn = await isPayersOwnAddress(tx, context.gymId, home.id, id, identities);
         let row = assertRevised(await tx.update(members).set({ firstName: 'Anonymized', lastName: 'Member', email: null, phone: null, dateOfBirth: null,
           phoneE164: null, smsNoticesConsentAt: null, smsNoticesConsentSource: null, smsAnnouncementsConsentAt: null, smsAnnouncementsConsentSource: null,
           photoKey: null, emergencyContacts: [], medicalNotes: null, staffNotes: null, language: null, emailOptOut: true, emailDeliverable: false, status: 'cancelled',
@@ -497,20 +525,23 @@ export function createMembersService(options: MembersOptions = {}) {
         const remaining = await tx.select({ phone: members.phone, phoneE164: members.phoneE164, emailAddress: members.emailAddress }).from(members)
           .where(and(eq(members.householdId, home.id), isNull(members.anonymizedAt)));
         const last = remaining.length === 0;
+        await keepAddressSuppressed(tx, context, home.id, id, before);
         // The provider's copy of the payer is redacted after commit (erasure keeps the customer for the books).
         const [billing] = await tx.select({ customerId: households.stripeCustomerId }).from(households).where(eq(households.id, home.id));
         const homeGuard = revisionGuard(households.revision, home.revision);
         // While others remain, the household keeps its contact name and phone unless they are the erased member's. Its
         // address stays, being the others' too: the erase form asks staff to review it.
+        const country = last ? null : await phoneCountry(tx, context.gymId, [home.phone, before.phone, ...remaining.map(other => other.phone)]);
         const contact = last ? { name: false, phone: false } : matchingContact(home, { name: `${before.firstName} ${before.lastName}`,
-          phone: before.phone, phoneE164: before.phoneE164 }, remaining,
-        await phoneCountry(tx, context.gymId, [home.phone, before.phone, ...remaining.map(other => other.phone)]));
-        // The erased member's address goes from the household and from the provider's customer by this one decision. Joining
-        // online gives every member the contact's address, so one that a member who stays has too is the erased member's only
-        // when the contact name is (the phone's rule). `email_address` is stored trimmed and lowercased; the household email
-        // is compared the same way.
-        const keepsAddress = !!before.emailAddress && !contact.name && remaining.some(other => other.emailAddress === before.emailAddress);
-        const erasedBillingAddress = !!before.emailAddress && !keepsAddress && home.email?.trim().toLowerCase() === before.emailAddress;
+          phone: before.phone, phoneE164: before.phoneE164 }, remaining, country);
+        // The erased member's address goes from the household and from the provider's customer. Joining online gives every
+        // member the contact's address, so while it is the billing email, one that a member who stays has too is the erased
+        // member's only when the contact name is (the phone's rule) or they hold the household's payer login and no other payer
+        // uses it. An address the household no longer bills to goes from the provider whoever else has it. `email_address` is
+        // stored trimmed and lowercased; the household email is compared the same way.
+        const billingAddress = !!before.emailAddress && home.email?.trim().toLowerCase() === before.emailAddress;
+        const keepsAddress = billingAddress && !contact.name && !payersOwn && remaining.some(other => other.emailAddress === before.emailAddress);
+        const erasedBillingAddress = billingAddress && !keepsAddress;
         const billingEmailCleared = home.email !== null && (last || erasedBillingAddress);
         const noName = { name: 'Anonymized household' }, noPhone = { phone: null, phoneE164: null, ...clearedHouseholdSms };
         await tx.update(households).set({ pinHash: null, revision: homeGuard.next,
@@ -558,13 +589,21 @@ export function createMembersService(options: MembersOptions = {}) {
         if (last && billing?.customerId) await cleanup.jobs.enqueue(redactCustomerJob, { customerId: billing.customerId }, {
           ...queued, idempotencyKey: `redact:${erasure.id}`, runAt: new Date(now.getTime() + 60_000),
         }, transaction);
-        if (!last && before.emailAddress && !keepsAddress && billing?.customerId) {
-          if (!options.billingEmailSecret) throw new AppError('unavailable', 'Billing email erasure is not configured');
-          const cards = await tx.select({ processorId: paymentMethods.processorId }).from(paymentMethods)
-            .where(and(eq(paymentMethods.householdId, home.id), isNull(paymentMethods.revokedAt))).orderBy(asc(paymentMethods.id));
-          await cleanup.jobs.enqueue(clearBillingEmailJob, { householdId: home.id, customerId: billing.customerId,
-            erasureId: erasure.id, emailDigest: billingEmailDigest(before.emailAddress, options.billingEmailSecret),
-            keyId: billingEmailKeyId(options.billingEmailSecret), paymentMethodIds: cards.map(card => card.processorId) },
+        const erasedAddress = before.emailAddress && !keepsAddress ? before.emailAddress : undefined;
+        if (!last && billing?.customerId && (erasedAddress || contact.name || contact.phone)) {
+          const secret = options.billingEmailSecret;
+          if (!secret) throw new AppError('unavailable', 'Billing email erasure is not configured');
+          const cards = erasedAddress ? await tx.select({ processorId: paymentMethods.processorId }).from(paymentMethods)
+            .where(and(eq(paymentMethods.householdId, home.id), isNull(paymentMethods.revokedAt))).orderBy(asc(paymentMethods.id)) : [];
+          // The customer's name and phone go with the household's own, by the same decision.
+          // The provider may hold the phone as a national number even when every number here is international.
+          const phoneRegion = contact.phone ? country ?? (await readGymSettings(tx, context.gymId)).address.country : undefined;
+          const phones = contact.phone ? [...new Set([home.phone, home.phoneE164].flatMap(phone => contactPhoneDigests(phone, phoneRegion, secret)))] : [];
+          await cleanup.jobs.enqueue(clearBillingEmailJob, { householdId: home.id, customerId: billing.customerId, erasureId: erasure.id,
+            ...(erasedAddress ? { emailDigest: billingEmailDigest(erasedAddress, secret), paymentMethodIds: cards.map(card => card.processorId) } : {}),
+            ...(contact.name ? { nameDigest: contactNameDigest(home.name, secret) } : {}),
+            ...(phones.length ? { phoneDigests: phones, ...(phoneRegion ? { country: phoneRegion } : {}) } : {}),
+            keyId: billingEmailKeyId(secret) },
           { ...queued, idempotencyKey: `clear-billing-email:${erasure.id}` }, transaction);
           const marker = await audit(tx, context, billingEmailQueuedAction, 'household', home.id, undefined, { erasure: erasure.id });
           await recordBillingEmailQueued(tx, context.gymId, { id: marker.id, erasureId: erasure.id, householdId: home.id });
@@ -606,7 +645,8 @@ export function createMembersService(options: MembersOptions = {}) {
           // Every link deleted below, then the member, in an erasure's order and for its reasons.
           await lockWithoutWaiting(tx, signedLinks, or(eq(signedLinks.memberId, id), last ? eq(signedLinks.householdId, home.id) : undefined), 'update');
           await lockWithoutWaiting(tx, members, eq(members.id, id), 'update');
-          const before = missing((await tx.select({ householdId: members.householdId, email: members.emailAddress, phoneE164: members.phoneE164, photoKey: members.photoKey, revision: members.revision })
+          const before = missing((await tx.select({ householdId: members.householdId, emailAddress: members.emailAddress, emailOptOut: members.emailOptOut,
+            emailDeliverable: members.emailDeliverable, phoneE164: members.phoneE164, photoKey: members.photoKey, revision: members.revision })
             .from(members).where(eq(members.id, id)).for('update'))[0]);
           if (before.householdId !== home.id) throw new AppError('conflict', 'The member changed households while waiting to delete');
           if (before.revision !== revision) throw new AppError('conflict', 'The record changed since it was read.');
@@ -644,7 +684,9 @@ export function createMembersService(options: MembersOptions = {}) {
           await tx.delete(leads).where(eq(leads.memberId, id));
           await unlinkStaffProfiles(tx, id);
           // Delivery records keep no value derived from the deleted member's address (`infra/email/README.md`).
-          await forgetErasedAddressDigests(tx, context.gymId, id, before.email, true);
+          await forgetErasedAddressDigests(tx, context.gymId, id, before.emailAddress, true);
+          // The household's billing email stays, so an opt-out only this member had goes on holding its mail back.
+          await keepAddressSuppressed(tx, context, home.id, id, before);
           await tx.delete(announcementRecipients).where(eq(announcementRecipients.memberId, id));
           await tx.delete(announcementOptOuts).where(eq(announcementOptOuts.memberId, id));
           const unlinked = await tx.delete(householdUsers).where(eq(householdUsers.memberId, id)).returning({ userId: householdUsers.userId });

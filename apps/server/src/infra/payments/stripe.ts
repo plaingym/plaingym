@@ -12,7 +12,7 @@ import { CustomerCreationInProgress, CustomerDeleted, ERASED_CUSTOMER_NAME, norm
   PaymentObjectNotForGym, PaymentObjectUntagged, PaymentMethodCustomerDeleted, PaymentMethodUnusable, isProviderOutage } from './index.js';
 import type { Json, ObjectData, PaymentTransport, ProviderRequest } from './transport.js';
 import { PaymentWebhookError } from './webhook-error.js';
-import { matchesBillingEmail, type ClearCustomerEmail } from './email-erasure.js';
+import { matchesBillingEmail, matchesContactName, matchesContactPhone, type ClearCustomerEmail } from './email-erasure.js';
 import { logWarn } from '../../core/log.js';
 
 export const STRIPE_API_VERSION = '2026-09-30.endive' as const;
@@ -581,7 +581,8 @@ export class StripePayments implements Payments {
   async clearCustomerEmail(customerId: string, options: ClearCustomerEmail): Promise<ClearedCustomerEmail> {
     assertNoTransaction('payments.clearCustomerEmail');
     const path = this.#path('customers', customerId);
-    const methodPaths = [...new Set([...(options.paymentMethodIds ?? []), ...(options.paymentMethodId ? [options.paymentMethodId] : [])])]
+    // Cards are read only for an erased address: a card's own name and phone are its holder's.
+    const methodPaths = (options.emailDigest === undefined ? [] : [...new Set([...(options.paymentMethodIds ?? []), ...(options.paymentMethodId ? [options.paymentMethodId] : [])])])
       .map(methodId => ({ methodId, path: this.#path('payment_methods', methodId) }));
     let customer: ObjectData;
     try { customer = await this.#get(path); }
@@ -606,9 +607,11 @@ export class StripePayments implements Payments {
     let matched = false;
     const placeholderMethods: string[] = [];
     const failedMethods: string[] = [];
-    if (matchesBillingEmail(customer.email, options.emailDigest, options.secret)) {
-      await this.#post(path, { email: '' }); matched = true;
-    }
+    const cleared = { ...(matchesBillingEmail(customer.email, options.emailDigest, options.secret) ? { email: '' } : {}),
+      ...(matchesContactName(customer.name, options) ? { name: '' } : {}),
+      ...(matchesContactName(customer.individual_name, options) ? { individual_name: '' } : {}),
+      ...(matchesContactPhone(customer.phone, options) ? { phone: '' } : {}) };
+    if (Object.keys(cleared).length > 0) { await this.#post(path, cleared); matched = true; }
     // Each method is written on its own: a failure is reported in failedMethods and the loop goes on, so a bank
     // account cleared earlier in this call is still reported. A 401 or 403 stops every later write.
     let refused = false;

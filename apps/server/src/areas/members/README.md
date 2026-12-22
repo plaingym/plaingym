@@ -139,10 +139,21 @@ in the Profile tab and erase/delete actions in a separate final section.
 
 Erasure clears the household billing email when it matches the erased member's
 address, ignoring case and surrounding spaces, even if another member remains. A different household
-address is preserved, and so is one a remaining member has too unless the household's contact name is
-the erased member's (joining online gives every member the contact's address, as it does the phone). The
-Stripe customer's email follows the same decision (below). Receipts and notices stop for a cleared address until staff
-enter a new billing email. While another member remains, the household's contact name becomes
+address is preserved, and so is one a remaining member has too, unless the household's contact name is
+the erased member's (joining online gives every member the contact's address, as it does the phone) or they hold the
+household's payer login and no other payer uses the address (`isPayersOwnAddress`, read before the erasure deletes the
+login). A payer login linked to them is theirs. When none of the household's is linked to a member, one is theirs only
+when they are the one adult at the address and it alone has their name: joining online creates the login with the
+contact's name, and that contact may be a parent who is no member. Another payer uses the address when they sign in with
+it or their linked member has it. In every other case (two adults at the address of an unlinked login, a login an
+invitation created, which has no name) the address stays, and the form's advice to check the billing email covers it.
+Logins' names and addresses are install-wide, so the erasure reads them just before its transaction, on the
+authentication pool (`infra/auth/login-identities.ts`), and only compares them; a login linked in between counts as
+another payer's. The Stripe customer's email follows (below). Receipts and notices stop for a cleared address until staff
+enter a new billing email. A remaining member's own record keeps the address either way. An opt-out or undeliverable
+mark on the erased member would otherwise stop counting for the address, so `keepAddressSuppressed` copies each to the
+household's remaining members who have it, with a new revision and a `member.email_suppression_kept` audit; `deleteMember`
+does the same, since the household keeps its billing email. While another member remains, the household's contact name becomes
 `Anonymized household` when it is the erased member's (ignoring case and extra spaces), and its contact
 phone goes, with its text consent, when it is theirs (compared as E.164, or by digits when either has no
 E.164 form). Joining online gives every member the contact's phone, so a phone a remaining member has too
@@ -230,16 +241,18 @@ member-specific signed links, cancels the member's memberships (in the same
 transaction, so an erased member is never billed again; any plan switch scheduled
 on them is dropped), and clears the household
 PIN. When the household
-keeps other members and has a Stripe Customer, every erased member with an email
+keeps other members and has a Stripe Customer, the erasure
 queues `members.erasure.clear_billing_email` in that transaction (key
-`clear-billing-email:<erasure audit ID>`, 12 attempts), even if staff already
-changed the local billing email. The exception is an address a remaining member has too while the household's
-contact name isn't the erased member's: it stays in both places, and nothing is queued. The household audit carries
+`clear-billing-email:<erasure audit ID>`, 12 attempts) when the member's address or the household's contact name or phone
+goes. The address goes from Stripe unless it stays the household's billing email (the rule above); one staff had already replaced
+goes whoever else has it, so a remaining member's cards that hold it lose it too. The contact name and phone go when the
+erasure cleared the household's own. The household audit carries
 `after.billingEmailCleared: true` whenever erasure clears its email, including the
 last member's erasure.
 The job carries the household, customer and erasure audit IDs, every unrevoked card's
 processor ID, and a versioned HMAC of the trimmed, lowercased erased address rather
-than its plaintext. `billingEmailSecret` receives `AUTH_SECRET` through `configureMembers`;
+than its plaintext (neither when no address goes). `nameDigest` and `phoneDigests` name the cleared contact name and
+phone the same way, with the gym's `country` to read a national number at Stripe. `billingEmailSecret` receives `AUTH_SECRET` through `configureMembers`;
 the payments helper derives a separate key with HKDF. The secret is never queued.
 The digest remains personal data and lives only in the retry
 queue, under its normal retention; it is never added to the audit or logs.
@@ -247,15 +260,16 @@ Before calling Stripe the job checks that exactly this household still links the
 customer. Entering a new local billing email does not prevent clearing the old
 copy at Stripe. The payments
 adapter checks gym and household metadata and card ownership before any write,
-then clears only matching customer and card emails. Names, other contact fields,
-payment history and the card attachment stay intact. A retry rereads the fields
-and preserves any replacement address. As with other provider operations, the
+then clears only matching customer and card emails, and the customer's name and phone when they match. Card names,
+other contact fields, payment history and the card attachment stay intact. A retry rereads the fields
+and preserves any replacement. A name or number Stripe holds in another form than the household did doesn't match and
+stays, which is why the erase form asks staff to review the household. As with other provider operations, the
 link check and external call cannot be one transaction; an external edit during
 the call cannot be made atomic with erasure. `configureMembers` accepts the
 gym-scoped `clearBillingEmail(gymId, customerId, options)` callback backed by
 `Payments.clearCustomerEmail`; an absent callback or HMAC secret fails the job so it retries.
 Already queued jobs with an unkeyed digest and one card ID still drain. The callback
-returns whether any address matched, which of the job's bank accounts hold the
+returns whether anything matched, which of the job's bank accounts hold the
 placeholder email `erased-member@example.com` (a bank account Stripe won't leave
 without an email: a pre-authorized debit account, or a US bank account if Stripe
 refuses a blank email there), and which methods it couldn't write (the provider still
@@ -302,9 +316,13 @@ sweep reads those rows and uses the queue's `JobRecovery` API to reset exhausted
 clear jobs, retaining their payload and key. Completed clears are excluded. Resets wait
 1, 2, 4 and 8 days after each final failure, with a maximum of four resets recorded as
 `members.erasure.billing_email_reset`. An exhausted job at that cap writes
-`members.erasure.billing_email_abandoned`, logs an error with identifiers only, and leaves the sweep. Markers whose jobs
+`members.erasure.billing_email_abandoned`, logs an error with identifiers only, and is given up. Markers whose jobs
 retention removed resolve with `members.erasure.billing_email_job_missing`, without
-claiming that any email was cleared. The sweep pages outstanding markers 200 at a time
+claiming that any email was cleared. Health's Erased customers in Stripe tile lists both kinds (`givenUpClears`) while
+nothing settled them and the household still has the Stripe customer it had then (no customer generation in
+`stripe_customer_creations` is newer than the erasure). The sweep resets an abandoned clear's failed job again seven days
+after each final failure (`retryGivenUpClears`, audited as `members.erasure.billing_email_retried` on the marker); one
+whose job is gone can't be retried, since only the job held its digests, and waits for staff's confirmation. The sweep pages outstanding markers 200 at a time
 and resets at most 200 jobs per gym per run; it uses the queue's `failedJobs`,
 `retryFailed` and `existingJobs` recovery methods. No digest or secret enters these audits.
 
@@ -469,7 +487,10 @@ same audit with `reason: 'missing_job'` on the marker, written by the run that f
 is given up (abandoned, or its job gone), while its erasure is still unredacted, a run audits
 `members.erasure.customer_redaction_retried` on it and releases it, so the erasure is queued again with a new marker,
 whose key names that audit, and four resets of its own. Until a redaction succeeds, Health's Erased customers in Stripe tile
-names the customer (`unredactedCustomers`), unless a household links it. Another daily check job's
+names the customer (`unredactedCustomers`), unless a household links it. Staff who deleted the customer in Stripe
+themselves can confirm it there (`confirmErasedCustomer`), which records the redaction as a successful run does and audits
+`members.erasure.customer_confirmed`; for a household's given-up clears it records them as cleared. It settles only what the
+gym's tile lists, and nothing retries it afterwards. Another daily check job's
 linked skip settles only that job's marker, so an exhausted marker for the same customer is still reset, and redacts
 the customer once no household links it. A linked skip on a marker settles it for the reset sweep for good: once a
 household lets the customer go without an erasure, an erasure whose marker its own job's skip settled is queued again,

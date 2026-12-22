@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { FakePayments, billingEmailDigest, billingEmailKeyId } from './index.js';
+import { FakePayments, billingEmailDigest, billingEmailKeyId, contactNameDigest, contactPhoneDigests } from './index.js';
 import { StripePayments } from './stripe.js';
 import { StripeFixtures } from './stripe-fixtures.js';
 import { customerEmailErasureContract, type EmailErasureFixture } from './payments.contract.js';
@@ -202,6 +202,67 @@ it('accepts an untagged customer and leaves an already detached card alone', asy
   transport.objects.get(paymentMethodId)!.customer = null;
   await payments.clearCustomerEmail(customerId, options);
   expect(state()).toMatchObject({ email: null, cardEmail: 'payer@example.invalid', attached: false });
+});
+
+describe.each(['StripePayments', 'FakePayments'] as const)('%s contact name and phone', kind => {
+  const contact = { nameDigest: contactNameDigest('Dana Silva', secret), phoneDigests: contactPhoneDigests('(213) 555-0100', 'US', secret), country: 'US' };
+  const card = { email: 'payer@example.invalid', name: 'Dana Silva' };
+  /** A customer with this name and phone, and the erased address on it and its card. */
+  function create(name: string, phone: string, individualName = name) {
+    const provider = stripe(), fake = new FakePayments(gymId);
+    Object.assign(provider.transport.objects.get(customerId)!, { name, phone, individual_name: individualName });
+    fake.seedCustomer({ id: customerId, householdId, email: 'payer@example.invalid', name, phone, individualName });
+    fake.recordPaymentMethod({ id: paymentMethodId, customerId, brand: 'visa', last4: '4242', expiresMonth: 12, expiresYear: 2030 });
+    fake.setBillingDetails(paymentMethodId, card);
+    provider.transport.objects.get(paymentMethodId)!.billing_details = { ...card };
+    const state = () => {
+      if (kind === 'FakePayments') {
+        const customer = fake.customer(customerId)!;
+        return { name: customer.name ?? null, individualName: customer.individualName ?? null, phone: customer.phone ?? null, email: customer.email ?? null,
+          card: fake.billingDetails(paymentMethodId) };
+      }
+      const customer = provider.transport.objects.get(customerId)!;
+      return { name: customer.name || null, individualName: customer.individual_name || null, phone: customer.phone || null, email: customer.email || null,
+        card: provider.transport.objects.get(paymentMethodId)!.billing_details };
+    };
+    return { payments: kind === 'FakePayments' ? fake : provider.payments, state, transport: provider.transport };
+  }
+
+  it('clears a name and phone written differently, once, beside the email', async () => {
+    const { payments, state } = create(' dana  SILVA', '+1 213 555 0100');
+    const all = { ...options, ...contact };
+    expect((await payments.clearCustomerEmail(customerId, all)).matched).toBe(true);
+    expect(state()).toEqual({ name: null, individualName: null, phone: null, email: null, card: { email: null, name: 'Dana Silva' } });
+    expect((await payments.clearCustomerEmail(customerId, all)).matched).toBe(false);
+  });
+  it('keeps a replacement name and phone, and clears only the one that still matches', async () => {
+    const replaced = create('Robin Silva', '+12135550199');
+    expect((await replaced.payments.clearCustomerEmail(customerId, { householdId, secret, ...contact })).matched).toBe(false);
+    expect(replaced.state()).toMatchObject({ name: 'Robin Silva', individualName: 'Robin Silva', phone: '+12135550199' });
+    const mixed = create('Robin Silva', '2135550100', 'Dana Silva');
+    expect((await mixed.payments.clearCustomerEmail(customerId, { householdId, secret, ...contact })).matched).toBe(true);
+    expect(mixed.state()).toMatchObject({ name: 'Robin Silva', individualName: null, phone: null });
+  });
+  it('leaves the email and every card alone, unread, when only the name and phone go', async () => {
+    const { payments, state, transport } = create('Dana Silva', '+12135550100');
+    expect((await payments.clearCustomerEmail(customerId, { householdId, secret, ...contact, paymentMethodIds: [paymentMethodId] })).matched).toBe(true);
+    expect(state()).toEqual({ name: null, individualName: null, phone: null, email: 'payer@example.invalid', card });
+    expect(transport.requests.filter(request => request.path.startsWith('/v1/payment_methods'))).toEqual([]);
+  });
+  it('never touches a customer of another household or gym', async () => {
+    const { payments, state } = create('Dana Silva', '+12135550100'), before = state();
+    await expect(payments.clearCustomerEmail(customerId, { ...contact, secret, householdId: '00000000-0000-7000-8000-000000000003' })).rejects.toThrow(/another/);
+    expect(state()).toEqual(before);
+  });
+});
+
+it('keys the contact digests apart from each other, from an email and between secrets', () => {
+  const value = '15555550100';
+  const digests = [contactNameDigest(value, secret), ...contactPhoneDigests(value, undefined, secret), billingEmailDigest(value, secret), contactNameDigest(value, 'another-fixture-secret')];
+  expect(new Set(digests).size).toBe(digests.length);
+  for (const digest of digests) expect(digest).toMatch(/^k1:[a-f0-9]{64}$/);
+  expect(contactPhoneDigests(null, 'US', secret)).toEqual([]);
+  expect(() => contactNameDigest('Dana Silva', '')).toThrow('secret');
 });
 
 it('records and replays the new payments operation', async () => {

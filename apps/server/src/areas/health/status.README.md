@@ -54,12 +54,24 @@ the backup runs change; pruning always reads the bucket itself.
 
 The Erased customers in Stripe tile (`customer_redactions`) is in error while the
 redaction of an erased household's Stripe customer was given up and none has
-succeeded since (`unredactedCustomers` in `areas/members/erasure-redaction.query.ts`).
-Its message names up to five customer IDs and says to check the Stripe connection or
-delete the customer in Stripe; `details.abandoned` counts them all. A customer a
-household links again is left out. It has no action: the daily erasure check queues
-each again a week after it was given up (`areas/members/README.md`), and the tile
-clears once a redaction succeeds, which a customer deleted in Stripe counts as.
+succeeded since (`unredactedCustomers` in `areas/members/erasure-redaction.query.ts`),
+and while the clear of an erased member's email, name or phone from the customer a
+household still uses was given up (`householdsToCheck` there).
+Its message names up to five customer IDs of each kind and says to check the Stripe
+connection, or to delete the customer or remove those details in Stripe.
+`details.abandoned` counts them all, and `details.customers` lists the first 20, each
+with its household (ID, name and a member whose page shows it) when one still uses it. An
+erased customer a household links again is left out, and so is a household whose
+customer was unlinked after the erasure, even if it has a new one. The daily erasure check tries each again a week after it was given up
+(`areas/members/README.md`), and the tile clears once that succeeds, which a customer
+deleted in Stripe counts as.
+
+Each listed customer has a confirmation for staff who cleaned it in Stripe themselves,
+as when Stripe is no longer connected: `POST /api/health/erased-customers/confirm`
+(`settings.manage`, so owners and admins) takes `{ customerId }`. The app doesn't check
+Stripe. It settles the redaction, or the household's given-up clears, so nothing retries
+them, and audits `members.erasure.customer_confirmed`. A customer the tile doesn't list
+answers 404, and the page then refreshes the tile.
 
 The Invoice effects tile (`invoice_effects`) stays in error while any invoice
 effect has exhausted automatic recovery. It reads the durable effect rows
