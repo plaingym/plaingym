@@ -176,12 +176,19 @@ export function createPortalInvitationStore(database = systemDatabase, notices?:
       return forGym(gymId, tx => tx.select({ id: householdUsers.id, email: authUser.email, scope: householdUsers.scope }).from(householdUsers)
         .innerJoin(authUser, eq(authUser.id, householdUsers.userId)).where(eq(householdUsers.householdId, householdId)));
     },
-    /** The sign-in address of a user with a portal login in this gym, or null. */
-    async loginEmail(gymId: string, userId: string): Promise<string | null> {
+    /**
+     * Runs `run` in one transaction of this gym, with `loginEmail(userId)`: the sign-in address of a user with a portal login
+     * in this gym, or null. Each call reads the address committed by then, so one made under a lock that an email change also
+     * takes can't be out of date. As in `withPayerInvitations`, the transaction is on this module's pool: keep `run` to gym
+     * tables and short.
+     */
+    async withLoginEmail<T>(gymId: string, run: (tx: Transaction, loginEmail: (userId: string) => Promise<string | null>) => Promise<T>): Promise<T> {
       assertNoTransaction('auth.loginEmail');
-      const [row] = await forGym(gymId, tx => tx.select({ email: authUser.email }).from(householdUsers)
-        .innerJoin(authUser, eq(authUser.id, householdUsers.userId)).where(eq(householdUsers.userId, userId)).limit(1));
-      return row?.email ?? null;
+      return forGym(gymId, tx => run(tx, async (userId) => {
+        const [row] = await tx.select({ email: authUser.email }).from(householdUsers)
+          .innerJoin(authUser, eq(authUser.id, householdUsers.userId)).where(eq(householdUsers.userId, userId)).limit(1);
+        return row?.email ?? null;
+      }));
     },
     /** Runs `link`, which links an existing login to a household, and refuses a login erased before its link was written. */
     async linkLogin<T>(gymId: string, userId: string, link: (tx: Transaction) => Promise<T>): Promise<T> {

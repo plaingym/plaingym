@@ -38,19 +38,21 @@ function Notice({ message }: { message: string }) {
 export function canResetStaffPassword(actorRoles: readonly StaffRole[], target: StaffRole) {
   return target !== 'owner' && (actorRoles.includes('owner') || (actorRoles.includes('admin') && ['coach', 'front_desk'].includes(target)));
 }
-/** Whether saving the profile with other links would open the staff notes it hides from its user (`opensStaffNotes`). */
-function useOpensNotes(services: StaffClient, profile: StaffProfile | null, next: ProfileLinks, timezone: string):'no' | 'checking' | 'opens' | 'unknown' {
-  const { userId, memberId } = next, links = useMemo(() => profile && { userId: profile.userId, memberId: profile.memberId }, [profile]);
-  const key = links?.userId && links.memberId && (links.userId !== userId || links.memberId !== memberId) ? JSON.stringify([links, userId, memberId]) : null;
-  const [answer, setAnswer] = useState<{ key: string; is: 'no' | 'opens' | 'unknown' } | null>(null);
+/** What the form says about the staff notes that saving the profile (none yet for a new one) with other links opens to its user (`opensStaffNotes`). */
+function useOpensNotes(services: StaffClient, profile: StaffProfile | null, next: ProfileLinks, timezone: string): 'checking' | readonly string[] {
+  const { userId, memberId } = next, links = useMemo(() => ({ userId: profile?.userId ?? null, memberId: profile?.memberId ?? null }), [profile]);
+  const changed = links.userId !== userId || links.memberId !== memberId;
+  const key = changed && ((links.userId && links.memberId) || (userId && memberId)) ? JSON.stringify([links, userId, memberId]) : null;
+  const [answer, setAnswer] = useState<{ key: string; says: readonly string[] } | null>(null);
   useEffect(() => {
-    if (!key || !links) return;
+    if (!key) return;
     let active = true;
-    const settle = (is: 'no' | 'opens' | 'unknown') => { if (active) setAnswer({ key, is }); };
-    void services.opensStaffNotes(links, { userId, memberId }, timezone).then(opens => settle(opens ? 'opens' : 'no'), () => settle('unknown'));
+    const settle = (...says: string[]) => { if (active) setAnswer({ key, says }); };
+    void services.opensStaffNotes(links, { userId, memberId }, timezone)
+      .then(opened => settle(...opened.linked ? ['linkOpensNotes'] : [], ...opened.others ? ['linkOpensOthers'] : []), () => settle('linkNotesUnknown'));
     return () => { active = false; };
   }, [key, links, userId, memberId, services, timezone]);
-  return !key ? 'no' : answer?.key === key ? answer.is : 'checking';
+  return !key ? [] : answer?.key === key ? answer.says : 'checking';
 }
 /** Shown below a saved profile's form, such as the profile's credentials. */
 export type StaffProfileSection = ComponentType<{ staffProfileId: string }>;
@@ -194,7 +196,7 @@ export function StaffManagement({ roles: actorRoles, passwordEnabled, timezone =
             {editing?.photoKey && <CheckboxField name="removePhoto" label={label('removePhoto')}/>}</div>
           <CheckboxField className="sm:col-span-2" name="isPublic" defaultChecked={editing?.isPublic} label={label('public')}/>
         </fieldset>
-        {(notes === 'opens' || notes === 'unknown') && <Alert>{label(notes === 'opens' ? 'linkOpensNotes' : 'linkNotesUnknown')}</Alert>}
+        {notes !== 'checking' && notes.map((message) => <Alert key={message}>{label(message)}</Alert>)}
         <div className="flex flex-col gap-2 sm:flex-row"><Button type="submit" disabled={busy || notes === 'checking'}>{label('save')}</Button><Button variant="outline" disabled={busy} onClick={closeEditor}>{label('cancel')}</Button></div>
       </form>
       {editing && ProfileSection && <div className="mt-6"><ProfileSection staffProfileId={editing.id}/></div>}

@@ -1517,17 +1517,22 @@ or signed copies.
   their email is the login's address, or they are the household's only member. A staff
   user with neither a portal login nor a linked staff profile can't be recognised, so
   nothing is hidden from them; revoking a login that hides the notes says so first, and so does
-  clearing or changing the member or account of a staff profile that does.
+  clearing or changing the member or account of a staff profile that does. Linking a staff
+  profile to a member of a household where the account's login names nobody opens the notes on
+  the others who may be its user, so the form then says that the member must be the account's
+  own person.
   Owners and admins can open all notes. So that front desk can't open the notes about
   themselves another way, they can't remove their own portal login (an owner, admin or
   colleague can), nor make a change that would open them while the login names nobody:
   a child's birth date on a member who may be them, another email on that child, or a
   second member in that child's household. For the same reason a coach or front desk
-  user can't move their own sign-in email away from that child's under **Your account**
-  while the household has other members. Each check covers only what the change itself
-  opens: someone alone in their household can move it, and a colleague who adds a second
-  member later then opens the notes to them. Linking the staff profile to their member
-  settles who they are and lifts these refusals, so do it for staff under 18. Like medical
+  user can't move their own sign-in email away from that child's under **Your account**,
+  also while the child is the household's only member: a second one added later would open
+  the notes. An address change and a change of the household made at the same moment take
+  turns, so the later one is checked against the earlier. When the only member is a recorded
+  child without the login's address, a colleague who adds a second member still opens the
+  notes to that user, and nothing says so. Linking the staff profile to their member settles
+  who they are and lifts these refusals, so do it for staff under 18. Like medical
   notes they never reach the portal, signed links, the kiosk, the gym's display pages or a
   public page; the gym's data export, for owners and admins, includes them.
 * **Audit.** State-changing actions write an `audit_events` row (the app role can

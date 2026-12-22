@@ -11,6 +11,7 @@ import type { RequestEnvironment } from '../../core/context.js';
 import { cspNonce } from '../../core/csp.js';
 import { createContextTranslator, currentLanguage, forgetSwitcherChoice, withPrincipalLanguage } from '../../core/language.js';
 import { buildLabel, buildLabelItem } from '../health/build-label.js';
+import { restartWhileBusy } from '../members/erasure-locks.js';
 import { refuseAddressOpeningNotes } from '../members/staff-notes.js';
 import { requestSession } from '../../infra/auth/middleware.js';
 import { createEmailChangeService, emailChangePagePath, type EmailChangeMail, type EmailChangeService } from '../../infra/auth/email-change.js';
@@ -147,8 +148,11 @@ export function createAccountRoutes(options?: AccountRouteOptions) {
     context.header('Cache-Control', 'no-store');
     const sessionUserId = sessionLogin(context);
     const deps = dependencies();
-    const opened = await service().confirm({ gymId: gym.gymId, token: context.req.valid('json').token, sessionUserId, clock, rule: refuseAddressOpeningNotes,
-      ...deps ? { mail: deps.mail } : {} });
+    // The rule takes its turn with a member being added to the login's household; a confirmation that finds the household busy
+    // has used nothing up, so it starts over. Asking for a change takes no turn: it moves no address.
+    const opened = await restartWhileBusy(scope(), gym.gymId, () => service().confirm({ gymId: gym.gymId, token: context.req.valid('json').token, sessionUserId, clock,
+      rule: (tx, change) => refuseAddressOpeningNotes(tx, change, { lock: true }), ...deps ? { mail: deps.mail } : {} }),
+    () => new AppError('unavailable', 'The household is in use right now. Nothing was changed; try again.'));
     return context.json({ data: { email: opened.to, status: opened.status } }, 200);
   }), route({
     method: changePassword.method, path: changePassword.path, permission: changePassword.permission, description: changePassword.description,

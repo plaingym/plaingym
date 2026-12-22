@@ -35,6 +35,7 @@
   "selectedPerson": "Selected",
   "clearPerson": "Clear selection",
   "linkOpensNotes": "This profile hides the staff notes about its linked member from the coach or front desk user it belongs to. Once you save this change, they can open those notes. To keep the notes hidden, keep that member linked here, or first name them on the user's portal login under Portal access.",
+  "linkOpensOthers": "This account's portal login doesn't say whose it is, so it hides the staff notes about everyone in the member's household who may be its user. Once you save this change, the user can open the notes about all of them except the linked member. So the linked member must be the account's own person.",
   "linkNotesUnknown": "We couldn't check whether this change lets a coach or front desk user open the staff notes about themselves.",
   "loadingPeople": "Loading people…",
   "peopleResults": "Matching people",

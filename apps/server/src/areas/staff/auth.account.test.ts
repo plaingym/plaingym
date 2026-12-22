@@ -269,21 +269,35 @@ describe('your account routes', () => {
         expect((await summary(app, f, cookie)).body).toMatchObject({ email: user.email, pendingEmail: null });
       });
 
+    it.each(['coach', 'front_desk'] as const)('is refused to a %s alone in their household, whose notes a second member would open, until their staff profile is linked', async (role) => {
+      const f = await fixture(), app = routeApp(f), to = newAddress();
+      const { user, people, cookie } = await household(f, role, [{ own: true, dateOfBirth: child }]);
+      const refused = await ask(app, f, cookie, to);
+      expect(refused.status).toBe(403);
+      expect(await refused.json()).toMatchObject(refusal);
+      expect(f.email.messages).toEqual([]);
+      expect(await recorded(f, user.id)).toEqual([]);
+      await factory('staffProfiles', f.gymId, { userId: user.id, memberId: people[0]!.id });
+      expect((await ask(app, f, cookie, to)).status).toBe(200);
+      expect((await open(app, f, tokenOf(f.email.messages[0]!))).status).toBe(200);
+      expect(await emailOf(user.id)).toBe(to);
+    });
+
     it('is refused again when either link is opened, which stays usable once their staff profile is linked', async () => {
       const f = await fixture(), app = routeApp(f, { passwordLogin: 'auto' }), to = newAddress();
-      // Nothing to open yet: they are the household's only member until a sibling joins.
-      const { user, login, people, cookie } = await household(f, 'coach', [{ own: true, dateOfBirth: child }]);
+      const { user, people, cookie } = await household(f, 'coach', [{ own: true, dateOfBirth: child }, { dateOfBirth: '2016-05-01' }]);
+      // The member has the login's address, or another one, which leaves nothing to open.
+      const own = (email: string) => database.forGym(f.gymId, tx => tx.update(members).set({ email }).where(eq(members.id, people[0]!.id)));
+      await own('other@example.test');
       expect((await ask(app, f, cookie, to)).status).toBe(200);
-      const sibling = await factory('members', f.gymId, { householdId: login.householdId, dateOfBirth: '2016-05-01' });
+      await own(user.email);
       const first = tokenOf(f.email.messages[0]!), refused = await open(app, f, first);
       expect(refused.status).toBe(403);
       expect(await refused.json()).toMatchObject(refusal);
       expect(f.email.messages).toHaveLength(1);
-      // The sibling leaves, so the first link works; back again, the second is refused.
-      const present = (anonymizedAt: Date | null) => database.forGym(f.gymId, tx => tx.update(members).set({ anonymizedAt }).where(eq(members.id, sibling.id)));
-      await present(clock.now());
+      await own('other@example.test');
       expect((await open(app, f, first)).status).toBe(200);
-      await present(null);
+      await own(user.email);
       const second = tokenOf(f.email.messages[1]!), again = await open(app, f, second);
       expect(again.status).toBe(403);
       expect(await again.json()).toMatchObject(refusal);
@@ -293,11 +307,11 @@ describe('your account routes', () => {
       expect(await emailOf(user.id)).toBe(to);
     });
 
-    it('goes ahead when it opens nothing: an adult, a household of one, a linked staff profile or login, an owner or admin, or no staff role', async () => {
+    it('goes ahead when it opens nothing: an adult, a child with another address, a linked staff profile or login, an owner or admin, or no staff role', async () => {
       const f = await fixture(), app = routeApp(f), two = [{ own: true, dateOfBirth: child }, { dateOfBirth: '2016-05-01' }];
       const adult = await household(f, 'coach', [{ own: true, dateOfBirth: '1990-05-01' }, { dateOfBirth: '2016-05-01' }]);
       const undated = await household(f, 'coach', [{ own: true }, { dateOfBirth: '2016-05-01' }]);
-      const alone = await household(f, 'front_desk', [{ own: true, dateOfBirth: child }]);
+      const alone = await household(f, 'front_desk', [{ dateOfBirth: child }]), aloneAdult = await household(f, 'coach', [{ own: true }]);
       const parent = await household(f, 'coach', [{ dateOfBirth: child }, { dateOfBirth: '2016-05-01' }]);
       const profile = await household(f, 'coach', two), named = await household(f, 'front_desk', two);
       await factory('staffProfiles', f.gymId, { userId: profile.user.id, memberId: profile.people[0]!.id });
@@ -305,7 +319,7 @@ describe('your account routes', () => {
       const owner = await household(f, 'owner', two), admin = await household(f, 'admin', two);
       const member = await household(f, 'coach', two);
       await database.forGym(f.gymId, tx => tx.delete(staffRolesTable).where(eq(staffRolesTable.userId, member.user.id)));
-      for (const [who, { user, cookie }] of Object.entries({ adult, undated, alone, parent, profile, named, owner, admin, member })) {
+      for (const [who, { user, cookie }] of Object.entries({ adult, undated, alone, aloneAdult, parent, profile, named, owner, admin, member })) {
         const sent = f.email.messages.length, to = newAddress();
         expect((await ask(app, f, cookie, to)).status, who).toBe(200);
         expect((await open(app, f, tokenOf(f.email.messages[sent]!))).status, who).toBe(200);

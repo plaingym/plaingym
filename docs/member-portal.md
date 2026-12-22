@@ -117,7 +117,8 @@ session. Front desk can't revoke their own login, since it is what hides the sta
 notes about them; someone else has to. When revoking a coach's or front desk user's login
 would open those notes to them, the dialog says so: link their staff profile to their
 member first to keep the notes hidden. The staff profile form (**Staff**) says the same when
-clearing or changing its member or account would open them. A person with logins to several households
+clearing or changing its member or account would open them, and when linking a member would open
+the notes on others in the household because the account's login there names nobody. A person with logins to several households
 picks one when they sign in and can switch from the portal header.
 **Account** → **Your account** shows their sign-in email and lets them change it. They first give their current password
 (where they have one and the gym has password sign-in on) or open a link sent to

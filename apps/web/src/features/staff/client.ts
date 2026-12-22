@@ -13,6 +13,8 @@ export type PersonKind = 'member' | 'account' | 'staff';
 export interface PersonOption { id: string; displayName: string; email: string | null }
 /** The account and the member a staff profile is linked to. */
 export interface ProfileLinks { userId: string | null; memberId: string | null }
+/** The staff notes a change of links opens: those on the member the profile named, and those on the new member's household. */
+export interface OpenedNotes { linked: boolean; others: boolean }
 function defined<T extends object>(value: T): { [K in keyof T]: Exclude<T[K], undefined> } {
   return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as { [K in keyof T]: Exclude<T[K], undefined> };
 }
@@ -40,33 +42,54 @@ export function createStaffClient(fetcher: typeof fetch = fetch) {
       return page.data[0] ?? null;
     },
     /**
-     * Whether giving the saved profile the links in `next` lets its user, a coach or front desk user, open the staff notes on
-     * the member it names now: the server keeps them from that user while the profile or their portal login says who they are.
-     * `timezone` is the gym's, whose date decides who is a child.
+     * Which staff notes saving a profile with the links in `next` opens to a coach or front desk user. The server keeps the
+     * notes on a member from a user while a profile or their portal login says, or may say, that they are that member.
+     * `profile` holds the saved links, none for a new one; `timezone` is the gym's, whose date decides who is a child.
      */
-    async opensStaffNotes(profile: ProfileLinks, next: ProfileLinks, timezone = 'UTC'): Promise<boolean> {
-      const { userId, memberId } = profile;
-      if (!userId || !memberId || (next.userId === userId && next.memberId === memberId)) return false;
-      const roles: string[] = [];
-      for (let offset = 0, total = 1; offset < total; offset += 100) {
-        const page = parseResponse(staffRoleListResponseSchema, check(await api.GET('/api/staff/roles', { params: { query: { limit: 100, offset } } })));
-        roles.push(...page.data.filter(row => row.userId === userId).map(row => row.role));
-        total = page.pagination.total;
-      }
-      if (!roles.length || roles.includes('owner') || roles.includes('admin')) return false;
+    async opensStaffNotes(profile: ProfileLinks, next: ProfileLinks, timezone = 'UTC'): Promise<OpenedNotes> {
+      const opened = { linked: false, others: false };
+      if (next.userId === profile.userId && next.memberId === profile.memberId) return opened;
+      const restricted = new Map<string, boolean>();
+      const isRestricted = async (userId: string) => {
+        if (!restricted.size) for (let offset = 0, total = 1; offset < total; offset += 100) {
+          const page = parseResponse(staffRoleListResponseSchema, check(await api.GET('/api/staff/roles', { params: { query: { limit: 100, offset } } })));
+          for (const { userId: holder, role } of page.data) restricted.set(holder, role !== 'owner' && role !== 'admin' && restricted.get(holder) !== false);
+          total = page.pagination.total;
+        }
+        return restricted.get(userId) ?? false;
+      };
       const member = async (id: string) => parseResponse(memberResponseSchema, check(await api.GET('/api/members/{memberId}', { params: { path: { memberId: id } } }))).data;
-      const { householdId, dateOfBirth } = await member(memberId);
-      let login: { memberId: string | null } | undefined;
-      for (let offset = 0, total = 1; !login && offset < total; offset += 100) {
-        const page = parseResponse(portalAccessContracts.logins.response, check(await api.GET('/api/households/{householdId}/portal-logins', { params: { path: { householdId }, query: { limit: 100, offset } } })));
-        login = page.data.find(row => row.userId === userId);
-        total = page.pagination.total;
+      const loginIn = async (householdId: string, userId: string) => {
+        for (let offset = 0, total = 1; offset < total; offset += 100) {
+          const page = parseResponse(portalAccessContracts.logins.response, check(await api.GET('/api/households/{householdId}/portal-logins', { params: { path: { householdId }, query: { limit: 100, offset } } })));
+          const login = page.data.find(row => row.userId === userId);
+          if (login) return login;
+          total = page.pagination.total;
+        }
+        return undefined;
+      };
+      const isChild = (dateOfBirth: string | null) => !!dateOfBirth && !hasReachedAge(dateOfBirth, adultAge, localDate(new Date(), timezone));
+      const before = profile.userId && profile.memberId && await isRestricted(profile.userId) ? await member(profile.memberId) : undefined;
+      const after = next.userId && next.memberId && await isRestricted(next.userId) ? await member(next.memberId) : undefined;
+      // The household the user's own profile already named someone in: its other notes are open.
+      const settled = next.userId === profile.userId ? before?.householdId : undefined;
+      if (before) {
+        const login = await loginIn(before.householdId, profile.userId!);
+        opened.linked = !login || (login.memberId ? login.memberId !== before.id
+          // A login that names nobody keeps the notes on every adult of the household, until the profile names another member of it.
+          : isChild(before.dateOfBirth) || (!!after && settled === after.householdId));
       }
-      if (!login) return true;
-      if (login.memberId) return login.memberId !== memberId;
-      // A login that names nobody keeps the notes on every adult of the household, until the profile names another member of it.
-      if (dateOfBirth && !hasReachedAge(dateOfBirth, adultAge, localDate(new Date(), timezone))) return true;
-      return next.userId === userId && !!next.memberId && (await member(next.memberId)).householdId === householdId;
+      if (after && after.householdId !== settled) {
+        const login = await loginIn(after.householdId, next.userId!), address = login?.email?.trim().toLowerCase();
+        // Until this link, a login that names nobody kept the notes on every adult, and on a child with the login's address.
+        if (login && !login.memberId) for (let offset = 0, total = 1; !opened.others && offset < total; offset += 100) {
+          const page = parseResponse(memberListResponseSchema, check(await api.GET('/api/members', { params: { query: { householdId: after.householdId, limit: 100, offset } } })));
+          opened.others = page.data.some(row => row.id !== after.id && !row.anonymizedAt
+            && (!isChild(row.dateOfBirth) || (!!address && row.email?.trim().toLowerCase() === address)));
+          total = page.pagination.total;
+        }
+      }
+      return opened;
     },
     async uploadPhoto(id: string, revision: number, photo: File) {
       let binary = '';

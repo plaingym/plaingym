@@ -78,7 +78,9 @@ export type ConfirmedEmailChange = (AppliedEmailChange & { readonly status: 'cha
 type PreparedMail = Awaited<ReturnType<EmailChangeMail>>;
 /**
  * The gym's own rule on a login's change, which throws to refuse it. It runs in the transaction that records the change and
- * again in the one that opens either link, with the login locked, so a refusal records, sends and uses up nothing.
+ * again in the one that opens either link, with the login locked, so a refusal records, sends and uses up nothing. Where the
+ * change applies it runs last: the update can wait for a transaction that is creating a login with the new address and then
+ * needs a household, so a rule that locks a household must not hold it yet.
  */
 export type EmailChangeRule = (tx: Transaction, change: { gymId: string; userId: string; from: string; to: string; now: Date }) => Promise<void>;
 
@@ -280,8 +282,9 @@ export function createEmailChangeService(options: EmailChangeOptions) {
         const [user] = await tx.select({ email: authUser.email }).from(authUser).where(eq(authUser.id, binding.userId)).for('update');
         const [locked] = await row(tx).for('update');
         if (!locked || locked.expiresAt <= input.clock.now() || locked.value !== found.value || !user || user.email !== binding.from) throw invalid();
-        await input.rule?.(tx, { gymId: input.gymId, userId: binding.userId, from: binding.from, to: binding.to, now: input.clock.now() });
+        const obeyRule = async () => input.rule?.(tx, { gymId: input.gymId, userId: binding.userId, from: binding.from, to: binding.to, now: input.clock.now() });
         if (binding.stage === 'current') {
+          await obeyRule();
           // The proof is used once: its row goes, and the new address's link takes its place.
           await tx.delete(authVerification).where(pendingOf(input.gymId, binding.userId));
           const [taken] = await tx.select({ id: authUser.id }).from(authUser).where(eq(authUser.email, binding.to));
@@ -297,8 +300,10 @@ export function createEmailChangeService(options: EmailChangeOptions) {
         // Read while the login still has the old address, which the notice goes to.
         const { locale } = await readSignInRecipient(tx, input.gymId, binding.from);
         const unsent = await unsentPasswordNotices(tx, input.gymId, { userId: binding.userId, email: binding.from });
-        return { stage: 'new' as const, locale, unsent, applied: await apply(tx, { gymId: input.gymId, userId: binding.userId, from: binding.from, to: binding.to,
-          keepSessionId: binding.sessionId, actorUserId: binding.userId, clock: input.clock }) };
+        const applied = await apply(tx, { gymId: input.gymId, userId: binding.userId, from: binding.from, to: binding.to,
+          keepSessionId: binding.sessionId, actorUserId: binding.userId, clock: input.clock });
+        await obeyRule();
+        return { stage: 'new' as const, locale, unsent, applied };
       });
       if (opened.stage === 'current') {
         const prepared = mail!;

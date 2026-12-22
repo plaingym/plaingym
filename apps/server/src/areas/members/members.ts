@@ -30,7 +30,7 @@ import { portalMayBook } from '../bookings/bookings.rules.js';
 import { queueErasedMemberCancellations } from '../privates/erasure.js';
 import { eraseMemberCredentials, keepStaffCredentials } from '../credentials/erasure.js';
 import { createPortalInvitationStore } from '../../infra/auth/portal-invitations.js';
-import { notesHiddenFromActor, onlyMember, refuseOwnStaffNotes, withLoginAddress, type LoginAddress, type StaffNotesReader } from './staff-notes.js';
+import { notesHiddenFromActor, onlyMember, refuseOwnStaffNotes, withLoginAddress, type LoginAddressReader, type StaffNotesReader } from './staff-notes.js';
 import type { PhotoSource } from './photos.js';
 import { readBirthdays } from './birthdays.js';
 import { needsGuardian } from '../waivers/snapshot.js';
@@ -121,15 +121,15 @@ async function queueErasedLogins(transaction: JobTransaction, cleanup: ErasureQu
 /**
  * `pinSecret` resolves the gym's random key (`areas/settings/gym-keys.ts`); without it, setting a PIN fails closed.
  * `loginIdentities` reads the household's payer logins for an erasure, by default on the authentication pool.
- * `loginEmail` reads a login's sign-in address for the staff notes' rule (`staff-notes.ts`).
+ * `withLoginEmail` opens a transaction that can read a login's sign-in address, for the staff notes' rule (`staff-notes.ts`).
  */
 export interface MembersOptions extends PromotionNoticeOptions { scope?: typeof forGym; clock?: Clock; pinSecret?: HouseholdPinSecret; billingEmailSecret?: string;
-  loginIdentities?: LoginIdentityReader; loginEmail?: ReturnType<typeof createPortalInvitationStore>['loginEmail'] }
+  loginIdentities?: LoginIdentityReader; withLoginEmail?: ReturnType<typeof createPortalInvitationStore>['withLoginEmail'] }
 export function createMembersService(options: MembersOptions = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock, loginIdentities = options.loginIdentities ?? createLoginIdentityReader();
-  /** One transaction that asks the staff notes' rule, run again with the login's address when the rule needs it. */
-  const notesScope = <T>(gymId: string, run: (tx: Transaction, address: LoginAddress) => Promise<T>) =>
-    withLoginAddress(gymId, options.loginEmail ?? createPortalInvitationStore().loginEmail, address => scope(gymId, tx => run(tx, address)));
+  /** One transaction that asks the staff notes' rule, run instead in one that can read the login's address when the rule needs it. */
+  const notesScope = <T>(gymId: string, run: (tx: Transaction, addressOf: LoginAddressReader) => Promise<T>) =>
+    withLoginAddress(() => scope(gymId, tx => run(tx, undefined)), () => (options.withLoginEmail ?? createPortalInvitationStore().withLoginEmail)(gymId, run));
   const phoneCountry = (tx: Transaction, gymId: string, phones: readonly (string | null | undefined)[]) =>
     readPhoneCountry(phones, async () => (await readGymSettings(tx, gymId)).address.country);
   const audit = (tx: Transaction, context: MutationContext, action: string, targetType: string, targetId: string, before?: Record<string, string | null>, after?: Record<string, string | boolean | null>) =>
@@ -238,14 +238,14 @@ export function createMembersService(options: MembersOptions = {}) {
     async createMember(context: MutationContext, input: c.CreateMemberRequest) {
       const data = c.createMemberRequestSchema.parse(input);
       if (data.photoKey) throw new AppError('invalid_request', 'Use the photo upload endpoint');
-      return notesScope(context.gymId, async (tx, address) => {
+      return notesScope(context.gymId, async (tx, addressOf) => {
         await getHouseholdRow(tx, data.householdId);
         await refuseFutureBirthDate(tx, context.gymId, data.dateOfBirth);
         const country = await phoneCountry(tx, context.gymId, [data.phone]), now = clock.now(), only = await onlyMember(tx, data.householdId);
-        const notesHidden = !!only && await notesHiddenFromActor(tx, context, only, now, address);
+        const notesHidden = !!only && await notesHiddenFromActor(tx, context, only, now, addressOf);
         const row = missing((await tx.insert(members).values({ ...data, phoneE164: normalizePhone(data.phone, country), id: uuidv7(), gymId: context.gymId, createdAt: now }).returning(memberFields))[0]);
         // A second member would open the notes on a recorded child who, as the only one, may be this user.
-        if (notesHidden && !await notesHiddenFromActor(tx, context, only, now, address)) refuseOpeningNotes();
+        if (notesHidden && !await notesHiddenFromActor(tx, context, only, now, addressOf)) refuseOpeningNotes();
         await audit(tx, context, 'member.created', 'member', row.id); return member(row, country);
       });
     },
@@ -254,7 +254,7 @@ export function createMembersService(options: MembersOptions = {}) {
       if (changes.photoKey) throw new AppError('invalid_request', 'Use the photo upload endpoint');
       // An update only turns the photo opt-in off; the portal turns it on through its own change.
       if (changes.leaderboardPhoto) refuseOptIn();
-      const { updated, bookable } = await notesScope(context.gymId, async (tx, address) => {
+      const { updated, bookable } = await notesScope(context.gymId, async (tx, addressOf) => {
         const before = await lockMemberForWrite(tx, id, 'update'); editable(before);
         await refuseFutureBirthDate(tx, context.gymId, changes.dateOfBirth);
         if (changes.dateOfBirth !== undefined && changes.dateOfBirth !== before.dateOfBirth) await keepAdultLogin(tx, context.gymId, id, changes.dateOfBirth);
@@ -262,15 +262,16 @@ export function createMembersService(options: MembersOptions = {}) {
         const { changedPhone, phoneE164, changedNumber } = smsPhoneChange(before, changes.phone, country);
         const guard = revisionGuard(members.revision, revision), now = clock.now();
         const newBirthDate = !!changes.dateOfBirth && changes.dateOfBirth !== before.dateOfBirth;
-        const notesHidden = (newBirthDate || (changes.email !== undefined && changes.email !== before.email)) && await notesHiddenFromActor(tx, context, id, now, address);
-        // The rule also counts the household's members, so this takes its turn with one being added (`createMember`).
+        const notesHidden = (newBirthDate || (changes.email !== undefined && changes.email !== before.email)) && await notesHiddenFromActor(tx, context, id, now, addressOf);
+        // The rule also counts the household's members and reads the login's address, so this takes its turn with a member
+        // being added (`createMember`) and with a change of that address, then asks the rule again below.
         if (notesHidden) await getHouseholdRow(tx, before.householdId);
         const row = assertRevised(await tx.update(members).set({ ...changes, revision: guard.next,
           ...(changedPhone ? { phoneE164, ...(changedNumber ? clearedMemberSms : {}) } : {}) })
           .where(and(eq(members.id, id), guard.matches, isNull(members.anonymizedAt))).returning(memberFields));
         // A child's birth date, or another email on a recorded child, would open the staff notes that may be about this user.
         // Thrown here, it rolls the change back.
-        if (notesHidden && !await notesHiddenFromActor(tx, context, id, now, address)) {
+        if (notesHidden && !await notesHiddenFromActor(tx, context, id, now, addressOf)) {
           if (newBirthDate) throw new AppError('forbidden', 'An owner or admin records this birth date', { reason: ['own_birth_date'] });
           refuseOpeningNotes();
         }
@@ -429,18 +430,18 @@ export function createMembersService(options: MembersOptions = {}) {
      * a coach or front desk user is refused the notes on a member who is, or may be, themselves.
      */
     async getStaffNotes(gymId: string, id: string, reader: StaffNotesReader) {
-      return notesScope(gymId, async (tx, address) => {
+      return notesScope(gymId, async (tx, addressOf) => {
         const row = missing((await tx.select(staffNotesFields).from(members).where(eq(members.id, id)))[0]);
-        await refuseOwnStaffNotes(tx, gymId, id, reader, clock.now(), address);
+        await refuseOwnStaffNotes(tx, gymId, id, reader, clock.now(), addressOf);
         return c.memberStaffNotesSchema.parse(row);
       });
     },
     /** Saves the notes; blank text clears them. Refused for an erased member, and for `reader` as reading them is. */
     async updateStaffNotes(context: MutationContext, id: string, input: c.UpdateMemberStaffNotesRequest, reader: StaffNotesReader) {
       const { revision, staffNotes } = c.updateMemberStaffNotesRequestSchema.parse(input);
-      return notesScope(context.gymId, async (tx, address) => {
+      return notesScope(context.gymId, async (tx, addressOf) => {
         const current = await getMemberRow(tx, id);
-        await refuseOwnStaffNotes(tx, context.gymId, id, reader, clock.now(), address);
+        await refuseOwnStaffNotes(tx, context.gymId, id, reader, clock.now(), addressOf);
         editable(current); const guard = revisionGuard(members.revision, revision);
         const row = assertRevised(await tx.update(members).set({ staffNotes: staffNotes?.trim() ? staffNotes : null, revision: guard.next })
           .where(and(eq(members.id, id), guard.matches, isNull(members.anonymizedAt))).returning(staffNotesFields));

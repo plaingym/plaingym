@@ -176,13 +176,20 @@ profile is linked to. With a payer login linked to no member (its state until an
 admin chooses one) and no staff profile linked in that household, they are refused
 every member of it except a recorded child who is neither its only member nor has the
 login's address as their email. The rule is in `staff-notes.ts`. Gym data access can't
-read a sign-in address, so `withLoginAddress` reads it through the auth module between two
-transactions, only when a child's notes depend on it. Front desk can't remove their own login
+read a sign-in address, so when a child's notes depend on it `withLoginAddress` runs the work
+again in one of the auth module's transactions (`withLoginEmail`), which reads the address each
+time the rule is asked: `createMember` and `updateMember` ask it under the household's lock.
+Front desk can't remove their own login
 (403, reason `own_login`), nor make a change that would open such notes to them: a child's
 birth date (403, reason `own_birth_date`), another email for that child, or a second member
 in their household (403, reason `opens_own_notes`). A coach's or front desk user's change of their
-own sign-in email that would do so is refused with the same reason (`refuseAddressOpeningNotes`,
-which the account routes run). Owners and admins are never refused. The service takes the reader as
+own sign-in email away from that child's is refused with the same reason, also while the child is
+the household's only member (`refuseAddressOpeningNotes`, which the account routes run). Locks
+between logins and households: a write that holds a household takes the acting login next, through
+its audit row's reference, while accepting a portal invitation holds the login and waits for the
+household. So the address change, which holds the login, takes the household's lock only when it is
+free (`lockWithoutWaiting`); otherwise it rolls back, waits for the household holding nothing, and
+starts over (`restartWhileBusy`). Owners and admins are never refused. The service takes the reader as
 an argument, so a new caller has to say who is asking. They have their own
 projection like medical notes, so no roster, portal, kiosk, display or public read
 returns them, and their audit (`member.staff_notes.updated`) leaves the text out.

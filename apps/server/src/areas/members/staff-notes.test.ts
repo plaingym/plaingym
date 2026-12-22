@@ -21,8 +21,8 @@ import { errorHandler, respondError } from '../../core/errors.js';
 import type { Principal, RequestEnvironment } from '../../core/context.js';
 
 const database = useTestDatabase(), factory = createFactories(database), clock = new TestClock('2026-12-12T12:00:00Z');
-const { loginEmail } = createPortalInvitationStore(() => database.system.db);
-const gymA = uuidv7(), gymB = uuidv7(), service = createMembersService({ scope: database.forGym, clock, loginEmail });
+const { withLoginEmail } = createPortalInvitationStore(() => database.system.db);
+const gymA = uuidv7(), gymB = uuidv7(), service = createMembersService({ scope: database.forGym, clock, withLoginEmail });
 const uploadsFor = async (gymId: string) => new FakeUploads(gymId, clock);
 const context = (gymId = gymA) => ({ gymId, actor: { kind: 'system' as const } });
 let userId: string;
