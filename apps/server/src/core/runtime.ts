@@ -110,7 +110,7 @@ import { configurePriceNotice, createPriceNotice } from '../areas/billing/member
 import { configurePriceChanges, createPriceChangeService } from '../areas/billing/catalog.price-change.js';
 import { configureAnnouncements, createAnnouncementsService } from '../areas/announcements/send.js';
 import { createAnnouncementRecoveryJobs } from '../areas/announcements/recovery.js';
-import { appAuditCatchup } from '../areas/health/audit-catchup.steps.js';
+import { appAuditCatchup, startAuditCatchup } from '../areas/health/audit-catchup.steps.js';
 import { registerBackupJobs } from '../areas/health/backups.jobs.js';
 import { PostgresMaintenance } from '../areas/health/backups.database.js';
 import { backupsConfigured, configuredBackup, loadBackupConfig } from '../areas/health/restore.config.js';
@@ -310,6 +310,9 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   // Restore state and activity leases live beside the staging directory, as in the maintenance CLI (single mode only).
   const restoreStaging = restoreStagingDirectory(env);
   const gate = restoreStaging ? new RestoreGate(dirname(restoreStaging)) : undefined;
+  // The server's catch-up, in place of the commands': a restore waits for the running page only, and `stop` ends the runs.
+  const auditCatchup = startAuditCatchup(gate ? page => gate.activity(page) : undefined);
+  configureAuditCatchup(auditCatchup.catchup);
   const queue = new PostgresJobs({ clock, listGyms: demo ? () => demo.pool.listEligibleGyms() : listGyms,
     // A gym that isn't active (suspended or deleting) keeps its due jobs pending in every mode; the demo pool's own
     // rules apply on top.
@@ -737,7 +740,10 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
     clearInterval(sweepTimer);
     hostnamesStopped = true;
     if (hostnameTimer) clearInterval(hostnameTimer);
-    try { await worker.stop(); await endpointCheck; await hostnameRefresh; } finally { intakeLimits.reset(); uploads.close(); await closeDatabase(); }
+    // Before the worker stops, since a job can be waiting for a catch-up run; awaited before the database closes.
+    const catchupStopped = auditCatchup.stop();
+    try { await worker.stop(); await catchupStopped; await endpointCheck; await hostnameRefresh; }
+    finally { intakeLimits.reset(); uploads.close(); await closeDatabase(); }
   } };
 }
 
