@@ -338,6 +338,8 @@ const checkoutMismatches = ['invoice', 'customer', 'currency', 'amount', 'unreso
  * it, or after they let go of it, with its latest status, and `other_disputes` lists any others: recording puts them all on
  * the invoice. `excess_refunds` lists, for one recorded although Stripe took more than the invoice's amount, the refunds made
  * in Stripe that give that excess back first. Those within it have no row in `refunds`, so this is their only record.
+ * For one recorded from another currency it lists instead the refunds known to have failed, each with amount 0, so a
+ * replayed report is told from a new failure.
  *
  * On a `processing` row, `failure_code` is why a Checkout debit failed or the
  * code a staff release read (null for an app charge that failed, whose attempt holds its code, and for debits from before
