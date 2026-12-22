@@ -30,7 +30,7 @@ function fixture(seedRevision?: string) {
   const identities = { seed: vi.fn(async () => {}), login: vi.fn(async () => new Response(null, { status: 303, headers: { location: '/admin', 'set-cookie': 'session=demo; Secure; HttpOnly' } })) };
   const seed = vi.fn(async (_context: GymContext) => {});
   const removeUploads = vi.fn(async (_gymId: string) => {});
-  const makeService = (revision = seedRevision) => createDemoService({ config, key, clock, identities, seed, scope: db.forGym, system: db.forSystem,
+  const makeService = (revision = seedRevision, scope: typeof db.forGym = db.forGym) => createDemoService({ config, key, clock, identities, seed, scope, system: db.forSystem,
     deletion: createGymDeleteService({ clock, scope: db.forGym, system: db.forSystem, removeUploads }), ...(revision ? { seedRevision: revision } : {}) });
   const service = makeService();
   const makePool = (overrides: Partial<Parameters<typeof createDemoPool>[0]> = {}) => createDemoPool({ config, key, clock, service, scope: db.forGym, system: db.forSystem, ...overrides });
@@ -361,17 +361,153 @@ it('does the same for a claim that lapses while a refill finishes it', async () 
   expect(seeded(f, ownId)).toBe(false);
 });
 
-it('keeps an unready pool gym whose seed has started when a lapsed claim overfills the pool', async () => {
+/** Leaves a gym as a process that ended mid-seed does: started, never ready. */
+async function interrupt(f: ReturnType<typeof fixture>, gymId: string) {
+  const demo = await demoOf(gymId);
+  await db.forGym(gymId, tx => tx.update(gyms).set({ settings: { demo: { ...demo!, seedStartedAt: f.clock.now().toISOString() } } })
+    .where(eq(gyms.id, gymId)));
+}
+/** A second refill leaves every gym as it is and seeds nothing. */
+async function expectSettled(f: ReturnType<typeof fixture>, pool = f.pool) {
+  const settled = await orderedRows(), seeds = f.seed.mock.calls.length;
+  await pool.refill();
+  expect(await orderedRows()).toEqual(settled);
+  expect(f.seed.mock.calls).toHaveLength(seeds);
+}
+
+it('retires the replacement a refill reserved when a new visitor\'s claim fails and its gym goes back', async () => {
+  const f = fixture(); await f.pool.refill();
+  const [readyId] = await poolIds();
+  let replacementId = '', failing = false;
+  const scope: typeof db.forGym = async (gymId, fn) => {
+    if (failing && gymId === readyId) { failing = false; throw new Error('Own allocation unavailable'); }
+    return db.forGym(gymId, fn);
+  };
+  // While the claim is finishing, a refill sees the pool one short and reserves a replacement.
+  const topUp = async () => { replacementId = (await f.service.reserve('pool')).gymId; failing = true; };
+  await expect(f.makePool({ scope, topUp }).request({})).rejects.toThrow('Own allocation unavailable');
+  expect((await poolIds()).sort()).toEqual([readyId, replacementId].sort());
+  await f.pool.refill();
+  expect(await poolIds()).toEqual([readyId]);
+  expect((await rows()).some(row => row.id === replacementId)).toBe(false);
+  expect(seeded(f, replacementId)).toBe(false);
+  await expectSettled(f);
+});
+
+it('retires an interrupted seed in a full pool instead of replacing it', async () => {
+  const f = fixture(); await f.pool.refill();
+  const [readyId] = await poolIds();
+  const { gymId } = await f.service.reserve('pool'); await interrupt(f, gymId);
+  const reserve = vi.spyOn(f.service, 'reserve');
+  await f.pool.refill();
+  expect(await poolIds()).toEqual([readyId]);
+  expect((await rows()).some(row => row.id === gymId)).toBe(false);
+  expect(reserve).not.toHaveBeenCalled();
+  expect(seeded(f, gymId)).toBe(false);
+  await expectSettled(f);
+});
+
+it('replaces an interrupted seed while the pool has room for it', async () => {
+  const f = fixture(); await f.pool.refill();
+  const pool = f.makePool({ config: { ...f.config, poolSize: 2 } });
+  const [readyId] = await poolIds();
+  const { gymId } = await f.service.reserve('pool'); await interrupt(f, gymId);
+  await pool.refill();
+  const after = await poolIds();
+  expect(after).toHaveLength(2);
+  expect(after).toContain(readyId);
+  expect(after).not.toContain(gymId);
+  for (const id of after) expect(await demoOf(id)).toMatchObject({ ready: true });
+  await expectSettled(f, pool);
+});
+
+it('retires the interrupted seed rather than a newer unstarted gym', async () => {
+  const f = fixture(); await f.pool.refill();
+  const pool = f.makePool({ config: { ...f.config, poolSize: 2 } });
+  const interrupted = await f.service.reserve('pool'); await interrupt(f, interrupted.gymId);
+  f.clock.advance(1);
+  const unstarted = await f.service.reserve('pool');
+  await pool.refill();
+  expect((await rows()).some(row => row.id === interrupted.gymId)).toBe(false);
+  expect(await demoOf(unstarted.gymId)).toMatchObject({ kind: 'pool', ready: true });
+});
+
+it('retires a surplus gym on the next refill when the first try fails, without seeding it meanwhile', async () => {
+  const f = fixture(); await f.pool.refill();
+  const [readyId] = await poolIds();
+  const { gymId } = await f.service.reserve('pool');
+  let fail = true;
+  const scope: typeof db.forGym = async (id, fn) => {
+    if (fail && id === gymId) { fail = false; throw new Error('Trim unavailable'); }
+    return db.forGym(id, fn);
+  };
+  const pool = f.makePool({ scope });
+  await pool.refill();
+  expect((await poolIds()).sort()).toEqual([readyId, gymId].sort());
+  expect(seeded(f, gymId)).toBe(false);
+  await pool.refill();
+  expect(await poolIds()).toEqual([readyId]);
+  expect((await rows()).some(row => row.id === gymId)).toBe(false);
+  expect(seeded(f, gymId)).toBe(false);
+  await expectSettled(f, pool);
+});
+
+it('keeps the other unstarted gym to seed when the newer one\'s trim fails', async () => {
+  const f = fixture(); await f.pool.refill();
+  const [readyId] = await poolIds();
+  await db.forSystem(tx => tx.delete(gyms).where(eq(gyms.id, readyId!)));
+  const older = await f.service.reserve('pool'); f.clock.advance(1);
+  const newer = await f.service.reserve('pool');
+  let fail = true;
+  const scope: typeof db.forGym = async (id, fn) => {
+    if (fail && id === newer.gymId) { fail = false; throw new Error('Trim unavailable'); }
+    return db.forGym(id, fn);
+  };
+  const sized = f.makePool({ scope });
+  await sized.refill();
+  expect(await demoOf(older.gymId)).toMatchObject({ kind: 'pool', ready: true });
+  expect(seeded(f, newer.gymId)).toBe(false);
+  await sized.refill();
+  expect(await poolIds()).toEqual([older.gymId]);
+  await expectSettled(f, sized);
+});
+
+it('never trims a visitor\'s reservation that a refill adopted before the request had set it up', async () => {
+  const f = fixture(); await f.pool.refill();
+  const [readyId] = await poolIds();
+  await db.forSystem(tx => tx.delete(gyms).where(eq(gyms.id, readyId!)));
+  // The pool's one gym still waits for its seed, so the visitor gets a reservation of their own.
+  await f.service.reserve('pool'); f.clock.advance(1);
+  let adopt = true;
+  const scope: typeof db.forGym = async (id, fn) => {
+    const [gym] = await db.forSystem(tx => tx.select().from(gyms).where(eq(gyms.id, id)));
+    // A whole refill runs between the reservation's commit and the request's next step on it.
+    if (adopt && gym && !sandboxSettings(gym.settings)) { adopt = false; await f.pool.refill(); }
+    return db.forGym(id, fn);
+  };
+  const visitor = await f.makePool({ service: f.makeService(undefined, scope) }).request({});
+  expect(adopt).toBe(false);
+  if (!('pending' in visitor)) throw new Error('Expected ticket');
+  await f.pool.refill();
+  expect(await f.pool.progress(visitor.ticket)).toHaveProperty('gymId');
+});
+
+it('keeps the one reservation an empty pool needs for the next showcase', async () => {
+  const f = fixture(); f.config.poolSize = 0; await f.pool.refill();
+  f.clock.advance(86_400_000);
+  const reserve = vi.spyOn(f.service, 'reserve');
+  await f.pool.refill();
+  expect(reserve).toHaveBeenCalledTimes(1);
+  expect(await poolIds()).toEqual([]);
+});
+
+it('retires the interrupted gym when a lapsed claim overfills the pool', async () => {
   const f = fixture(), { ownId, readyId } = await claimable(f);
-  const pool = f.makePool({ topUp: slowTopUp(f, async () => {
-    const demo = await demoOf(ownId);
-    await db.forGym(ownId, tx => tx.update(gyms).set({ settings: { demo: { ...demo!, seedStartedAt: f.clock.now().toISOString() } } })
-      .where(eq(gyms.id, ownId)));
-  }) });
-  // The run ends where it would take up that seed, with the pool as the lapsed claim left it.
-  pool.setRecoveryCheckpoint(async () => { throw new Error('Seed under way'); });
-  await expect(pool.refill()).rejects.toThrow('Seed under way');
-  expect((await poolIds()).sort()).toEqual([ownId, readyId].sort());
+  const pool = f.makePool({ topUp: slowTopUp(f, () => interrupt(f, ownId)) });
+  await pool.refill();
+  expect(await poolIds()).toEqual([readyId]);
+  expect((await rows()).some(row => row.id === ownId)).toBe(false);
+  expect(seeded(f, ownId)).toBe(false);
 });
 
 it('keeps the unready pool gym when the pool has room for a lapsed claim\'s gym', async () => {

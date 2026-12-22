@@ -45,8 +45,8 @@ checks the ids' form; the app refuses an id it has no flavour for and lists the 
 default flavour's showcase is `showcase.<domain>` and each other flavour's `showcase-<id>.<domain>`,
 both covered by the wildcard certificate. A flavour removed from the list has its pool and showcase
 retired at the next refill (a showcase on `showcase.<domain>` serves until the new default's takes that
-address); copies already handed out stay until they expire. Failed or interrupted seeds are discarded and replaced with fresh
-gyms; Stripe test rate limits back off before failing a seed. Cleanup checks every
+address); copies already handed out stay until they expire. Failed or interrupted seeds are discarded and, while the pool
+has room, replaced with fresh gyms; Stripe test rate limits back off before failing a seed. Cleanup checks every
 five minutes and logs individual failures while continuing with other gyms.
 Background discovery polls do not extend a private copy's idle lifetime.
 
@@ -293,8 +293,8 @@ as a gym's does (`deploy/README.md`, "Overnight restarts"): in the 02:00–05:00
 `DEMO_UPDATE_TIMEZONE`, at most once a night, also with `DEMO_AUTO_UPDATE=off`, never from `--now`, and
 not while an update is unfinished or a package install runs. The demo is offline for a few
 minutes and its services start again by themselves; a sample gym whose seeding was cut
-short is discarded and seeded again. `SERVER_RESTART=off` in `.env` turns it off, and the journal then
-says each night that a restart is waiting.
+short is discarded and, if the pool has room, seeded again. `SERVER_RESTART=off` in `.env` turns it off,
+and the journal then says each night that a restart is waiting.
 
 ### Explicit updates
 

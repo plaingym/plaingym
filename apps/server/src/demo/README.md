@@ -121,9 +121,14 @@ row locks. Ready pool gyms go to the oldest live ticket before a new visitor
 (except while the default flavour changes, see **Flavours**).
 Position includes unready pool seeds ahead of the ticket; lapsed and expired tickets
 release their reservations without seeding them, and a lapsed ticket's gym that is
-already seeded goes to the pool without the ticket. If that leaves its flavour's
-pool over size (a claim turns the ticket's own unseeded gym into a pool gym), one
-pool gym whose seed hasn't started is retired. Allocation first records a durable claim,
+already seeded goes to the pool without the ticket. Before it seeds anything,
+each refill trims a flavour's pool that is over size (a lapsed or failed claim gave
+a gym back after its place was taken, or a seed was interrupted): it retires gyms
+that aren't ready, an interrupted seed first, then the newest unstarted one. A ready
+gym is kept, and so is the one gym an empty pool needs while the showcase is due for
+replacement. A gym the same refill failed on, or recovered from a reservation not yet
+set up (a visitor's request may still be on it), doesn't count towards the size until
+a later refill. Allocation first records a durable claim,
 then commits the private transition and its audit in that gym's transaction. A
 request finishes its own claim first and still finishes the other committed claims
 if its own transition fails. Its own unfinished claim then goes back to the pool in
@@ -145,8 +150,8 @@ later failure doesn't fail the request: if building the answer fails
 (`demo.copy_answer_failed`), the visitor gets the ticket and polls it. A failure to
 wake the refill is only logged (`demo.wake_failed`); the scheduled refill does the
 same work.
-A restart also completes unfinished claims. A restart discards an interrupted seed and seeds a fresh gym instead;
-waiting tickets move to the replacement. A durable `demo.replace-seed` job saves
+A restart also completes unfinished claims. A restart discards an interrupted seed and seeds a fresh gym instead
+(none when the pool is full without it); waiting tickets move to the replacement. A durable `demo.replace-seed` job saves
 the ticket before deletion and resumes an idempotent replacement bootstrap once
 the original gym is gone. A pool reservation counts toward the configured pool
 size while a live job lease delays its preparation.
@@ -703,6 +708,6 @@ Runtime and shared composition use these exports:
   uploaded heading font after a visitor picks another font, so it can be picked again without writing a file.
   Both sandbox creation and the seed CLI use this composition. Billing receives
   the same scope and clock as the other seeds and a shared test-account provider.
-  Each step owns its short transactions. The pool replaces interrupted seeds with fresh gyms.
+  Each step owns its short transactions. The pool discards an interrupted seed and, while it has room, seeds a fresh gym.
   Billing also seeds one open equipment invoice on review hold, separate from the settled cycle history,
   so the invoice review and release screens can be inspected. Issuance and its seed checkpoint commit together.

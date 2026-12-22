@@ -223,24 +223,8 @@ export function createDemoPool(options: {
   /** Looks again under the row lock, so a reservation that has a ticket by now is left alone. */
   const retireUnticketed = (gymId: string, now: Date) => update(gymId, demo => unticketed(demo)
     ? { ...demo, kind: 'retired', expiresAt: now.toISOString() } : demo);
-  /**
-   * A lapsed ticket's gym that comes back to a full pool leaves it one over: a claim turns the ticket's own unready
-   * reservation into a pool gym, and a refill may have reserved another meanwhile. Retire the newest of the flavour's
-   * unready pool gyms whose seed hasn't started, so it takes no seed and, once expired, no slot.
-   */
-  async function trimPool(returnedId: string, busy: ReadonlySet<string>, now: Date) {
-    const inventory = await all(), returned = inventory.find(gym => gym.id === returnedId);
-    if (!returned) return;
-    const flavour = flavourOf(returned);
-    // An expired gym the expiry pass hasn't reached yet doesn't fill the pool. The returned gym needn't still be in it:
-    // a ticket that claimed it again meanwhile left its own unready reservation there.
-    const pool = inventory.filter(gym => gym.status === 'active' && sandboxSettings(gym.settings)?.kind === 'pool'
-      && flavourOf(gym) === flavour && !outdated(gym) && Date.parse(sandboxSettings(gym.settings)!.expiresAt) > now.getTime());
-    if (pool.length <= flavourPoolSize(options.config, flavour)) return;
-    const unstarted = (demo: SandboxSettings) => demo.kind === 'pool' && !demo.ready && !demo.seedStartedAt;
-    const surplus = pool.findLast(gym => !busy.has(gym.id) && unstarted(sandboxSettings(gym.settings)!));
-    if (surplus) await update(surplus.id, demo => unstarted(demo) ? { ...demo, kind: 'retired', expiresAt: now.toISOString() } : demo);
-  }
+  /** A pool gym that was never finished. Only refill seeds, one job at a time, so a seed it finds started was interrupted. */
+  const unready = (demo: SandboxSettings) => demo.kind === 'pool' && !demo.ready;
   const gone = (error: unknown) => error instanceof AppError && error.code === 'not_found';
   const copyUnavailable = () => new AppError('unavailable', 'Demo copy unavailable');
   /**
@@ -509,7 +493,7 @@ export function createDemoPool(options: {
     /** Called only by an install job: the job worker serializes the null-gym lane across processes and renews its lease. */
     async refill() {
       requireDemo(options.config);
-      const cleanupFailed = new Set<string>(), passedOver = new Set<string>();
+      const cleanupFailed = new Set<string>(), passedOver = new Set<string>(), adopted = new Set<string>();
       // A gym with a live lease waits for the next refill, so one long job cannot hold up the others.
       // Leave every busy gym untouched for this run: never expire, seed or promote work beneath a running job.
       const busy = await gymsWithLiveJobs({ clock: options.clock, system });
@@ -533,8 +517,7 @@ export function createDemoPool(options: {
               return demo.ready ? unticketedPool(demo) : { ...demo, kind: 'retired', expiresAt: now.toISOString() };
             });
             // A lease that starts after the snapshot defers deletion after the `deleting` mark; leave it for the next run.
-            if (after.kind === 'pool') await trimPool(stale.id, busy, now);
-            else if (await options.service.expire(stale.id) === 'deferred') cleanupFailed.add(stale.id);
+            if (after.kind !== 'pool' && await options.service.expire(stale.id) === 'deferred') cleanupFailed.add(stale.id);
           }
           catch (error) { cleanupFailed.add(stale.id); logError('demo.cleanup_failed', { gymId: stale.id }, error); }
           continue;
@@ -570,7 +553,11 @@ export function createDemoPool(options: {
         }
         const orphan = rows.find(gym => !sandboxSettings(gym.settings) && /^demo-(?:reservation|replacement)\.[0-9a-f-]{36}@example[.]invalid$/.test(String(settingsOf(gym).bootstrapOwnerEmail ?? '')));
         // An orphan was named after its flavour before the reservation could store it; its name recovers it.
-        if (orphan) { await options.service.recover(orphan.id, 'pool', undefined, storedFlavour(flavourNamed(orphan.name))); continue; }
+        if (orphan) {
+          adopted.add(orphan.id);
+          await options.service.recover(orphan.id, 'pool', undefined, storedFlavour(flavourNamed(orphan.name)));
+          continue;
+        }
         const claimed = rows.find(gym => !cleanupFailed.has(gym.id) && sandboxSettings(gym.settings)?.allocationPending);
         if (claimed) {
           // A claim whose finish fails stays committed: the next refill finishes it, and this run carries on.
@@ -608,6 +595,31 @@ export function createDemoPool(options: {
           return { flavour, hostname, holder, showcase, replace, parked, current, next, old, full: current.length >= flavourPoolSize(options.config, flavour) };
         };
         type Plan = ReturnType<typeof planOf>;
+        // A failed claim given back, a lapsed ticket's gym or an interrupted seed can leave a flavour's pool over size.
+        // This looks only at the pool as it is, so a trim that didn't finish is done by the next pass, and it comes
+        // before any seed, so a surplus gym takes none. An interrupted seed goes first, then the newest unstarted gym.
+        // A ready gym is kept: its seed is spent.
+        const live = (gym: Gym) => Date.parse(sandboxSettings(gym.settings)!.expiresAt) > now.getTime();
+        const trimmable = (gym: Gym) => !busy.has(gym.id) && !cleanupFailed.has(gym.id) && unready(sandboxSettings(gym.settings)!);
+        // Over size means over the pool's size, or over the one gym an empty pool needs while the showcase is due for
+        // replacement. A gym this run adopted may be the reservation a visitor's request is still setting up, and a gym
+        // this run failed on isn't seeded: neither makes another gym surplus. A later run counts them.
+        const surplusOf = ({ flavour, current, replace }: Plan) => {
+          const pool = current.filter(gym => live(gym) && !adopted.has(gym.id) && !cleanupFailed.has(gym.id));
+          if (pool.length <= Math.max(flavourPoolSize(options.config, flavour), replace ? 1 : 0)) return undefined;
+          return pool.findLast(gym => trimmable(gym) && sandboxSettings(gym.settings)!.seedStartedAt) ?? pool.findLast(trimmable);
+        };
+        // Only a pool with an unfinished gym can be trimmed, so a settled one skips the read of the showcases' hosts.
+        if (rows.some(gym => sandboxSettings(gym.settings) && trimmable(gym))) {
+          const hosts = await showcaseHosts();
+          const surplus = flavours.map(flavour => surplusOf(planOf(flavour, hosts))).find(Boolean);
+          if (surplus) {
+            try {
+              await update(surplus.id, demo => unready(demo) ? { ...demo, kind: 'retired', expiresAt: now.toISOString() } : demo);
+            } catch (error) { cleanupFailed.add(surplus.id); logError('demo.cleanup_failed', { gymId: surplus.id }, error); }
+            continue;
+          }
+        }
         // A swap waits while a job holds either showcase.
         const swappable = (plan: Plan) => plan.replace && plan.next && !plan.parked && ![plan.showcase?.id, plan.holder].some(id => id && busy.has(id));
         // A gym the swap passed over (claimed meanwhile, or its host held by a gym that isn't a showcase) isn't tried again this run.

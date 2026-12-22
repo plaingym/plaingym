@@ -130,6 +130,21 @@ it('never gives a ticket another flavour\'s gym, and never holds one flavour\'s 
   expect(new Set(tickets).size).toBe(tickets.length);
 });
 
+it('trims every flavour\'s surplus pool gym in one refill, each against its own pool size', async () => {
+  const f = fixture();
+  await f.pool.refill();
+  const extra = [await f.service.reserve('pool'), await f.service.reserve('pool', undefined, 'judo')];
+  const seeds = f.seed.mock.calls.length;
+  await f.pool.refill();
+  expect(await summary()).toEqual(['pool:bjj:true', 'pool:judo:true', 'showcase:bjj:true', 'showcase:judo:true']);
+  expect((await rows()).some(gym => extra.some(item => item.gymId === gym.id))).toBe(false);
+  expect(f.seed.mock.calls).toHaveLength(seeds);
+  // A second pass has nothing to do.
+  const settled = await rows();
+  await f.pool.refill();
+  expect(await rows()).toEqual(settled);
+});
+
 it('replaces each flavour\'s showcase daily with a gym of the same flavour, moving its host in one step', async () => {
   const f = fixture();
   await f.pool.refill();
