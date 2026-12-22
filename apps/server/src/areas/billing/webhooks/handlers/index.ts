@@ -266,8 +266,7 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
         const review = await options.transitions.refuseCheckout(system(gymId), { session, outcome });
         if (review.status === 'open' && review.invoiceId) await closeOtherPage(gymId, provider, review.invoiceId, session.id);
         if (review.status !== 'matches') return;
-        // A Checkout that saves a card would record it under this customer, so only one that doesn't may replay.
-        const { invoice, payment, standing } = await match(gymId, outcome, session.savesCard ? undefined : 'replay');
+        const { invoice, payment, standing } = await match(gymId, outcome, 'replay');
         if (outcome.status === 'failed') {
           // Delivery can start after the debit has already failed. Establish the intent once so the
           // failure has its processing predecessor; a replay is ignored by both transitions.
@@ -283,8 +282,9 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
         // The other page comes last, and also when a step before it fails: a page Stripe can't close holds back neither the
         // card nor the link, and either way the event is retried until all three are done.
         try {
-          // The payment's customer was matched to the household; a session naming another one saves no card under it.
-          if (session.savesCard && session.customerId === outcome.customerId) {
+          // The payment's customer was matched to the household; a session naming another one saves no card under it. A
+          // standing payment is another customer's, and so is its card: it is never saved on the household.
+          if (session.savesCard && !standing && session.customerId === outcome.customerId) {
             if (!session.paymentMethodId) throw new Error('Collected payment method is unresolved');
             await cards.collect(gymId, provider, session.customerId, session.paymentMethodId, session.mandateId);
           }
@@ -303,4 +303,16 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
     }
   };
   for (const type of billingWebhookTypes) inbox.register(type, handle);
+  return {
+    /**
+     * Completes the signed link a recorded payment's Checkout was started from, as that payment's own event does. A failed
+     * Stripe read throws, so the caller tries again; a link whose stored data can't complete it, or whose Checkout Stripe
+     * doesn't have for this gym (another account since, say), is only logged, since trying again changes nothing.
+     */
+    async completeLink(gymId: string, provider: Payments, linkId: string, paymentIntentId: string): Promise<void> {
+      const outcome = await linkCompletion(gymId, provider, { gymId, linkId }, { kind: 'charge', id: paymentIntentId });
+      if (outcome.status === 'done') return;
+      logWarn('billing.recorded_debit.link_not_completed', { gymId, linkId, paymentIntentId, reason: outcome.reason });
+    },
+  };
 }

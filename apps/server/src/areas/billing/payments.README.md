@@ -160,7 +160,12 @@ as the webhook would (`billing.payment.recorded`, `billing.invoice.paid`, the
 membership activation and the receipt; an ended attempt becomes succeeded, a
 canceled one too, since Stripe has just reported the success) and writes one
 `billing.invoice.flagged_debit_recorded` audit naming the intent, payment, amount,
-the accepted `customer_mismatch` and both customers. A payment recorded meanwhile
+the accepted `customer_mismatch` and both customers. When the debit's Checkout was
+started from a signed link (a join, a private lesson or a pay link), its completion is
+queued in that same transaction and runs after it, once, whether or not a late Stripe
+event completes it first; an expired or revoked link stays as it is, and the join or
+lesson is still finished. The other customer's card or bank account is never saved on
+the household. A payment recorded meanwhile
 by the webhook, a repeat or a concurrent record leaves the transition ignored and
 the request refused `already_paid`; a new bank debit, or a charge-runner attempt
 that is open or succeeded by then, refuses `debit_not_flagged`. The admin invoice page offers owners **Record this settled

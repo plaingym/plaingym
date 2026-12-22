@@ -32,19 +32,20 @@ export function composeBillingWebhooks(options: {
   let retry: TransitionEffectOptions['retry'] | undefined;
   const notifications = createTransitionNotifications(options);
   const transitions = createInvoiceTransitions({ ...options, afterCommit: gymId => effects.publish(gymId) });
+  const payments = async (gymId: string) => {
+    const provider = await options.paymentsFor(gymId);
+    if (!provider) throw new Error('Payments are not configured for this gym');
+    return provider;
+  };
   const effects = createTransitionEffects({ ...options, transitions,
-    memberships: createMembershipService(options), notifications,
-    async payments(gymId) {
-      const provider = await options.paymentsFor(gymId);
-      if (!provider) throw new Error('Payments are not configured for this gym');
-      return provider;
-    },
+    memberships: createMembershipService(options), notifications, payments,
+    completeLink: async (gymId, linkId, paymentIntentId) => handlers.completeLink(gymId, await payments(gymId), linkId, paymentIntentId),
     async retry(invoiceId, context) {
       if (!retry) throw new Error('Billing retry runner is not configured');
       await retry(invoiceId, context);
     },
   });
-  registerBillingWebhookHandlers(options.inbox, { ...options, transitions });
+  const handlers = registerBillingWebhookHandlers(options.inbox, { ...options, transitions });
   configureTransitionEffects(effects);
   return { transitions, effects, notifications, attachRetry(handler: TransitionEffectOptions['retry']) { retry = handler; } };
 }

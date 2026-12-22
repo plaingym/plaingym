@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { classCreditEntries, invoices, members, privateBookings, privateInstructorRates } from '@plaingym/db';
+import { classCreditEntries, invoices, members, privateBookings, privateInstructorRates, signedLinks } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { AppError } from '@plaingym/shared';
 import { localDate } from '@plaingym/shared/time';
+import { checkoutReviewAction } from '../billing/runner/reconciliation.js';
 import { readPrivateLessonRules } from '../settings/private-lessons.js';
 import { holdReleaseJob, holdSweepJob, privateHoldMs } from './booking.js';
 import { bookingFixture, clearJobs, portalPaths, type BookingFixture } from './booking.fixture.test-helper.js';
@@ -210,6 +211,54 @@ describe('the Checkout hold', () => {
     await f.booking().notices.sendConfirmation(f.gymId, { bookingId: booking.id });
     expect(f.emailsTo('student@example.invalid').filter(message => message.subject === confirmedSubject)).toHaveLength(1);
     expect(f.emailsTo(f.teacher.email)).toHaveLength(1);
+  });
+
+  /** A held booking whose Checkout was paid by a debit under another Stripe customer, which the sweep flagged for the owner. */
+  async function paidUnderAnotherCustomer(f: BookingFixture) {
+    const { booking, sessionId } = await holdOnline(f), intent = f.transport.completeCheckout(sessionId), [bill] = (await f.read()).invoices;
+    f.transport.objects.get(sessionId)!.customer = 'cus_payer'; intent.customer = 'cus_payer';
+    await f.billing.transitions.paymentProcessing(f.memberContext, { invoiceId: bill!.id, paymentIntentId: String(intent.id) });
+    await f.factory('auditEvents', f.gymId, { action: checkoutReviewAction, targetType: 'invoice', targetId: bill!.id,
+      after: { reason: 'customer_mismatch', paymentIntentId: intent.id } });
+    const confirm = { paymentIntentId: String(intent.id), stripeCustomerId: 'cus_payer' };
+    const lateEvents = async () => {
+      await f.deliver('payment_intent.succeeded', String(intent.id)); await f.deliver('checkout.session.completed', sessionId); await f.drain();
+    };
+    return { booking, lateEvents, record: () => f.paymentService.recordFlaggedDebit(f.staffContext, bill!.id, { confirm }) };
+  }
+  const completed = async (f: BookingFixture) => {
+    const state = await f.read(), count = (action: string) => state.audits.filter(row => row.action === action).length;
+    return { bookings: state.bookings.map(row => row.status), invoices: state.invoices.map(row => row.status), payments: state.payments.length,
+      linkUsed: state.links.map(row => row.usedAt !== null), confirmed: count('privates.booking.confirmed'), used: count('signed_link.used'),
+      told: f.emailsTo('student@example.invalid').filter(message => message.subject === confirmedSubject).length, taught: f.emailsTo(f.teacher.email).length };
+  };
+  const once = { bookings: ['confirmed'], invoices: ['paid'], payments: 1, linkUsed: [true], confirmed: 1, used: 1, told: 1, taught: 1 };
+
+  it('confirms once and completes its link when the owner records its debit, with nothing more from the late events', async () => {
+    const f = await bookingFixture(db), { record, lateEvents } = await paidUnderAnotherCustomer(f);
+    await record(); await f.drain();
+    expect(await completed(f)).toEqual(once);
+    await lateEvents();
+    expect(await completed(f)).toEqual(once);
+  });
+
+  it('completes once when the app stopped after the record and the late events came before its follow-up work', async () => {
+    const f = await bookingFixture(db), { record, lateEvents } = await paidUnderAnotherCustomer(f);
+    const publish = vi.spyOn(f.billing.effects, 'publish').mockResolvedValue(0);
+    await record(); await f.drain();
+    expect(await completed(f)).toMatchObject({ bookings: ['held'], invoices: ['paid'], linkUsed: [false], confirmed: 0, told: 0 });
+    await lateEvents();
+    expect(await completed(f)).toMatchObject({ linkUsed: [true], used: 1 });
+    publish.mockRestore();
+    await f.billing.effects.publish(f.gymId); await f.drain();
+    expect(await completed(f)).toEqual(once);
+  });
+
+  it.each(['expired', 'revoked'] as const)('confirms the lesson and leaves its link alone when that link has %s by the time the debit is recorded', async state => {
+    const f = await bookingFixture(db), { record, lateEvents } = await paidUnderAnotherCustomer(f);
+    await f.db.forGym(f.gymId, tx => tx.update(signedLinks).set(state === 'expired' ? { expiresAt: f.clock.now() } : { revokedAt: f.clock.now() }));
+    await record(); await f.drain(); await lateEvents();
+    expect(await completed(f)).toEqual({ ...once, linkUsed: [false], used: 0 });
   });
 
   it('releases at the hold\'s end: voids the invoice, expires the session and offers the time again, writing nothing else', async () => {

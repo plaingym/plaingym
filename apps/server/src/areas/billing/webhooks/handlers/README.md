@@ -52,8 +52,8 @@ customer): on the refund and dispute paths the stored payment stands and the cus
 is not compared, and a late or retried `payment_intent.succeeded` or
 `checkout.session.completed` for it succeeds without recording or changing the
 payment or invoice again; only the completion of a signed link it paid for still
-runs (a Checkout that also saves a card keeps the comparison, since it would record
-the card). The stored
+runs. When that Checkout also saves a card, the card is skipped: it belongs to the
+other customer and is never saved on the household. The stored
 payment row decides, never the audit log. An intent with no stored payment is still
 refused wherever a payment would be recorded. Missing invoice metadata can be recovered from the stored
 payment or attempt. A settling Checkout debit can enter processing and then
@@ -116,7 +116,16 @@ Stripe reference. It finds the link's Checkout only among the sessions the link'
 starts kept in `signed_link_sessions`, not in the start audits, so another gym's link
 or session finds nothing; the shared completion check it then calls still matches the
 session against the link's start audits, which every start still writes. Stripe calls remain outside transactions.
-Payment Checkout collects only when `session.savesCard` is true. A session
+A debit the owner records (`recordFlaggedDebit`) completes its link the same way,
+without waiting for an event: the paid invoice's activation effect calls
+`completeLink`, which `registerBillingWebhookHandlers` returns and
+`composeBillingWebhooks` passes to the effects. A failed Stripe read retries the
+effect; a link whose stored data can't complete it, or whose Checkout Stripe doesn't
+have for this gym (another account since, say), is logged once as a
+`billing.recorded_debit.link_not_completed` warning. The hook is idempotent, so a late
+event before or after it completes nothing twice.
+Payment Checkout collects only when `session.savesCard` is true and the payment isn't
+one already recorded under another customer (above). A session
 that needs to save its method remains retryable after its payment commits if
 the method has not attached. When the provider confirms the bank method
 belongs to the Checkout customer but has no usable last four digits, collection

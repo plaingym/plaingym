@@ -131,7 +131,9 @@ ignored unless the invoice is still processing that intent, the intent has a
 and `failed`; otherwise it records the payment as `cardSucceeded` does (in the same
 transaction), except that a canceled attempt doesn't ignore it, and adds one
 `billing.invoice.flagged_debit_recorded` audit naming the customer Stripe reports
-and the household's. A webhook for the intent that arrives later finds its payment
+and the household's. With `linkId` (the signed link the debit's Checkout was started
+from, as Stripe reports it) its `activate_memberships` effect also completes that link
+(below). A webhook for the intent that arrives later finds its payment
 and is ignored; one that recorded it first leaves this transition ignored.
 
 ## A completed Checkout that can't be recorded
@@ -526,7 +528,11 @@ which grants a paid or partially refunded pack sale once, including zero settlem
 The optional `afterInvoicePaid(gymId, invoiceId)`
 then runs for every paid or zero-settled invoice, however it was paid; it must be
 idempotent, since the effect runs it again until it completes, and a throw retries the
-effect job.
+effect job. Last, for an effect that carries a `linkId` (only a debit the owner recorded
+does), the optional `completeLink(gymId, linkId, paymentIntentId)` completes the signed
+link as the payment's own Stripe event would. The link ID is stored with the payment, so
+a crash after the record can't lose it; debits recorded by an earlier release have none
+and are left as they are, and an earlier release ignores it after a rollback.
 
 The separate hourly `billing.payments.settle_lapsed` sweep can settle a dead
 `refund_duplicate` reservation once its 23-hour retry window and five-minute clock-skew margin have elapsed, provided

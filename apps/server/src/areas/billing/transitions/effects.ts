@@ -81,6 +81,9 @@ export interface TransitionEffectOptions extends PromotionNoticeOptions {
   /** Runs after a paid or zero-settled invoice's memberships are activated, however it was paid. It may run again
    * until the effect completes, so it must be idempotent; throwing retries the effect job. */
   afterInvoicePaid?(gymId: string, invoiceId: string): Promise<void>;
+  /** Completes the signed link of a Checkout debit the owner recorded, as its own Stripe event would. Runs last and, like
+   * `afterInvoicePaid`, may run again; it reads Stripe, so never inside a transaction. */
+  completeLink?(gymId: string, linkId: string, paymentIntentId: string): Promise<void>;
 }
 export function createTransitionEffects(options: TransitionEffectOptions) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
@@ -293,6 +296,7 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
       }
       if (sale) await credits.grant(gymId, invoice.id);
       await options.afterInvoicePaid?.(gymId, invoice.id);
+      if (work.linkId && payment?.paymentIntentId) await options.completeLink?.(gymId, work.linkId, payment.paymentIntentId);
     } else if (work.kind === 'reverse_credits') {
       await credits.reverse(gymId, invoice.id, work.collectedAgain);
     } else if (work.kind === 'dunning') {

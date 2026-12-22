@@ -374,7 +374,10 @@ export function createPaymentService(options: PaymentOptions = {}) {
       if (!confirm) return { debit, invoice: null };
       if (confirm.paymentIntentId !== paymentIntentId || confirm.stripeCustomerId !== current.customerId)
         paymentConflict('debit_changed', 'Stripe reports another debit or customer than the one checked; check it again');
+      // Checkout copies its signed link's ID to the intent; one that isn't an ID names no link of this app.
+      const link = c.idSchema.safeParse(current.metadata.linkId);
       const recorded = await transitions.recordFlaggedDebit(context, { invoiceId, paymentId: uuidv7(), paymentIntentId,
+        ...(link.success ? { linkId: link.data } : {}),
         chargeId: current.latestChargeId, amountCents: current.amount, currency, paidAt: debit.settledAt,
         method: current.paymentMethodType && current.paymentMethodType !== 'card' ? 'bank_debit' : 'card',
         stripeCustomerId: current.customerId });

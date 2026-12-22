@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { auditEvents, expiredCheckoutSessions, households, invoicePaymentIntents, invoices, paymentAttempts, paymentMethods, payments, refunds, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
+import { auditEvents, billingTransitionEffects, expiredCheckoutSessions, households, invoicePaymentIntents, invoices, paymentAttempts, paymentMethods, payments, refunds, signedLinks, uuidv7, writeAudit } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../../../core/clock.js';
@@ -50,7 +50,7 @@ async function fixture(kind: 'cycle' | 'one_off' = 'cycle', savedMethod = 'pm_te
     async paymentsFor() { return provider; } });
   const composed = composeBillingWebhooks({ scope: db.forGym, clock, jobs, settings, inbox,
     async paymentsFor() { return provider; }, async prepare() { return { email, origin: 'https://gym.example.invalid' }; },
-    async staffRecipients() { return ['owner@example.invalid']; } });
+    async staffRecipients() { return ['owner@example.invalid']; }, ...(afterCheckoutRecorded ? { afterCheckoutRecorded } : {}) });
   const registrations = [...createWebhookInboxJobs(inbox), ...createTransitionJobs(() => composed.effects)];
   createServerRegistry({ jobs: registrations }).registerJobs(jobs, new Set());
   const handlers = new Map<string, WebhookHandler>();
@@ -1289,6 +1289,11 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
   });
   /** A Checkout bank debit under customer `cus_payer` that the sweep flagged and the owner recorded; the household's is `cus_fixture`. */
   async function flaggedDebitRecorded(f: Fixture, intentId = 'pi_flag', chargeId = 'ch_flag') {
+    await debitFlagged(f, intentId);
+    return debitRecorded(f, intentId, chargeId);
+  }
+  /** The invoice waits for the debit, and the sweep has flagged it for its customer. */
+  async function debitFlagged(f: Fixture, intentId = 'pi_flag') {
     if (intentId === 'pi_flag') {
       f.transport.objects.set('pi_flag', { id: 'pi_flag', object: 'payment_intent', amount: 10000, currency: 'usd', customer: 'cus_payer',
         payment_method: 'pm_usbank_6789', status: 'succeeded', latest_charge: 'ch_flag', metadata: { gym_id: f.gymId, invoice_id: f.invoice.id } });
@@ -1297,10 +1302,13 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     await f.composed.transitions.paymentProcessing({ gymId: f.gymId, actor: { kind: 'system' } }, { invoiceId: f.invoice.id, paymentIntentId: intentId });
     await factory('auditEvents', f.gymId, { action: checkoutReviewAction, targetType: 'invoice', targetId: f.invoice.id,
       after: { reason: 'customer_mismatch', paymentIntentId: intentId } });
+  }
+  async function debitRecorded(f: Fixture, intentId = 'pi_flag', chargeId = 'ch_flag', linkId?: string) {
     const user = await factory('authUser', f.gymId);
     expect(await f.composed.transitions.recordFlaggedDebit({ gymId: f.gymId, actor: { kind: 'user', userId: user.id } }, {
       invoiceId: f.invoice.id, paymentId: uuidv7(), paymentIntentId: intentId, chargeId, amountCents: 10000, currency: 'USD',
-      paidAt: f.clock.now().toISOString(), method: 'bank_debit', stripeCustomerId: 'cus_payer' })).toMatchObject({ outcome: 'applied' });
+      paidAt: f.clock.now().toISOString(), method: 'bank_debit', stripeCustomerId: 'cus_payer', ...(linkId ? { linkId } : {}) }))
+      .toMatchObject({ outcome: 'applied' });
     const [payment] = (await f.read()).payments;
     expect(payment).toMatchObject({ paymentIntentId: intentId, chargeId });
     return payment!;
@@ -1353,19 +1361,98 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     await f.run('checkout.session.completed', { kind: 'checkout', id: session.id });
     expect(await everyRow(f)).toEqual(before);
   });
-  it('still refuses a late checkout.session.completed that saves a card for a debit the owner recorded as flagged', async () => {
-    const f = await fixture('one_off');
+  /** A completed Checkout of the invoice paid under `cus_payer`, started from `linkId` when one is given. */
+  async function paidByAnother(f: Fixture, saveForOffSession: boolean, linkId?: string) {
     const session = await f.provider.createCheckout({ mode: 'payment', amount: 10000, currency: 'usd', invoiceId: f.invoice.id,
       customerId: 'cus_fixture', successUrl: 'https://gym.example.invalid/ok', cancelUrl: 'https://gym.example.invalid/cancel',
-      saveForOffSession: true, idempotencyKey: 'checkout-flag-saves' });
+      saveForOffSession, idempotencyKey: 'checkout-by-another', ...(linkId ? { linkId } : {}) });
     const intent = f.transport.completeCheckout(session.id);
     Object.assign(f.transport.objects.get(session.id)!, { customer: 'cus_payer' });
     Object.assign(intent, { amount: 10000, currency: 'usd', customer: 'cus_payer' });
-    await flaggedDebitRecorded(f, String(intent.id), String(intent.latest_charge));
-    const before = await everyRow(f);
-    // Saving the card would put the other customer's payment method on the household.
-    await expect(f.run('checkout.session.completed', { kind: 'checkout', id: session.id })).rejects.toThrow('customer mismatch');
+    if (linkId) await startSession(f, linkId, session.id, 'checkout');
+    return { session: { kind: 'checkout' as const, id: session.id }, intentId: String(intent.id), chargeId: String(intent.latest_charge) };
+  }
+  it.each([true, false])('refuses a flagged debit\'s checkout.session.completed before the owner records it and accepts it after, never saving its card (saves one: %s)', async savesCard => {
+    const f = await fixture('one_off'), paid = await paidByAnother(f, savesCard);
+    // Another household pays as that customer: the card isn't saved there either.
+    await factory('households', f.gymId, { stripeCustomerId: 'cus_payer' });
+    await debitFlagged(f, paid.intentId);
+    let before = await everyRow(f);
+    await expect(f.run('checkout.session.completed', paid.session)).rejects.toThrow('customer mismatch');
     expect(await everyRow(f)).toEqual(before);
+
+    await debitRecorded(f, paid.intentId, paid.chargeId);
+    before = await everyRow(f);
+    const reads = vi.spyOn(f.provider, 'readPaymentObject');
+    await f.run('checkout.session.completed', paid.session);
+    await f.run('checkout.session.completed', paid.session);
+    expect(await everyRow(f)).toEqual(before);
+    expect(before.methods).toEqual([]);
+    expect(reads.mock.calls.some(([reference]) => reference.kind === 'payment_method')).toBe(false);
+  });
+  it('completes the link of a recorded debit after the record, again until it succeeds, and once more for a late event', async () => {
+    const complete = vi.fn<NonNullable<HandlerOptions['afterCheckoutRecorded']>>().mockRejectedValueOnce(new Error('Link completion unavailable'))
+      .mockResolvedValue(undefined);
+    const f = await fixture('one_off', undefined, complete), linkId = uuidv7(), paid = await paidByAnother(f, true, linkId);
+    await debitFlagged(f, paid.intentId);
+    await debitRecorded(f, paid.intentId, paid.chargeId, linkId);
+    // Queued with the payment, never run inside the record.
+    expect(complete).not.toHaveBeenCalled();
+    const recorded = await f.read();
+    await f.drain();
+    expect(complete).toHaveBeenCalledExactlyOnceWith(f.gymId, linkId, paid.session.id);
+    f.clock.advance(60_000); await f.drain();
+    expect(complete).toHaveBeenCalledTimes(2);
+    f.clock.advance(60_000); await f.drain();
+    expect(complete).toHaveBeenCalledTimes(2);
+    await f.run('checkout.session.completed', paid.session);
+    expect(complete).toHaveBeenCalledTimes(3);
+    expect(complete.mock.calls.every(call => call[1] === linkId && call[2] === paid.session.id)).toBe(true);
+    const rows = await f.read();
+    expect(rows.payments).toEqual(recorded.payments); expect(rows.methods).toEqual([]);
+  });
+  it('tries the link of a recorded debit again when the Stripe read of its Checkout fails', async () => {
+    const complete = vi.fn<NonNullable<HandlerOptions['afterCheckoutRecorded']>>().mockResolvedValue(undefined);
+    const f = await fixture('one_off', undefined, complete), linkId = uuidv7(), paid = await paidByAnother(f, false, linkId);
+    await debitFlagged(f, paid.intentId);
+    await debitRecorded(f, paid.intentId, paid.chargeId, linkId);
+    const read = vi.spyOn(f.provider, 'readPaymentObject').mockRejectedValueOnce(new Error('Stripe is unavailable'));
+    await f.drain();
+    expect(read).toHaveBeenCalledOnce(); expect(complete).not.toHaveBeenCalled();
+    f.clock.advance(60_000); await f.drain();
+    expect(complete).toHaveBeenCalledExactlyOnceWith(f.gymId, linkId, paid.session.id);
+  });
+  it('logs the link of a recorded debit once and finishes when Stripe no longer has its Checkout', async () => {
+    const complete = vi.fn<NonNullable<HandlerOptions['afterCheckoutRecorded']>>().mockResolvedValue(undefined);
+    const f = await fixture('one_off', undefined, complete), linkId = uuidv7(), paid = await paidByAnother(f, false, linkId);
+    await debitFlagged(f, paid.intentId);
+    // The gym connected another Stripe account since: its answer for the session is lasting.
+    f.transport.objects.delete(paid.session.id);
+    const lines: string[] = [], previous = setLogSink(line => lines.push(line));
+    try {
+      await debitRecorded(f, paid.intentId, paid.chargeId, linkId);
+      await f.drain(); f.clock.advance(3_600_000); await f.drain();
+    } finally { setLogSink(previous); }
+    expect(complete).not.toHaveBeenCalled();
+    expect(lines.filter(line => line.includes('billing.recorded_debit.link_not_completed'))).toHaveLength(1);
+    const [effect] = await db.forGym(f.gymId, tx => tx.select().from(billingTransitionEffects).where(eq(billingTransitionEffects.kind, 'activate_memberships')));
+    expect(effect!.completedAt).not.toBeNull();
+  });
+  it('never completes another gym\'s link for a recorded debit: it is logged once and not tried again', async () => {
+    const complete = vi.fn<NonNullable<HandlerOptions['afterCheckoutRecorded']>>().mockResolvedValue(undefined);
+    const f = await fixture('one_off', undefined, complete), other = await fixture('one_off'), linkId = uuidv7();
+    const paid = await paidByAnother(f, false);
+    await startSession(other, linkId, paid.session.id, 'checkout');
+    await debitFlagged(f, paid.intentId);
+    const lines: string[] = [], previous = setLogSink(line => lines.push(line));
+    try {
+      await debitRecorded(f, paid.intentId, paid.chargeId, linkId);
+      await f.drain(); f.clock.advance(3_600_000); await f.drain();
+    } finally { setLogSink(previous); }
+    expect(complete).not.toHaveBeenCalled();
+    expect(lines.filter(line => line.includes('billing.recorded_debit.link_not_completed'))).toHaveLength(1);
+    expect((await f.read()).invoice.status).toBe('paid');
+    expect(await db.forGym(other.gymId, tx => tx.select({ usedAt: signedLinks.usedAt }).from(signedLinks))).toEqual([{ usedAt: null }]);
   });
   it('still refuses a payment_intent.succeeded under another Stripe customer that has no stored payment, and leaves such a completed Checkout to staff', async () => {
     const f = await fixture();

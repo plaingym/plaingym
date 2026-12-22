@@ -34,7 +34,9 @@ import { createTransitionNotifications } from '../../areas/billing/transitions/n
 import { createTransitionJobs } from '../../areas/billing/transitions/transitions.jobs.js';
 import { registerBillingWebhookHandlers } from '../../areas/billing/webhooks/handlers/index.js';
 import type { WebhookHandler } from '../../areas/billing/webhooks/inbox.js';
+import { createPaymentService } from '../../areas/billing/payments.js';
 import { createChargeRunner } from '../../areas/billing/runner/index.js';
+import { checkoutReviewAction } from '../../areas/billing/runner/reconciliation.js';
 import { createPortalInvitationService, type PortalLoginLinkSender } from '../../areas/members/household-users.invitations.js';
 import { awaitingConfirmationCondition, createHouseholdUsersService } from '../../areas/members/household-users.js';
 import { createPortalPrincipalLoader } from '../../areas/members/household-users.context.js';
@@ -118,7 +120,8 @@ async function fixture(mode: 'email' | 'password' = 'email', start = '2026-10-29
   // As the runtime composes it: the paid-invoice effect completes a join however its invoice was paid.
   const afterInvoicePaid = vi.fn((gym: string, invoiceId: string) => join.afterInvoicePaid(gym, invoiceId));
   const effects = createTransitionEffects({ scope: db.forGym, clock, jobs, settings, transitions, memberships: lifecycle, async payments() { return provider; },
-    notifications, async retry() {}, afterInvoicePaid });
+    notifications, async retry() {}, afterInvoicePaid,
+    completeLink: (gym, linkId, paymentIntentId) => billingHandlers.completeLink(gym, provider, linkId, paymentIntentId) });
   for (const job of createTransitionJobs(() => effects)) jobs.handle(job.id, job.handler);
   const handlers = new Map<string, WebhookHandler>();
   // As the runtime composes it: link completion first, then the join's own completion, for every recorded Checkout.
@@ -127,9 +130,10 @@ async function fixture(mode: 'email' | 'password' = 'email', start = '2026-10-29
     catch (error) { if (!(error instanceof AppError && error.code === 'not_found')) throw error; }
     await join.afterCheckout(gym, link);
   });
-  registerBillingWebhookHandlers({ register(type, handler) { handlers.set(type, handler); } }, { scope: db.forGym, clock, transitions, afterCheckoutRecorded: afterCheckout });
-  async function webhook(sessionId: string, type = 'checkout.session.completed', thenDrain = true) {
-    const event = { id: 'evt_' + uuidv7(), type, gymId, objectKind: 'checkout' as const, objectId: sessionId };
+  const billingHandlers = registerBillingWebhookHandlers({ register(type, handler) { handlers.set(type, handler); } },
+    { scope: db.forGym, clock, transitions, afterCheckoutRecorded: afterCheckout });
+  async function webhook(objectId: string, type = 'checkout.session.completed', thenDrain = true) {
+    const event = { id: 'evt_' + uuidv7(), type, gymId, objectKind: type.startsWith('payment_intent.') ? 'charge' as const : 'checkout' as const, objectId };
     await handlers.get(type)!(event, { gymId, clock, timezone: gymTimezone, jobId: uuidv7(), attempt: 1, payments: provider });
     if (thenDrain) await drain();
   }
@@ -1661,6 +1665,44 @@ describe('public join pages through the production registrations', () => {
     await f.join.afterInvoicePaid(f.gymId, other.id);
     expect((await f.rows()).members.find(m => m.id === f.existing.id)).toMatchObject({ status: 'active', revision: 1 });
     expect((await f.rows()).audits.filter(a => a.action === 'public.join.completed')).toHaveLength(1);
+  });
+
+  it.each(['open', 'expired', 'revoked'] as const)('completes a join once when the owner records its debit paid under another Stripe customer (its link is %s), and the late events add nothing', async state => {
+    const f = await fixture(), { cookie } = await f.submit();
+    const [home] = await f.joined(), bill = (await f.rows()).invoices.find(i => i.householdId === home!.id)!;
+    const sessionId = new URL((await f.get('/join/checkout', cookie)).headers.get('location')!).pathname.slice(1);
+    const session = f.provider.completeCheckout(sessionId), paymentIntentId = session.chargeId!;
+    expect(session.savesCard).toBe(true);
+    // The household got another Stripe customer after its Checkout started, and the sweep flagged the settled debit.
+    await db.forGym(f.gymId, tx => tx.update(households).set({ stripeCustomerId: 'cus_since' }).where(eq(households.id, home!.id)));
+    await f.transitions.paymentProcessing({ gymId: f.gymId, actor: { kind: 'system' } }, { invoiceId: bill.id, paymentIntentId });
+    await factory('auditEvents', f.gymId, { action: checkoutReviewAction, targetType: 'invoice', targetId: bill.id,
+      after: { reason: 'customer_mismatch', paymentIntentId } });
+    if (state !== 'open') await db.forGym(f.gymId, tx => tx.update(signedLinks).set(state === 'expired' ? { expiresAt: f.clock.now() } : { revokedAt: f.clock.now() })
+      .where(eq(signedLinks.invoiceId, bill.id)));
+    for (const [id, type] of [[paymentIntentId, 'payment_intent.succeeded'], [sessionId, 'checkout.session.completed']] as const)
+      await expect(f.webhook(id, type)).rejects.toThrow('customer mismatch');
+
+    const staff = await factory('authUser', f.gymId), service = createPaymentService({ scope: db.forGym, clock: f.clock, settings: f.settings,
+      transitions: f.transitions, paymentsFor: f.paymentsFor });
+    await service.recordFlaggedDebit({ gymId: f.gymId, actor: { kind: 'user', userId: staff.id } }, bill.id,
+      { confirm: { paymentIntentId, stripeCustomerId: session.customerId } });
+    // Only recorded so far: the join and its link wait for the queued work, which a crash here leaves to the hourly publisher.
+    expect(f.afterCheckout).not.toHaveBeenCalled();
+    expect((await f.rows()).members.filter(m => m.householdId === home!.id).map(m => m.status)).not.toContain('active');
+    const joined = async () => {
+      const rows = await f.rows(), count = (action: string) => rows.audits.filter(row => row.action === action).length;
+      return { members: rows.members.filter(m => m.householdId === home!.id).map(m => m.status), invoice: rows.invoices.find(i => i.id === bill.id)!.status,
+        linkUsed: rows.links.find(l => l.invoiceId === bill.id)!.usedAt !== null, used: count('signed_link.used'), completed: count('public.join.completed'),
+        activated: count('billing.member.activated'), signIns: f.sent.length, methods: rows.methods };
+    };
+    const once = { members: ['active'], invoice: 'paid', linkUsed: state === 'open', used: state === 'open' ? 1 : 0, completed: 1, activated: 1,
+      signIns: 1, methods: [] };
+    await f.drain();
+    expect(await joined()).toEqual(once);
+    expect(f.afterCheckout).toHaveBeenCalledOnce();
+    await f.webhook(paymentIntentId, 'payment_intent.succeeded'); await f.webhook(sessionId);
+    expect(await joined()).toEqual(once);
   });
 
   it('completes once when the Checkout hook and the paid-invoice effect race', async () => {

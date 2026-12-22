@@ -51,9 +51,10 @@ export const processingReleased = 'billing.invoice.processing_released';
 /**
  * The owner records a Checkout debit the sweep flagged for a customer mismatch, after the caller read it from Stripe as
  * succeeded with the invoice's amount and currency. `stripeCustomerId` is the customer Stripe names, which the owner
- * accepted in place of the household's.
+ * accepted in place of the household's. `linkId` is the signed link Stripe says the debit's Checkout was started from; its
+ * completion is queued with the payment.
  */
-export interface FlaggedDebitRecord extends Omit<CardSuccess, 'attemptId'> { stripeCustomerId: string }
+export interface FlaggedDebitRecord extends Omit<CardSuccess, 'attemptId'> { stripeCustomerId: string; linkId?: string }
 export const flaggedDebitRecorded = 'billing.invoice.flagged_debit_recorded';
 export type BillingInvoiceTransitions = Omit<InvoiceTransitions, 'processingFailed' | 'refund'> & CheckoutReviewTransitions & CheckoutRefundTransitions & DisputeTransitions & {
   processingFailed: (context: MutationContext, request: CheckoutProcessingFailure) => Promise<InvoiceTransitionResult>;
@@ -98,8 +99,9 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
    * `flaggedTx` is the transaction of `recordFlaggedDebit` or `recordRefusedCheckout`, which already holds the invoice lock.
    * Its caller has just read the intent from Stripe as succeeded, so there an attempt recorded as canceled doesn't ignore
    * the payment, and neither does the Checkout review staff are settling. Every other payment of a reviewed intent does.
+   * `linkId` is the signed link the paid invoice's activation effect then completes.
    */
-  async function pay(context: MutationContext, request: CardSuccess | ManualPayment, flaggedTx?: Transaction) {
+  async function pay(context: MutationContext, request: CardSuccess | ManualPayment, flaggedTx?: Transaction, linkId?: string) {
     idSchema.parse(request.paymentId); idSchema.parse(request.invoiceId); instant(request.paidAt);
     const run = async (tx: Transaction) => {
       const invoice = await lockInvoice(tx, request.invoiceId);
@@ -151,7 +153,8 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       const paid = { ...invoice, status: 'paid', paidAt: new Date(request.paidAt) };
       await tx.update(invoices).set({ status: paid.status, paidAt: paid.paidAt }).where(eq(invoices.id, invoice.id));
       await audit(tx, context, clock, 'billing.invoice.paid', 'invoice', invoice.id, snapshot(paid), snapshot(invoice));
-      await effect(tx, context, clock, { kind: 'activate_memberships', invoiceId: invoice.id, paymentId: request.paymentId });
+      await effect(tx, context, clock, { kind: 'activate_memberships', invoiceId: invoice.id, paymentId: request.paymentId,
+        ...(linkId ? { linkId } : {}) });
       await effect(tx, context, clock, { kind: 'receipt', invoiceId: invoice.id, paymentId: request.paymentId });
       return result('applied', paid);
     };
@@ -298,17 +301,19 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       });
     },
     // Records the payment as the webhook would have, once: a webhook or a repeat that recorded it first leaves the invoice
-    // no longer processing, and this is ignored. The extra audit names the customer the owner accepted.
+    // no longer processing, and this is ignored. The extra audit names the customer the owner accepted. The completion of
+    // the debit's signed link reads Stripe, so it is queued here and runs once this has committed.
     async recordFlaggedDebit(context, request) {
       idSchema.parse(request.invoiceId); idSchema.parse(request.paymentId); instant(request.paidAt);
-      const { stripeCustomerId, ...payment } = request;
+      const { stripeCustomerId, linkId, ...payment } = request;
+      if (linkId !== undefined) idSchema.parse(linkId);
       return scope(context.gymId, async tx => {
         const invoice = await lockInvoice(tx, request.invoiceId);
         if (invoice.status !== 'processing' || (await processingIntents(tx, invoice.id)).at(-1) !== request.paymentIntentId
           || !await recordableMismatch(tx, invoice.id, request.paymentIntentId)) return result('ignored', invoice);
         const [home] = await tx.select({ stripeCustomerId: households.stripeCustomerId }).from(households)
           .where(eq(households.id, invoice.householdId));
-        const paid = await pay(context, payment, tx);
+        const paid = await pay(context, payment, tx, linkId);
         if (paid.outcome !== 'applied') return paid;
         await audit(tx, context, clock, flaggedDebitRecorded, 'invoice', invoice.id, { paymentId: request.paymentId,
           paymentIntentId: request.paymentIntentId, amountCents: request.amountCents, currency: request.currency,

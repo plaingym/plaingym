@@ -35,6 +35,8 @@ export interface TransitionEffect {
   disputeId?: string;
   /** A `reverse_credits` of a sale whose lost payment was collected again: credits go only once nothing is held for it. */
   collectedAgain?: true;
+  /** An `activate_memberships` of a debit the owner recorded: the signed link its Checkout was started from, still to complete. */
+  linkId?: string;
 }
 /** A refund released as missing that Stripe later reported succeeded, and the failure Stripe reported after that. */
 export const missingFound = 'billing.refund.missing_found', missingFoundFailed = 'billing.refund.missing_found_failed';

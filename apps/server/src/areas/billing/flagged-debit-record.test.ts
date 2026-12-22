@@ -2,7 +2,7 @@
 import '@hono/zod-openapi';
 import { describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
-import { auditEvents, invoices, paymentAttempts, payments, uuidv7 } from '@plaingym/db';
+import { auditEvents, billingTransitionEffects, invoices, paymentAttempts, payments, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { type StaffRole } from '@plaingym/shared';
@@ -95,6 +95,17 @@ describe("recording a settled Checkout bank debit flagged for its customer", () 
     expect(await f.audits('billing.invoice.paid')).toHaveLength(1);
     expect(await f.audits('billing.payment.recorded')).toHaveLength(1);
     expect(await read()).toBeNull();
+  });
+
+  it.each([['the link its Checkout was started from', uuidv7(), true], ['no link when Stripe names none', undefined, false],
+    ["no link when Stripe's is not an ID", 'link_1', false]] as const)('queues with the payment %s', async (_, linkId, kept) => {
+    const f = await fixture();
+    f.answers.push({ ...f.identity, metadata: { ...f.identity.metadata, ...(linkId ? { linkId } : {}) }, status: 'succeeded', succeededAt: settledAt });
+    await f.service.recordFlaggedDebit(f.context, f.bill.id, { confirm: f.confirm });
+    await expect(f.service.recordFlaggedDebit(f.context, f.bill.id, { confirm: f.confirm })).rejects.toMatchObject(refused('already_paid'));
+    const [payment] = await f.paid();
+    const queued = await db.forGym(f.gymId, tx => tx.select().from(billingTransitionEffects).where(eq(billingTransitionEffects.kind, 'activate_memberships')));
+    expect(queued.map(row => row.work)).toEqual([{ kind: 'activate_memberships', invoiceId: f.bill.id, paymentId: payment!.id, ...(kept ? { linkId } : {}) }]);
   });
 
   it('refuses the flagged debit once an earlier release started another, with no catch-up since', async () => {
