@@ -55,6 +55,15 @@ export function defaultRefusal(row: { type: string; mandateId: string | null }, 
   return null;
 }
 
+/** Whether an active default payment method can still be charged: a card not expired in the gym's time zone (or with no expiry
+ * on record), or a bank debit the gym's currency accepts (`defaultRefusal`). */
+export function stillChargeable(row: Pick<typeof paymentMethods.$inferSelect, 'type' | 'mandateId' | 'expiryMonth' | 'expiryYear'>,
+  gym: { currency: string; timezone: string }, now: Date): boolean {
+  if (row.type !== 'card') return defaultRefusal(row, gym.currency) === null;
+  if (row.expiryYear === null || row.expiryMonth === null) return true;
+  return `${String(row.expiryYear).padStart(4, '0')}-${String(row.expiryMonth).padStart(2, '0')}` >= localDate(now, gym.timezone).slice(0, 7);
+}
+
 /** A revoked row reports `removal` only when its path queued or finished a detach; an active row has none. Only the staff list passes `canBeDefault`, which appears on active rows only. */
 const masked = (r: typeof paymentMethods.$inferSelect, state?: RemovalState, canBeDefault?: boolean) => c.maskedPaymentMethodSchema.parse({
   id: r.id, createdAt: r.createdAt.toISOString(), householdId: r.householdId,

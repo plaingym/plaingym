@@ -182,8 +182,10 @@ with `confirm: { paymentIntentId, action }` settles it:
   then `unknown`), since the invoice would otherwise stay blocked.
 
 After that commits, `record` saves the card the Checkout collected, as its event would have, when the payment's Stripe
-customer is the household's. A card on another customer is never saved: the settled message in the invoice detail names
-that customer and says how to get the card. Either action also queues again the void of a cancelled private lesson the
+customer is the household's. It becomes the default only when the household has no default that can still be charged
+(`stillChargeable`: an expired card can't be), since the payer or staff may have chosen one while the Checkout waited. A
+card on another customer is never saved: the settled message in the invoice detail names that customer and says how to
+get the card. Either action also queues again the void of a cancelled private lesson the
 review had stopped (`queueReviewedVoids`, `areas/privates/README.md`). A failure of either step is logged
 (`billing.checkout_review.card_failed`, `billing.checkout_review.void_queue_failed`) and doesn't change the answer: the
 card can still be imported, and the void is queued by the hourly run.
@@ -230,6 +232,9 @@ invoice or one made for it:
   and refunding one doesn't. A payment that a switch from test to live marked as a Stripe test payment moved no money, so
   what a dispute reversed of it is never left to collect, and an invoice made for it in test mode takes nothing off what
   live disputes reversed.
+* A cancelled private lesson whose payment comes back (`returnedLessons`, `sale-invoices.ts`) has nothing left to collect:
+  the detail's `leftCents` is 0, and the request is refused with `lesson_cancelled`, also once the lesson's refund has
+  finished. A late cancellation that keeps the payment can still be collected again.
 * The body is the whole amount staff confirmed. Under the original invoice's lock it refuses `nothing_to_collect`, and
   `collect_again_changed` for any other amount, so two requests make one invoice. Each is audited as
   `billing.invoice.collect_again` on the original, beside the new invoice's own audit.

@@ -10,6 +10,7 @@ import { holdGymSettings } from '../settings/settings.js';
 import { paymentConflict } from './payments.errors.js';
 import { issueOneOff, loadInvoice } from './payments.js';
 import { invoiceText } from './runner/store.js';
+import { returnedLessons } from './sale-invoices.js';
 import { audit } from './transitions/store.js';
 
 export const collectedAgain = 'billing.invoice.collect_again';
@@ -35,12 +36,16 @@ async function collection(tx: Transaction, original: InvoiceRow) {
   return { made, reversed, leftCents: Math.max(0, reversed - Math.max(0, asked - total(true))) };
 }
 
-/** What the invoice page shows of it (`invoiceDetailSchema.collectAgain`); undefined for an invoice it doesn't concern. */
+/**
+ * What the invoice page shows of it (`invoiceDetailSchema.collectAgain`); undefined for an invoice it doesn't concern.
+ * Nothing is left to collect for a cancelled private lesson whose payment comes back.
+ */
 export async function collectAgainDetail(tx: Transaction, invoice: InvoiceRow) {
   const original = invoice.collectsInvoiceId ? await loadInvoice(tx, invoice.collectsInvoiceId) : invoice;
   const { made, reversed, leftCents } = await collection(tx, original);
   if (!made.length && !reversed) return undefined;
-  return { leftCents, ...(original.id === invoice.id ? {} : { original: { id: original.id, number: original.number! } }),
+  const returned = leftCents > 0 && (await returnedLessons(tx, original.id)).length > 0;
+  return { leftCents: returned ? 0 : leftCents, ...(original.id === invoice.id ? {} : { original: { id: original.id, number: original.number! } }),
     invoices: made.map(row => ({ id: row.id, number: row.number!, status: c.invoiceStatusSchema.parse(row.status), amountCents: row.amountCents })) };
 }
 
@@ -58,6 +63,9 @@ export function createCollectAgain({ scope, clock, settings }: { scope: typeof f
       const original = await loadInvoice(tx, named.collectsInvoiceId ?? named.id, true);
       const { leftCents } = await collection(tx, original);
       if (!leftCents) paymentConflict('nothing_to_collect', 'No reversed payment of this invoice is left to collect again');
+      // A cancellation takes the original's lock too, so the lesson can't be cancelled between this and the new invoice.
+      if ((await returnedLessons(tx, original.id)).length)
+        paymentConflict('lesson_cancelled', 'This private lesson was cancelled and its payment comes back, so nothing is collected again');
       if (request.amountCents !== leftCents || request.currency !== original.currency)
         paymentConflict('collect_again_changed', 'The amount left to collect again has changed; check the invoice again');
       const description = (await invoiceText(tx, context.gymId)).t('billing/runner:collectAgain', { number: original.number! });

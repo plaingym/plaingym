@@ -22,7 +22,7 @@ import {
 } from '../billing/alerts/refund-owed.js';
 import { staffLanguagesIn } from '../billing/recipient-locale.js';
 import type { PaymentService } from '../billing/payments.js';
-import { chargedAmounts, recordedCheckouts, unrefundable } from '../billing/refused-checkout.js';
+import { chargedAmounts, checkoutReviewReason, openCheckoutReview, recordedCheckouts, unrefundable } from '../billing/refused-checkout.js';
 import { refundsSending } from '../billing/transitions/lapsed-refunds.js';
 import { applyRefund } from '../billing/transitions/refunds.js';
 import { byInvoice, lockSaleInvoices, saleInvoices } from '../billing/sale-invoices.js';
@@ -170,19 +170,35 @@ const settleJobs = { void: { name: privateVoidJob, key: privateVoidKey }, refund
 const enqueueSettle = (jobs: Pick<Jobs, 'enqueue'>, transaction: JobTransaction, kind: keyof typeof settleJobs, bookingId: string, timezone: string) =>
   jobs.enqueue(settleJobs[kind].name, { bookingId },
     { gymId: transaction.gymId, timezone, idempotencyKey: settleJobs[kind].key(bookingId), maxAttempts: 25 }, transaction);
+/** What stopped a void or refund job, as the `code` the queue stores of its last error: a bank debit under way, or a Checkout staff must settle. */
+const debitWait = 'bank_debit', waits: readonly (string | undefined)[] = [debitWait, checkoutReviewReason];
+const debitError = (message: string) => Object.assign(new Error(message), { code: debitWait });
+/** A void refused for a Checkout that waits for staff, with that as its code; any other error as it is. */
+function voidError(error: unknown): unknown {
+  const reason = error instanceof AppError ? (error.details as { reason?: string[] } | undefined)?.reason?.[0] : undefined;
+  return reason === checkoutReviewReason ? Object.assign(new Error('A completed Checkout of the invoice waits for staff', { cause: error }), { code: checkoutReviewReason }) : error;
+}
+/** Whether a bank debit is still paying one of the lesson's invoices, or a completed Checkout of one waits for staff. */
+async function stillWaiting(tx: Transaction, invoiceId: string) {
+  for (const row of await saleInvoices(tx, invoiceId)) if (row.status === 'processing' || await openCheckoutReview(tx, row.id)) return true;
+  return false;
+}
 /**
  * Queues again the void of each cancelled booking whose invoice had a completed Checkout waiting for staff
  * (`refused-checkout.ts`), once that review ended, whichever way: until then `settleVoid` can't finish, and staff may take
  * longer than its attempts last. The job then voids the invoice, or refunds a payment staff recorded. When the invoice was one
  * that collects the lesson's lost payment again (`saleInvoices`), that is its refund job, which voids or refunds those too. A
- * job still waiting or running is left alone, and so is one that used up its attempts after the review ended, so this queues
- * each at most once. Runs hourly, and for one invoice (`invoiceId`) as staff settle it.
+ * job still waiting or running is left alone. So is one that used up its attempts after the review ended, unless its last
+ * attempt still failed on that review, or on the bank debit the review ended with, and nothing of the kind is left
+ * (`stillWaiting`): each such wait queues it at most once, since the next failure has another reason. Runs hourly, and for one
+ * invoice (`invoiceId`) as staff settle it.
  */
 export async function queueReviewedVoids({ scope, clock, jobs, recovery }: { scope: typeof forGym; clock: Clock; jobs: Pick<Jobs, 'enqueue'>;
   recovery?: Partial<RefundRecovery> | undefined }, gymId: string, invoiceId?: string) {
   const ended = await scope(gymId, async tx => {
     const command = privateBookingRefunds;
-    const rows = await tx.select({ bookingId: privateBookings.id, commandId: command.id, resolvedAt: invoicePaymentIntents.resolvedAt }).from(privateBookings)
+    const rows = await tx.select({ bookingId: privateBookings.id, ownInvoiceId: privateBookings.invoiceId, commandId: command.id,
+      resolvedAt: invoicePaymentIntents.resolvedAt }).from(privateBookings)
       .innerJoin(invoices, or(eq(invoices.id, privateBookings.invoiceId), eq(invoices.collectsInvoiceId, privateBookings.invoiceId)))
       .innerJoin(invoicePaymentIntents, and(eq(invoicePaymentIntents.invoiceId, invoices.id), eq(invoicePaymentIntents.reviewReason, 'checkout_refused')))
       .leftJoin(command, eq(command.bookingId, privateBookings.id))
@@ -193,18 +209,18 @@ export async function queueReviewedVoids({ scope, clock, jobs, recovery }: { sco
         ...(invoiceId ? [eq(invoices.id, invoiceId)] : [])))
       .orderBy(asc(privateBookings.id));
     // The latest of a booking's reviews, or null while one of them is still open.
-    const latest = new Map<string, { kind: keyof typeof settleJobs; endedAt: Date | null }>();
-    for (const { bookingId, commandId, resolvedAt } of rows) {
+    const latest = new Map<string, { kind: keyof typeof settleJobs; ownInvoiceId: string; endedAt: Date | null }>();
+    for (const { bookingId, ownInvoiceId, commandId, resolvedAt } of rows) {
       const other = latest.get(bookingId)?.endedAt;
-      latest.set(bookingId, { kind: commandId ? 'refund' : 'void',
+      latest.set(bookingId, { kind: commandId ? 'refund' : 'void', ownInvoiceId: ownInvoiceId!,
         endedAt: other === null || !resolvedAt ? null : other && other > resolvedAt ? other : resolvedAt });
     }
     return latest;
   });
-  for (const [bookingId, { kind, endedAt }] of ended) if (endedAt) await withJobTransaction(scope, gymId, async transaction => {
+  for (const [bookingId, { kind, ownInvoiceId, endedAt }] of ended) if (endedAt) await withJobTransaction(scope, gymId, async transaction => {
     const { name, key } = settleJobs[kind];
     const [failed] = await recovery?.failedJobs?.(name, [key(bookingId)], { gymId }, transaction) ?? [];
-    if (failed && failed.failedAt > endedAt) return;
+    if (failed && failed.failedAt > endedAt && (!waits.includes(failed.errorCode) || await stillWaiting(transaction.tx, ownInvoiceId))) return;
     if (failed && await recovery?.retryFailed?.(failed.jobId, { gymId, runAt: clock.now() }, transaction)) return;
     // The key keeps a waiting or running job as it is; a failed one the queue has since deleted is written again.
     const { timezone } = await readPrivateLessonRules(transaction.tx, gymId);
@@ -360,12 +376,12 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
       .where(and(eq(privateBookings.id, bookingId), eq(privateBookings.status, 'cancelled'), eq(privateBookings.cancelReturned, true))))[0]);
     const row = await read();
     if (!row || row.status === 'void') return;
-    if (row.status === 'processing') throw new Error('The invoice is waiting for a bank debit');
+    if (row.status === 'processing') throw debitError('The invoice is waiting for a bank debit');
     if (['open', 'past_due', 'draft'].includes(row.status)) {
       try { await paymentService().voidInvoice(system(gymId), row.booking.invoiceId!, { reason: privateCancelReason }); return; }
       catch (error) {
         // Paid meanwhile (a card or Checkout payment that completed): refunded below instead.
-        if (!(error instanceof AppError && error.code === 'conflict' && (error.details as { reason?: string[] } | undefined)?.reason?.[0] === 'not_payable')) throw error;
+        if (!(error instanceof AppError && error.code === 'conflict' && (error.details as { reason?: string[] } | undefined)?.reason?.[0] === 'not_payable')) throw voidError(error);
       }
     }
     const paid = await read();
@@ -404,9 +420,9 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
     if (!invoice) notFound();
     let waiting: unknown;
     for (const row of collecting) {
-      if (row.status === 'processing') waiting ??= new Error('An invoice that collects the payment again is waiting for a bank debit');
+      if (row.status === 'processing') waiting ??= debitError('An invoice that collects the payment again is waiting for a bank debit');
       if (unpaid(row.status)) {
-        try { await service.voidInvoice(context, row.id, { reason: privateCancelReason }); } catch (error) { waiting ??= error; }
+        try { await service.voidInvoice(context, row.id, { reason: privateCancelReason }); } catch (error) { waiting ??= voidError(error); }
       }
     }
     const settled = () => { if (waiting !== undefined) throw waiting; };
@@ -447,7 +463,7 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
     for (const payment of paidRows) try { await refundRest(payment); } catch (error) { waiting ??= error; }
     settled();
     await withJobTransaction(scope, gymId, async transaction => {
-      // Under the lock no new one can be made: one staff made while this ran is voided or refunded by the next run.
+      // Under the lock no new one can be made: one an older release let staff make while this ran is settled by the next run.
       const [, ...now] = await lockSaleInvoices(transaction.tx, command.invoiceId);
       if (now.some(row => unsettled(row.status) || !collecting.some(({ id }) => id === row.id)))
         throw new Error('The payment is being collected again on a new invoice');

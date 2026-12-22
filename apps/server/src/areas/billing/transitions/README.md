@@ -225,7 +225,9 @@ of it before, as with a returned bank debit:
   again, unless one is still to be sent or staff dismissed it. The delivery key is the dispute's, so nobody gets two.
 * When the payment was for a class pack or private lesson pack, also through an invoice that collected an earlier loss
   again, the notice names the pack and its credits used and left, and asks staff to review it (`paidPack`,
-  `../packs/lost-payment.ts`). Nothing takes those credits back by itself.
+  `../packs/lost-payment.ts`). With none left it only says so. Nothing takes those credits back by itself.
+* When it was for a cancelled private lesson whose payment comes back, the notice says there is nothing to collect again
+  (`returnedLessons`, `../sale-invoices.ts`) instead of how to do so.
 
 A dispute that was already lost when the app was upgraded is final, so it gets no reversal. Staff collect reversed money
 again with a new invoice (`../payments.README.md`, Collecting a reversed payment again).

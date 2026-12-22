@@ -114,7 +114,8 @@ is the lease expiry, even if the next worker starts much later.
 `JobRecovery` (implemented by `PostgresJobs` and `FakeJobs`) lets a producer
 recover its own exhausted jobs without reading queue rows: `failedJobs(name,
 keys, { gymId })` returns the gym's failed jobs of that name among the caller's
-idempotency keys, including acknowledged jobs, with their failure time.
+idempotency keys, including acknowledged jobs, with their failure time and the
+`code` of the error the last attempt threw, if it had one (`errorCode`).
 `retryFailed(jobId, { gymId, runAt })` resets one failed job to pending with
 fresh attempts and clears its acknowledgment, keeping its ID and key.
 `acknowledgeFailed(jobId, { gymId, at })` sets the acknowledgment timestamp only

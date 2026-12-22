@@ -90,7 +90,8 @@ export function createCheckoutSettlement({ scope, clock, transitions, paymentsFo
     catch (error) { logError('billing.checkout_review.' + event, { gymId, invoiceId }, error); }
   }
   /**
-   * Saves the card a recorded Checkout collected, as its event would have (`checkout.session.completed`). Only the caller's
+   * Saves the card a recorded Checkout collected, as its event would have (`checkout.session.completed`), but makes it the
+   * default only when the household has none it can charge: staff or the payer may have chosen one while it waited. Only the caller's
    * customer, which is the household's: one saved on another Stripe customer stays there, and the settled message says how
    * to import it, as it does when this fails.
    */
@@ -100,7 +101,7 @@ export function createCheckoutSettlement({ scope, clock, transitions, paymentsFo
     const session = found.value.object;
     if (!session.savesCard || session.metadata.gymId !== gymId || session.customerId !== customerId) return;
     if (!session.paymentMethodId) throw new Error('Collected payment method is unresolved');
-    await cards.collect(gymId, provider, customerId, session.paymentMethodId, session.mandateId);
+    await cards.collect(gymId, provider, customerId, session.paymentMethodId, session.mandateId, undefined, { keepDefault: true });
   }
   return async (context: MutationContext, invoiceId: string, input: c.SettleCheckoutRequest): Promise<{ payment: c.CheckoutPayment | null; invoice: c.Invoice | null }> => {
     const { confirm } = c.settleCheckoutRequestSchema.parse(input), { gymId } = context;

@@ -170,7 +170,10 @@ on a default the currency can no longer charge. Under the household row lock, a
 collected method the currency can charge becomes default only when its
 processor time is newer than the current default's; null counts as older, and
 processor ID breaks equal-time ties. A current default the currency can't charge
-is replaced by any such collection, whatever its processor time. There
+is replaced by any such collection, whatever its processor time. The card of a
+Checkout staff recorded after a review (`keepDefault`,
+`../../refused-checkout.settle.ts`) follows another rule: it becomes default only
+when the household has no default that can still be charged. There
 is no collection audit watermark or payment-history lookup. Any collection of a
 skipped bank method (the update bringing its digits and any later setup or
 Checkout collection for it) first keeps any default chosen since the skip: when

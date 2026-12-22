@@ -62,6 +62,7 @@
   "collectAgainMade": "Invoice #{number} is ready to collect. Nothing has been charged yet.",
   "submit.collectAgain": "Add {amount} invoice",
   "errors.nothing_to_collect": "Nothing is left to collect again for this invoice. Reload it to see the invoices already made.",
+  "errors.lesson_cancelled": "This private lesson was cancelled and its payment comes back, so nothing is collected again.",
   "errors.collect_again_changed": "The amount left to collect has changed, so no invoice was made. Go back to the invoice and check it.",
   "draft": "Draft",
   "open": "Open",

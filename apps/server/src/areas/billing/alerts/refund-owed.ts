@@ -6,7 +6,7 @@ import { auditEvents, invoices, members, payments, privateBookings, privateLesso
 import { refundReleased, refundStatusSchema, stripeTestPaymentReference } from '@plaingym/shared/contracts';
 import { invoiceDisputes, isTerminalDispute, lostDispute, percentBase, takenByDispute, takenByDisputes, wholeDisputePercent } from '../dispute-records.js';
 import { chargedAmounts, recordedCheckouts, reviewEnd, stripeAmounts, unrefundable } from '../refused-checkout.js';
-import { saleInvoices, soldInvoiceId } from '../sale-invoices.js';
+import { returnedLessons, saleInvoices, soldInvoiceId } from '../sale-invoices.js';
 import { duplicateReservation } from '../transitions/store.js';
 
 /**
@@ -166,11 +166,10 @@ async function paymentsHeld(tx: Transaction, invoiceId: string, counts: (row: Pa
 export async function processorPaymentsLeftToStaff(tx: Transaction, invoiceId: string) {
   const [invoice] = await tx.select({ id: invoices.id, collectsInvoiceId: invoices.collectsInvoiceId }).from(invoices).where(eq(invoices.id, invoiceId));
   if (!invoice) return [];
-  const bookings = await tx.select({ id: privateBookings.id }).from(privateBookings).where(and(eq(privateBookings.invoiceId, soldInvoiceId(invoice)),
-    eq(privateBookings.status, 'cancelled'), eq(privateBookings.cancelReturned, true)));
-  if (!bookings.length) return [];
+  const bookingIds = await returnedLessons(tx, soldInvoiceId(invoice));
+  if (!bookingIds.length) return [];
   let disconnected = false;
-  for (const booking of bookings) disconnected ||= await processorRefundLeftToStaff(tx, booking.id);
+  for (const id of bookingIds) disconnected ||= await processorRefundLeftToStaff(tx, id);
   return processorPaymentsForStaff(tx, invoiceId, disconnected);
 }
 
@@ -211,16 +210,18 @@ async function excessHeld(tx: Transaction, invoiceId: string, held: Held) {
     return sum + Math.max(0, excessCents - repaid);
   }, 0);
 }
+/** What one invoice still holds of a cancelled lesson's money: cash, check or other payments, and the card or bank part left to staff. */
+export interface OwedPart { invoiceId: string; number: number | string; manualCents: number; processorCents: number; excessCents: number; disputed: boolean }
 /**
  * A cancelled private lesson whose payment comes back, with what staff still owe back on its invoice and on those that
- * collected its lost payment again (`invoiceId` and `number` are the first of them with money left; `amountCents`, of which
- * `processorCents` was paid by card or bank debit and is left to them (`processorPaymentsForStaff`); `excessCents` is what
- * they must refund in Stripe beside that (`excessHeld`); `otherCurrency` when Stripe took all of that part in another
- * currency, `unanswered` when the app had asked Stripe for some of it and got no answer, `disputed` when staff must check a
- * dispute first), or undefined when it isn't such a booking. An erased student is named as nobody.
+ * collected its lost payment again: `amountCents`, of which `processorCents` was paid by card or bank debit and is left to
+ * them (`processorPaymentsForStaff`); `excessCents` is what they must refund in Stripe beside that (`excessHeld`). `parts`
+ * has the same by invoice, for each one with money left, with `disputed` when staff must check a dispute of it first.
+ * `otherCurrency` when Stripe took all of the card and bank part in another currency, `unanswered` when the app had asked
+ * Stripe for some of it and got no answer. Undefined when it isn't such a booking. An erased student is named as nobody.
  */
 export async function privateRefundOwed(tx: Transaction, bookingId: string) {
-  const [row] = await tx.select({ startsAt: privateBookings.startsAt, invoiceId: invoices.id, number: invoices.number,
+  const [row] = await tx.select({ startsAt: privateBookings.startsAt, invoiceId: invoices.id,
     firstName: members.firstName, lastName: members.lastName, erased: members.anonymizedAt, lessonType: privateLessonTypes.name })
     .from(privateBookings)
     .innerJoin(invoices, and(eq(invoices.gymId, privateBookings.gymId), eq(invoices.id, privateBookings.invoiceId)))
@@ -231,17 +232,16 @@ export async function privateRefundOwed(tx: Transaction, bookingId: string) {
   const sale = await saleInvoices(tx, row.invoiceId), ids = sale.map(invoice => invoice.id);
   const byHand = await manualHeld(tx, ids), manual = total(byHand);
   const left = await leftToStaff(tx, bookingId), held = await processorForStaff(tx, ids, Boolean(left)), processor = total(held);
-  const holders = new Set([...byHand, ...held].filter(({ amountCents }) => amountCents > 0).map(({ payment }) => payment.invoiceId));
-  const holding = sale.find(invoice => holders.has(invoice.id)) ?? sale[0]!;
-  let disputed = false, excessCents = 0;
-  for (const id of ids) {
-    const own = held.filter(({ payment }) => payment.invoiceId === id);
-    disputed ||= await disputeToCheck(tx, id, own);
-    excessCents += await excessHeld(tx, id, own);
+  const parts: OwedPart[] = [];
+  for (const { id, number } of sale) {
+    const on = <T extends Held[number]>(rows: readonly T[]) => rows.filter(({ payment }) => payment.invoiceId === id), cards = on(held);
+    const part = { invoiceId: id, number: number ?? id, manualCents: total(on(byHand)).amountCents, processorCents: total(cards).amountCents };
+    if (part.manualCents + part.processorCents > 0)
+      parts.push({ ...part, excessCents: await excessHeld(tx, id, cards), disputed: await disputeToCheck(tx, id, cards) });
   }
-  return { ...row, invoiceId: holding.id, number: holding.number,
-    student: row.erased ? null : `${row.firstName} ${row.lastName}`.trim(), processorCents: processor.amountCents, excessCents,
+  return { ...row, student: row.erased ? null : `${row.firstName} ${row.lastName}`.trim(), parts, processorCents: processor.amountCents,
+    excessCents: parts.reduce((sum, part) => sum + part.excessCents, 0),
     otherCurrency: processor.amountCents > 0 && held.every(payment => payment.stripeOnly || payment.amountCents <= 0),
-    unanswered: typeof left?.unansweredCents === 'number', disputed,
+    unanswered: typeof left?.unansweredCents === 'number',
     amountCents: manual.amountCents + processor.amountCents, currency: manual.currency ?? processor.currency };
 }

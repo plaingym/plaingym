@@ -4,6 +4,7 @@ import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { inBackground } from '../../core/background.js';
 import { clock as systemClock } from '../../core/clock.js';
 import { withDefaultLocale } from '../../core/context-locale.js';
+import { describeError } from '../../core/log.js';
 import { assertJobTransaction, jobTransactionStates, type JobTransaction } from './transaction.js';
 import { assertStoredTimezone } from './timezone.js';
 import { JobDeferred } from './deferred.js';
@@ -44,6 +45,8 @@ export interface FailedJob {
   readonly jobId: string;
   readonly idempotencyKey: string;
   readonly failedAt: Date;
+  /** The `code` of the error its last attempt threw, when it had one the queue stores (`describeError`). */
+  readonly errorCode?: string;
 }
 /** Gym-scoped recovery of exhausted jobs; producers never read or change queue rows directly. */
 export interface JobRecovery {
@@ -67,6 +70,7 @@ export interface FakeJob {
   attempt: number;
   status: 'queued' | 'running' | 'completed' | 'failed';
   acknowledgedAt?: Date;
+  errorCode?: string;
 }
 
 export class FakeJobs implements Jobs, JobRecovery {
@@ -192,7 +196,8 @@ export class FakeJobs implements Jobs, JobRecovery {
     return this.#jobs.filter((job) => job.name === name && job.options.gymId === options.gymId && job.status === 'failed'
       && (!transaction || !this.#resets.get(transaction)?.has(job.id))
       && job.options.idempotencyKey !== undefined && idempotencyKeys.includes(job.options.idempotencyKey))
-      .map((job) => ({ jobId: job.id, idempotencyKey: job.options.idempotencyKey!, failedAt: new Date(job.runAt) }));
+      .map((job) => ({ jobId: job.id, idempotencyKey: job.options.idempotencyKey!, failedAt: new Date(job.runAt),
+        ...(job.errorCode === undefined ? {} : { errorCode: job.errorCode }) }));
   }
   async retryFailed(jobId: string, options: { gymId: string; runAt: Date }, transaction?: JobTransaction): Promise<boolean> {
     if (transaction) assertJobTransaction(transaction, options.gymId);
@@ -205,6 +210,7 @@ export class FakeJobs implements Jobs, JobRecovery {
     const reset = () => {
       Object.assign(job, { status: 'queued', attempt: 0, runAt });
       delete job.acknowledgedAt;
+      delete job.errorCode;
     };
     if (transaction) {
       let resets = this.#resets.get(transaction);
@@ -267,6 +273,8 @@ export class FakeJobs implements Jobs, JobRecovery {
       // As in the real queue, a failed job's run time records when it failed.
       const final = job.attempt >= (job.options.maxAttempts ?? 3);
       job.status = final ? 'failed' : 'queued';
+      const { code } = describeError(error);
+      if (final && typeof code === 'string') job.errorCode = code;
       job.runAt = new Date(this.clock.now().getTime() + (final ? 0 : 1000 * 2 ** (job.attempt - 1)));
     }
     return true;

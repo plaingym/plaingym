@@ -214,11 +214,57 @@ describe('a cancelled lesson whose lost payment was collected again', () => {
     expect(await completed(f, row.id)).toBe(true);
   });
 
+  it.each([['the student in time', 'booker', 2, true], ['the gym', 'gym', 47, true], ['staff too late, which keeps the payment', 'staff', 47, false]] as const)(
+    'can\'t be collected again once the lesson was cancelled by %s', async (_name, by, after, returned) => {
+      const f = await cancelFixture(db), other = await cancelFixture(db);
+      const row = await f.invoiceBooking('paid'), invoiceId = row.invoiceId!, elsewhere = await other.invoiceBooking('paid');
+      await lose(f, invoiceId, 8000);
+      await lose(other, elsewhere.invoiceId!, 8000);
+      const left = async (of: CancelFixture, id: string) => (await of.payments.getInvoice(of.gymId, id)).collectAgain?.leftCents;
+      expect(await left(f, invoiceId)).toBe(8000);
+      later(f, after * 3_600_000);
+      const actor = by === 'booker' ? { kind: 'link' as const } : { kind: 'staff' as const, userId: f.staffUser.id };
+      await f.cancellation.cancel({ gymId: f.gymId }, { bookingId: row.id, by, actor });
+      expect((await f.read.booking(row.id)).cancelReturned).toBe(returned);
+      expect(await left(f, invoiceId)).toBe(returned ? 0 : 8000);
+      const collect = () => f.payments.collectAgain(f.context, invoiceId, usd(8000));
+      const refused = { code: 'conflict', details: { reason: ['lesson_cancelled'] } };
+      if (returned) {
+        await expect(collect()).rejects.toMatchObject(refused);
+        // Nor once its refund has finished.
+        await f.run(privateRefundJob, 2);
+        expect(await completed(f, row.id)).toBe(true);
+        await expect(collect()).rejects.toMatchObject(refused);
+        expect(await db.forGym(f.gymId, tx => saleInvoices(tx, invoiceId))).toHaveLength(1);
+      } else expect(await collect()).toMatchObject({ status: 'open', amountCents: 8000 });
+      // Another gym's lesson, not cancelled, still can.
+      expect(await left(other, elsewhere.invoiceId!)).toBe(8000);
+      expect(await other.payments.collectAgain(other.context, elsewhere.invoiceId!, usd(8000))).toMatchObject({ status: 'open' });
+    });
+
+  it('nor when the invoice that had collected it is lost or voided after the cancellation', async () => {
+    const { f, row, invoiceId, again } = await lostLesson();
+    await cancel(f, row.id);
+    await f.run(privateRefundJob, 2);
+    expect((await f.read.invoice(again.id)).status).toBe('void');
+    for (const id of [invoiceId, again.id]) {
+      expect((await f.payments.getInvoice(f.gymId, id)).collectAgain).toMatchObject({ leftCents: 0 });
+      await expect(f.payments.collectAgain(f.context, id, usd(8000))).rejects.toMatchObject({ details: { reason: ['lesson_cancelled'] } });
+    }
+  });
+
+  /** An invoice that collects the lost payment of a lesson already cancelled, as an older release still let staff make. */
+  async function collectCancelled(f: CancelFixture, invoiceId: string, amountCents: number) {
+    const made = await f.payments.createOneOff(f.context, { source: 'custom', householdId: f.home.id, dueOn: '2027-03-08', description: 'Collected again', ...usd(amountCents) });
+    await db.forGym(f.gymId, tx => tx.update(invoices).set({ collectsInvoiceId: invoiceId }).where(eq(invoices.id, made.id)));
+    return made;
+  }
+
   it('on an invoice made after the cancellation, before its refund ran: voided too', async () => {
     const f = await cancelFixture(db), row = await f.invoiceBooking('paid');
     await lose(f, row.invoiceId!, 8000);
     await cancel(f, row.id);
-    const again = await f.payments.collectAgain(f.context, row.invoiceId!, usd(8000));
+    const again = await collectCancelled(f, row.invoiceId!, 8000);
     await f.run(privateRefundJob, 2);
     expect((await f.read.invoice(again.id)).status).toBe('void');
     expect(await completed(f, row.id)).toBe(true);
@@ -232,7 +278,7 @@ describe('a cancelled lesson whose lost payment was collected again', () => {
     let made: { id: string } | undefined;
     vi.spyOn(f.payments, 'refund').mockImplementation(async (...args) => {
       const result = await refund(...args);
-      if (!made) { made = again; await lose(f, again.id, 3000); made = await f.payments.collectAgain(f.context, invoiceId, usd(3000)); }
+      if (!made) { made = again; await lose(f, again.id, 3000); made = await collectCancelled(f, invoiceId, 3000); }
       return result;
     });
     await expect(f.run(privateRefundJob)).rejects.toThrow('collected again on a new invoice');
@@ -275,6 +321,61 @@ describe('a cancelled lesson whose lost payment was collected again', () => {
       expect(now).toMatchObject({ count: 1, totals: [usd(8000)], invoiceCount: 2 });
       expect(now!.invoices).toMatchObject([{ invoiceId, ...usd(5000) }, { invoiceId: again.id, ...usd(3000) }]);
       expect((await owedList(f)).sort()).toEqual([invoiceId, again.id].sort());
+    });
+
+    /** Sends the lesson's one staff alert, to a reader of English and one of Portuguese, and answers each one's text and HTML. */
+    async function alertOf(f: CancelFixture) {
+      const alerts = createBillingAlerts({ scope: db.forGym, clock: f.clock, jobs: f.jobs, settings,
+        accounts: { staffLogins: async () => [{ userId: 'en', email: 'en@example.invalid' }, { userId: 'pt', email: 'pt@example.invalid' }] },
+        prepare: async () => ({ email: f.email, origin: 'https://gym.example.com', gymName: 'Test Gym' }) });
+      const queued = f.jobs.jobs.filter(job => job.name === sendAlertJob);
+      expect(queued).toHaveLength(1);
+      const payload = { ...queued[0]!.payload as object, languages: { gym: 'en', staff: { pt: 'pt-BR' } } };
+      for (let attempt = 1; attempt <= 2; attempt++)
+        await alerts.send(payload, { jobId: queued[0]!.id, gymId: f.gymId, timezone: 'UTC', attempt, clock: f.clock });
+      const sent = (to: string) => {
+        const messages = f.email.messages.filter(message => message.to === to);
+        expect(messages).toHaveLength(1);
+        return { text: messages[0]!.text.replace(/\s+/g, ' '), html: messages[0]!.html };
+      };
+      return { en: sent('en@example.invalid'), pt: sent('pt@example.invalid') };
+    }
+    const links = (html: string) => [...html.matchAll(/\/admin\/billing\/invoices\/([0-9a-f-]+)/g)].map(match => match[1]);
+
+    it('names the card invoice and the cash invoice, each with its own amount', async () => {
+      const { f, row, invoiceId, again } = await lostLesson(3000);
+      await pay(f, again, 'cash');
+      await saveStripe(f, null);
+      later(f);
+      await cancel(f, row.id);
+      const { en, pt } = await alertOf(f), { number } = await f.read.invoice(invoiceId);
+      expect(en.text).toContain(`Refund $50.00 in your Stripe Dashboard (invoice ${number}).`);
+      expect(en.text).toContain(`Another $30.00 was paid by cash, check or another way: hand it back, then record the refund on invoice ${again.number}.`);
+      expect(pt.text).toContain(`Reembolse US$ 50,00 no painel da Stripe (fatura ${number}).`);
+      expect(pt.text).toContain(`Outros US$ 30,00 foram pagos em dinheiro, cheque ou outra forma: devolva o valor e depois registre o reembolso na fatura ${again.number}.`);
+      for (const { html } of [en, pt]) expect(links(html)).toEqual([invoiceId, again.id]);
+      expect(en.text).toContain(`Open invoice ${number}`);
+      expect(pt.text).toContain(`Abrir a fatura ${again.number}`);
+    });
+
+    it('names both card invoices, each with its own amount, and the one with a dispute to check', async () => {
+      const { f, row, invoiceId, again } = await lostLesson(3000);
+      await pay(f, again, 'card');
+      const payment = await paymentOf(f, again.id);
+      await createDisputeRefundWriter({ scope: db.forGym, clock: f.clock, transitions: transitions(f) })
+        .dispute(f.gymId, payment, { id: 'dp_open', chargeId: payment.paymentIntentId!, amount: 3000, status: 'open' });
+      await saveStripe(f, null);
+      later(f);
+      await cancel(f, row.id);
+      const { en, pt } = await alertOf(f), { number } = await f.read.invoice(invoiceId);
+      expect(en.text).toContain('Refund $80.00 in your Stripe Dashboard: ');
+      expect(en.text).toContain(`$50.00 on invoice ${number} and $30.00 on invoice ${again.number}.`);
+      expect(en.text).toContain(`A card or bank payment on invoice ${again.number} is disputed.`);
+      expect(en.text).not.toContain(`A card or bank payment on invoice ${number} is disputed.`);
+      expect(pt.text).toContain('Reembolse US$ 80,00 no painel da Stripe: ');
+      expect(pt.text).toContain(`US$ 50,00 na fatura ${number} e US$ 30,00 na fatura ${again.number}.`);
+      expect(pt.text).toContain(`Um pagamento com cartão ou débito bancário da fatura ${again.number} está em contestação.`);
+      for (const { html } of [en, pt]) expect(links(html)).toEqual([invoiceId, again.id]);
     });
 
     it('asks for what Stripe took beyond the invoice that collected it again too', async () => {

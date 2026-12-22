@@ -289,6 +289,16 @@ describe('a full refund of the invoice that collected a pack\'s lost payment, wh
   });
 });
 
+it.each([['comes back', true], ['was kept', false]])('tells staff of a cancelled lesson\'s lost payment that %s', async (_name, cancelReturned) => {
+  const f = await fixture(), sold = await f.sell();
+  await payByCard(f, sold);
+  await f.factory('privateBookings', f.gymId, { memberId: f.member.id, householdId: f.home.id, lessonTypeId: f.type.id, payment: 'invoice',
+    invoiceId: sold.id, status: 'cancelled', cancelledAt: f.clock.now(), cancelledByKind: 'booker', cancelReturned });
+  await lose(f, sold);
+  const [notice] = notices(f, 'dispute_lost');
+  expect(notice!.lessonCancelled).toBe(cancelReturned || undefined);
+});
+
 it('counts the credit of a class visit undone before the dispute as left, not used', async () => {
   const f = await fixture(), sold = await bought(f, 'class'), [attendanceId] = await use(f, 'class', 2);
   await db.forGym(f.gymId, tx => returnCredit(tx, { gymId: f.gymId, memberId: f.member.id, attendanceId: attendanceId!, now: f.clock.now() }));

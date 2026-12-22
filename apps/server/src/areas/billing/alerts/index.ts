@@ -261,12 +261,12 @@ export function createBillingAlerts(options: BillingAlertsOptions) {
         await options.accounts.staffLogins(gymId, refundOwedRoles), work.languages);
       if (!groups.length) throw new Error('No staff email configured for refund alerts');
       const prepared = await options.prepare(gymId);
-      const url = new URL('/admin/billing/invoices/' + owed.invoiceId, trustedBillingOrigin(prepared.origin)).href;
-      await sendToStaff(gymId, work.kind, owed.invoiceId, { bookingId: work.bookingId }, prepared.email, groups,
+      const origin = trustedBillingOrigin(prepared.origin);
+      const parts = owed.parts.map(part => ({ ...part, url: new URL('/admin/billing/invoices/' + part.invoiceId, origin).href }));
+      await sendToStaff(gymId, work.kind, parts[0]!.invoiceId, { bookingId: work.bookingId }, prepared.email, groups,
         () => renderBillingAlert({ gymName: prepared.gymName, kind: owed.processorCents > 0 ? 'privateRefundOwedStripe' : 'privateRefundOwed',
-          timezone: gym.timezone, number: owed.number ?? owed.invoiceId, student: owed.student, lessonType: owed.lessonType, startsAt: owed.startsAt,
-          processorCents: owed.processorCents, excessCents: owed.excessCents, otherCurrency: owed.otherCurrency, unanswered: owed.unanswered, disputed: owed.disputed, manualCents: owed.amountCents - owed.processorCents, currency, url },
-        prepared.t));
+          timezone: gym.timezone, student: owed.student, lessonType: owed.lessonType, startsAt: owed.startsAt,
+          otherCurrency: owed.otherCurrency, unanswered: owed.unanswered, currency, parts }, prepared.t));
     } else {
       // A test-mode dispute (one a switch to live closed, say, while its alert was queued or retrying) is never sent.
       const invoice = await scope(gymId, tx => alertedDispute(tx, gymId, work.invoiceId, work.disputeId));

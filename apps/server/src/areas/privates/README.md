@@ -243,8 +243,10 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   invoices staff made to collect a lost payment again (`saleInvoices` of `areas/billing/sale-invoices.ts`, void ones aside)
   paid for the same lesson, so all of this covers their payments too: the job voids one still unpaid, refunds their card and
   bank-debit payments and leaves their manual ones to staff. It voids an unpaid one also when the refund was already left to
-  staff. While one can't be voided, or a bank debit is paying it, or staff made a new one during the run, the job fails
-  and tries again. So it does when a payment's refund fails, after it has refunded the others. The locks are the lesson's own invoice first, then those invoices by number (`lockSaleInvoices`). With
+  staff. While one can't be voided, or a bank debit is paying it, or a new one was made during the run, the job fails
+  and tries again. So it does when a payment's refund fails, after it has refunded the others. Staff can't make a new one
+  once the lesson is cancelled and its payment comes back (`lesson_cancelled`, `areas/billing/payments.README.md`). The
+  locks are the lesson's own invoice first, then those invoices by number (`lockSaleInvoices`). With
   Stripe disconnected (`stripeDisconnectedSince`, `areas/settings/stripe-disconnected.ts`), a card or bank-debit refund is
   left to staff the same way: the cancelling transaction sets `completed_at`, and the one audit (with
   `stripeDisconnected: true`) and alert cover those payments too. A refund queued before the disconnect is left to staff
@@ -270,7 +272,10 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   has a completed Checkout waiting for staff (`checkout_review`), which may outlast its 25 attempts, and neither can the
   refund job while an invoice that collects a lost payment again has one. So `queueReviewedVoids` queues that job again once
   the review ended, whichever way: at once when staff settle it (`settle-checkout`), else in the same hourly run. A job that
-  used up its attempts after the review ended is left alone. The booker's email then says the gym refunds the
+  used up its attempts after the review ended is left alone, unless its last attempt failed on that review
+  (`checkout_review`), or on the bank debit the review ended with (`bank_debit`), as the queue stores its error's code, and
+  none of the lesson's invoices waits for either any more. It is then queued once more; a failure for any other reason, such
+  as a refund Stripe refused, never is. The booker's email then says the gym refunds the
   payment itself (`refunded_by_gym`, or `refunded_rest_by_gym` when part was already refunded). Otherwise `kept`. The booking becomes `cancelled` with `cancelled_by_kind` and `cancel_returned`, audited
   `privates.booking.cancelled` with the outcome. `erasure: true` (a member's erasure; only `by: 'gym'` by staff, or by the system actor, which cancels nothing else) also
   cancels a `held` booking, clearing its hold, and marks the notice `memberNotice: false`, so the student gets no email.

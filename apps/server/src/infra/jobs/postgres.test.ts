@@ -17,7 +17,7 @@ import { setLogSink } from '../../core/log.js';
 import { jobsContract, infraContractGyms } from '../../core/registry-infra-contracts.js';
 import { PostgresJobs, PostgresJobStatsQuery, retentionJob, startJobsWorker, waitForGymJobs } from './postgres.js';
 import { cronOccurrences, occurrenceKey } from './cron.js';
-import { FakeJobs, JobDeferred, withJobTransaction, type JobTransaction, type Jobs, type JobOptions, type JobRecovery } from './index.js';
+import { FakeJobs, JobDeferred, withJobTransaction, type FailedJob, type JobTransaction, type Jobs, type JobOptions, type JobRecovery } from './index.js';
 
 const database = useTestDatabase();
 const factory = createFactories(database);
@@ -413,6 +413,18 @@ describe('Postgres enqueue and execution', () => {
     clock.advance(100_000); expect(await q.runNext()).toBe(false);
     expect(attempts).toEqual([1, 2, 3]);
   });
+  it.each([['the code of the error', Object.assign(new Error('Waiting'), { code: 'bank_debit' }), { errorCode: 'bank_debit' }], ['none', new Error('Plain'), {}]])(
+    'answers a failed job with %s it failed with, as the fake does', async (_name, error, expected) => {
+      for (const q of [queue(), new FakeJobs(clock)]) {
+        q.handle('coded', async () => { throw error; });
+        await q.enqueue('coded', {}, { ...options, idempotencyKey: 'coded', maxAttempts: 1 });
+        await q.runNext();
+        const [{ jobId, ...failed }] = await q.failedJobs('coded', ['coded'], options) as [FailedJob];
+        expect(failed).toEqual({ idempotencyKey: 'coded', failedAt: clock.now(), ...expected });
+        await q.retryFailed(jobId, { ...options, runAt: new Date(clock.now().getTime() + 3_600_000) });
+        expect(await q.failedJobs('coded', ['coded'], options)).toEqual([]);
+      }
+    });
   it('uses a null gym and separate handlers for install jobs, excluding them from gym stats', async () => {
     const q = queue();
     let called = false;

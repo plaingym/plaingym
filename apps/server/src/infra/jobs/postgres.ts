@@ -155,6 +155,14 @@ const nameIn = (names: Iterable<string>) => {
   const list = [...names];
   return list.length ? sql`(${jobs.name} in (${sql.join(list.map((name) => sql`${name}`), sql`, `)}))` : sql`false`;
 };
+/** The code in a job's `last_error`, which is JSON for an error its handler threw and plain words for any other failure. */
+function storedErrorCode(lastError: string | null): { errorCode?: string } {
+  if (!lastError?.startsWith('{')) return {};
+  try {
+    const { code } = JSON.parse(lastError) as { code?: unknown };
+    return typeof code === 'string' ? { errorCode: code } : {};
+  } catch { return {}; }
+}
 // Schema keys are (gym_id, idempotency_key); namespace caller keys by job name.
 const hashKey = (name: string, key: string) => createHash('sha256').update(JSON.stringify([name, key])).digest('hex');
 
@@ -700,11 +708,11 @@ export class PostgresJobs implements Jobs, JobRecovery {
     idSchema.parse(options.gymId);
     if (!idempotencyKeys.length) return [];
     const keys = new Map(idempotencyKeys.map((key) => [hashKey(name, key), key]));
-    const read = (tx: Tx) => tx.select({ id: jobs.id, key: jobs.idempotencyKey,
+    const read = (tx: Tx) => tx.select({ id: jobs.id, key: jobs.idempotencyKey, lastError: jobs.lastError,
       failedAt: sql<Date>`${this.#finishedTime}`.mapWith(jobs.runAt) }).from(jobs).where(and(eq(jobs.name, name),
       inArray(jobs.idempotencyKey, [...keys.keys()]), eq(jobs.status, 'failed')));
     const rows = await (transaction ? read(transaction.tx) : this.#database.forGym(options.gymId, read));
-    return rows.map((row) => ({ jobId: row.id, idempotencyKey: keys.get(row.key)!, failedAt: row.failedAt }));
+    return rows.map((row) => ({ jobId: row.id, idempotencyKey: keys.get(row.key)!, failedAt: row.failedAt, ...storedErrorCode(row.lastError) }));
   }
   /** Resets one failed job of the gym to pending with fresh attempts, keeping its ID and key; other jobs are left alone. */
   async retryFailed(jobId: string, options: { gymId: string; runAt: Date }, transaction?: JobTransaction): Promise<boolean> {

@@ -59,8 +59,9 @@ export type StaffNotice = TransitionNotice & ({ reason?: 'duplicate_payment' }
   /** A dispute of such a payment, which no invoice shows until staff record it: Stripe wants an answer by a date. */
   | { reason: 'checkout_disputed'; checkout: RefusedCheckout }
   /** A lost dispute took `reversedCents` of the payment back: nothing collects it again unless staff choose to. `pack`: what
-   * the payment bought, whose credits nothing takes back either, so staff review it. */
-  | { reason: 'dispute_lost'; disputeId: string; reversedCents: number; pack?: PaidPack });
+   * the payment bought, whose credits nothing takes back either, so staff review it. `lessonCancelled`: it paid for a cancelled
+   * private lesson whose payment comes back, which staff can't collect again. */
+  | { reason: 'dispute_lost'; disputeId: string; reversedCents: number; pack?: PaidPack; lessonCancelled?: true });
 export interface TransitionNotifications {
   receipt(notice: TransitionNotice, options?: { emailOnly?: boolean }): Promise<void>;
   dunning(notice: TransitionNotice & { actionRequired: boolean }): Promise<void>;
@@ -106,7 +107,7 @@ export function createTransitionNotifications(options: {
     | 'refundCanceled' | 'refundArrived' | 'refundReversed' | 'refundMissing' | 'refundFound' | 'refundFoundFailed' | 'creditsNotGranted'
     | 'privateCreditsNotGranted' | 'checkoutRefused' | 'checkoutDisputed' | 'disputeLost',
     subject: { purpose: string; id: string }, amountCents?: number, credits?: number, privateCredits?: PrivateRefundNote, checkout?: RefusedCheckout,
-    pack?: PaidPack) {
+    pack?: PaidPack, lessonCancelled = false) {
     assertNoTransaction('invoice notification');
     const { gymId, invoice } = notice;
     const staff = kind === 'duplicate' || kind === 'duplicateReleased' || kind === 'refundFailed' || kind === 'refundReversed' || kind === 'refundReleased'
@@ -186,9 +187,10 @@ export function createTransitionNotifications(options: {
             const privateNote = privateCredits && refundNote ? '\n\n' + t(!privateCredits.reinstated ? 'billing/transitions:privateCreditsReversedNote'
               : privateCredits.expired ? 'billing/transitions:privateCreditsExpiredNote' : 'billing/transitions:privateCreditsReinstatedNote',
             { credits: privateCredits.credits, count: privateCredits.credits }) : '';
-            const packNote = pack ? '\n\n' + t(pack.kind === 'class' ? 'billing/transitions:disputeLostClassPackNote' : 'billing/transitions:disputeLostPrivatePackNote',
+            // With no credits left there is nothing to review or remove, so the note only says so.
+            const packNote = pack ? '\n\n' + t(`billing/transitions:disputeLost${pack.kind === 'class' ? 'Class' : 'Private'}Pack${pack.unused ? '' : 'Used'}Note`,
               { pack: pack.name, used: pack.used, unused: pack.unused }) : '';
-            const text = t(`billing/transitions:${message}Body`, values) + creditsNote + privateNote + packNote;
+            const text = t(`billing/transitions:${lessonCancelled ? 'disputeLostLesson' : message}Body`, values) + creditsNote + privateNote + packNote;
             if (kind === 'receipt') {
               const gymName = prepared.gymName?.trim() || t('billing/transitions:receiptGymFallback');
               return { to, ...await renderReceipt({ gymName, number: values.number, amount: values.amount,
@@ -273,7 +275,7 @@ export function createTransitionNotifications(options: {
       // One per dispute, however often failed refunds bring its reversal back: the key names the invoice, not the effect.
       else if (notice.reason === 'dispute_lost')
         await deliver({ ...notice, generation: notice.invoice.id }, 'disputeLost', { purpose: 'dispute_lost', id: notice.disputeId }, notice.reversedCents,
-          undefined, undefined, undefined, notice.pack);
+          undefined, undefined, undefined, notice.pack, notice.lessonCancelled);
       else if (notice.reason === 'duplicate_released')
         await deliver(notice, 'duplicateReleased', { purpose: 'duplicate_released', id: notice.payment?.id ?? notice.invoice.id }, notice.unrefundedCents);
       else await deliver(notice, 'duplicate', { purpose: 'duplicate_payment', id: notice.payment?.id ?? notice.invoice.id });

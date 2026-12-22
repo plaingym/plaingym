@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, inArray, ne } from 'drizzle-orm';
-import { invoices, payments, refunds, type Transaction } from '@plaingym/db';
+import { invoices, payments, privateBookings, refunds, type Transaction } from '@plaingym/db';
 import { chargedAmounts, recordedCheckouts, unrefundable } from './refused-checkout.js';
 import { lockInvoice, type InvoiceRow } from './transitions/store.js';
 
@@ -25,6 +25,13 @@ export async function saleInvoices(tx: Transaction, invoiceId: string): Promise<
 /** The same, locked: the sale's own invoice always comes first, which also keeps a new one from being made meanwhile. */
 export async function lockSaleInvoices(tx: Transaction, invoiceId: string): Promise<[InvoiceRow, ...InvoiceRow[]]> {
   return [await lockInvoice(tx, invoiceId), ...await collecting(tx, [invoiceId]).for('update')];
+}
+
+/** The cancelled private lessons sold on this invoice (a sale's own, `soldInvoiceId`) whose payment comes back, so none of it is collected again. */
+export async function returnedLessons(tx: Transaction, invoiceId: string): Promise<string[]> {
+  const rows = await tx.select({ id: privateBookings.id }).from(privateBookings).where(and(eq(privateBookings.invoiceId, invoiceId),
+    eq(privateBookings.status, 'cancelled'), eq(privateBookings.cancelReturned, true)));
+  return rows.map(row => row.id);
 }
 
 /** Answers for payments of several invoices what `read` answers for those of one. */

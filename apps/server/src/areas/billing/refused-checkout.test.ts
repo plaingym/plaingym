@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
-import { classCreditEntries, households, invoiceDisputeRecords, invoicePaymentIntents, invoices, uuidv7 } from '@plaingym/db';
+import { classCreditEntries, households, invoiceDisputeRecords, invoicePaymentIntents, invoices, paymentMethods, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { staffRoles, type StaffRole } from '@plaingym/shared';
 import { createApp } from '../../app.js';
@@ -167,6 +167,55 @@ describe('a completed Checkout whose payment does not match its invoice', () => 
       await s.settle('record');
       expect(await cards()).toHaveLength(saved ? 2 : 1);
     });
+  describe('recorded, makes the card it collected the default only when the household has none it can charge', () => {
+    /** A mismatched Checkout that saved pm_3155, newer than any other card. `defaults` answers the default card's Stripe ID. */
+    async function saving() {
+      const s = await stuck('amount');
+      Object.assign(s.intent, { setup_future_usage: 'off_session', payment_method: 'pm_3155' });
+      const methods = async () => (await s.f.read()).methods, defaults = async () => (await methods()).filter(row => row.isDefault).map(row => row.processorId);
+      const record = async () => {
+        await s.settle('record'); await s.f.drain();
+        expect((await methods()).map(row => row.processorId)).toContain('pm_3155');
+      };
+      const update = (values: Partial<typeof paymentMethods.$inferInsert>) => db.forGym(s.f.gymId, tx =>
+        tx.update(paymentMethods).set(values).where(eq(paymentMethods.processorId, 'pm_4242')));
+      // Known to be older than the Checkout's card, as a card the app collected itself is.
+      await update({ processorCreatedAt: new Date('2020-01-01T00:00:00Z') });
+      return { ...s, defaults, record, update };
+    }
+
+    it.each(['before', 'after'] as const)('not over an older card chosen %s the Checkout was reported', async when => {
+      const s = await saving();
+      const choose = () => s.f.setCard('pm_older');
+      if (when === 'before') await choose();
+      await s.report();
+      if (when === 'after') await choose();
+      await db.forGym(s.f.gymId, tx => tx.update(paymentMethods).set({ processorCreatedAt: new Date('2019-01-01T00:00:00Z') })
+        .where(eq(paymentMethods.processorId, 'pm_older')));
+      await s.record();
+      expect(await s.defaults()).toEqual(['pm_older']);
+    });
+
+    it.each<[string, (s: Awaited<ReturnType<typeof saving>>) => Promise<unknown>]>([
+      ['its only card was removed', s => s.update({ isDefault: false, revokedAt: s.f.clock.now() })],
+      ['its default card has expired', s => s.update({ expiryMonth: 1, expiryYear: 2020 })],
+      ['its default is a bank account of another currency', s => s.update({ type: 'acss_debit', brand: null, expiryMonth: null, expiryYear: null, bankName: 'Bank' })],
+    ])('so when %s', async (_name, change) => {
+      const s = await saving();
+      await s.report();
+      await change(s);
+      await s.record();
+      expect(await s.defaults()).toEqual(['pm_3155']);
+    });
+
+    it('while a matching Checkout still makes the card it collected the default', async () => {
+      const s = await stuck('none');
+      Object.assign(s.intent, { setup_future_usage: 'off_session', payment_method: 'pm_3155' });
+      await db.forGym(s.f.gymId, tx => tx.update(paymentMethods).set({ processorCreatedAt: new Date('2020-01-01T00:00:00Z') }));
+      await s.report();
+      expect((await s.f.read()).methods.filter(row => row.isDefault).map(row => row.processorId)).toEqual(['pm_3155']);
+    });
+  });
   it('is recorded although its card can’t be read, and saves none when staff let go of it', async () => {
     const s = await stuck('amount'), t = await stuck('amount');
     for (const { intent } of [s, t]) Object.assign(intent, { setup_future_usage: 'off_session', payment_method: 'pm_3155' });

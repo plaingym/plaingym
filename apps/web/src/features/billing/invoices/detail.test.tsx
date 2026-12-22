@@ -610,6 +610,7 @@ it('links an invoice that collects reversed money again to the one it was revers
 it.each([
   ['nothing_to_collect', 'Nothing is left to collect again for this invoice.'],
   ['collect_again_changed', 'The amount left to collect has changed, so no invoice was made.'],
+  ['lesson_cancelled', 'This private lesson was cancelled and its payment comes back, so nothing is collected again.'],
 ])('keeps the form open and says why collecting again was refused: %s', async (reason, expected) => {
   startReversed(true, () => Response.json({ error: { code: 'conflict', message: 'Refused', details: { reason: [reason] } } }, { status: 409 }));
   fireEvent.click(await screen.findByRole('button', { name: 'Collect again' }));

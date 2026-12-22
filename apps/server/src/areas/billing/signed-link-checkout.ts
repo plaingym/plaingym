@@ -19,12 +19,11 @@ import { stripeSwitchSnapshot, stripeWriteCurrent } from './stripe-writes.js';
 import { createCardHandlers } from './webhooks/handlers/methods.js';
 import { completeCampaignIn } from '../links/campaigns.model.js';
 import { checkoutInProgress } from '../links/in-progress.js';
-import { defaultRefusal } from './payments.mutations.js';
+import { stillChargeable } from './payments.mutations.js';
 import { householdLocaleIn } from './recipient-locale.js';
 import { checkoutReviewReason, openCheckoutReview, refusedSession, reviewState } from './refused-checkout.js';
 import { createInvoiceTransitions } from './transitions/index.js';
 import type { CheckoutReviewTransitions } from './transitions/refused-checkout.js';
-import { localDate } from '@plaingym/shared/time';
 
 const t = createContextTranslator();
 type BankDebitType = NonNullable<CheckoutRequest['bankDebit']>['type'];
@@ -38,21 +37,11 @@ async function describedDebit(tx: Transaction, gymId: string, householdId: strin
   if (type !== 'acss_debit') return type && { type };
   return { type, intervalDescription: withLocale(await householdLocaleIn(tx, gymId, householdId), () => t('billing/payments:padInterval')) };
 }
-/**
- * The household's default payment method, share-locked, when it can still be charged: a card not expired in the gym's
- * time zone (or with no expiry on record), or a bank debit of the gym currency's kind (a Canadian PAD only with a mandate).
- */
+/** The household's default payment method, share-locked, when it can still be charged (`stillChargeable`). */
 async function usableDefaultMethod(tx: Transaction, gymId: string, householdId: string, now: Date) {
   const [method] = await tx.select().from(paymentMethods).where(and(eq(paymentMethods.gymId, gymId),
     eq(paymentMethods.householdId, householdId), eq(paymentMethods.isDefault, true), isNull(paymentMethods.revokedAt))).for('share');
-  if (!method) return null;
-  const gym = await readGymSettings(tx, gymId);
-  if (method.type === 'card') {
-    if (method.expiryYear === null || method.expiryMonth === null) return method;
-    const expiry = `${String(method.expiryYear).padStart(4, '0')}-${String(method.expiryMonth).padStart(2, '0')}`;
-    return expiry >= localDate(now, gym.timezone).slice(0, 7) ? method : null;
-  }
-  return defaultRefusal(method, gym.currency) === null ? method : null;
+  return method && stillChargeable(method, await readGymSettings(tx, gymId), now) ? method : null;
 }
 function missing(): never { throw new AppError('not_found', 'Signed link or resource not found'); }
 function unavailable(): never { throw new AppError('unavailable', 'Checkout is not available'); }

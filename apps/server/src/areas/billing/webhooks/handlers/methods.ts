@@ -5,7 +5,7 @@ import type { Clock } from '@plaingym/shared';
 import { logInfo, logWarn } from '../../../../core/log.js';
 import type { PaymentMethod, Payments } from '../../../../infra/payments/index.js';
 import { holdGymSettings, readGymSettings } from '../../../settings/settings.js';
-import { defaultRefusal } from '../../payments.mutations.js';
+import { defaultRefusal, stillChargeable } from '../../payments.mutations.js';
 import { audit } from '../../transitions/store.js';
 
 /** Row locks serialize card changes per household; never re-enable a staff-revoked method. */
@@ -34,13 +34,13 @@ export function createCardHandlers(options: { scope: typeof forGym; clock: Clock
     return rows.some(({ after }) => (after as { householdId?: unknown } | null)?.householdId === householdId);
   }
   async function save(gymId: string, method: PaymentMethod, collect = false, mandateId?: string,
-    eventId?: string): Promise<{ setupId: string } | undefined> {
+    eventId?: string, keepDefault = false): Promise<{ setupId: string } | undefined> {
     if (!Number.isFinite(method.createdAt.getTime())) throw new Error('Payment method creation time is unresolved');
     return scope(gymId, async tx => {
       // Lock order: gym settings (key share), then household, as staff default changes and the Stripe key switch take
       // the gym before households. The held currency decides whether a collected method may become default.
       await holdGymSettings(tx, gymId);
-      const { currency } = await readGymSettings(tx, gymId);
+      const gym = await readGymSettings(tx, gymId), { currency } = gym;
       const household = (await tx.select().from(households).where(eq(households.stripeCustomerId, method.customerId)).for('update'))[0];
       if (!household) {
         // A collection must find its household, so it fails for retry. An update for a customer no household is
@@ -86,7 +86,9 @@ export function createCardHandlers(options: { scope: typeof forGym; clock: Clock
       const chargeable = defaultRefusal({ type: method.type, mandateId: mandateId ?? existing?.mandateId ?? null }, currency) === null;
       // A chargeable collection replaces a default the currency can't charge, whatever their processor times.
       const currentRefused = !!current && defaultRefusal({ type: current.type, mandateId: current.mandateId }, currency) !== null;
-      const newer = collect && !chosenSinceSkip && chargeable && (!current || currentRefused || current.processorCreatedAt === null
+      // `keepDefault`: nothing stores when the default was chosen, so one that can still be charged stays, however old it is.
+      const kept = keepDefault && !!current && stillChargeable(current, gym, clock.now());
+      const newer = collect && !chosenSinceSkip && !kept && chargeable && (!current || keepDefault || currentRefused || current.processorCreatedAt === null
         || current.processorCreatedAt < method.createdAt
         || (current.processorCreatedAt.getTime() === method.createdAt.getTime() && current.processorId < method.id));
       const rowId = existing?.id ?? uuidv7();
@@ -109,7 +111,10 @@ export function createCardHandlers(options: { scope: typeof forGym; clock: Clock
       return collected;
     });
   }
-  async function collect(gymId: string, provider: Payments, customerId: string, methodId: string, mandateId?: string, setupId?: string) {
+  /** Saves a method the payer just gave, as the default when it is the newest. With `keepDefault` (one given long ago, which staff
+   * settle only now) it becomes the default only when the household has none it can charge. */
+  async function collect(gymId: string, provider: Payments, customerId: string, methodId: string, mandateId?: string, setupId?: string,
+    { keepDefault = false }: { keepDefault?: boolean } = {}) {
     const found = await provider.readPaymentObject({ kind: 'payment_method', id: methodId });
     if (found.status === 'unknown' && found.incompleteBankMethod?.customerId === customerId) {
       logWarn('billing.payment_method.incomplete_bank', { gymId, paymentMethodId: methodId });
@@ -132,12 +137,12 @@ export function createCardHandlers(options: { scope: typeof forGym; clock: Clock
       // An update may have arrived before the skip was committed.
       const refreshed = await provider.readPaymentObject({ kind: 'payment_method', id: methodId });
       if (refreshed.status === 'found' && refreshed.value.kind === 'payment_method' && refreshed.value.object.customerId === customerId)
-        await save(gymId, refreshed.value.object, true, mandateId);
+        await save(gymId, refreshed.value.object, true, mandateId, undefined, keepDefault);
       return;
     }
     if (found.status !== 'found' || found.value.kind !== 'payment_method' || found.value.object.customerId !== customerId)
       throw new Error('Collected payment method is unresolved');
-    await save(gymId, found.value.object, true, mandateId);
+    await save(gymId, found.value.object, true, mandateId, undefined, keepDefault);
   }
   async function setup(gymId: string, provider: Payments, id: string) {
     const found = await provider.readPaymentObject({ kind: 'setup', id });

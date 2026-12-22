@@ -96,6 +96,32 @@ describe('staff transition notices', () => {
       expect(f.sent()).toHaveLength(4);
       for (const message of f.sent().slice(2)) expect(message.text).not.toMatch(/credit|crédito/i);
     });
+  it.each([['class', 'The payment was for the class pack "Ten classes". Credits used: 10. No credits are left.',
+    'O pagamento era do pacote de aulas "Ten classes". Créditos usados: 10. Não resta nenhum crédito.'],
+  ['private', 'The payment was for the private lesson pack "Ten classes". Lesson credits used: 10. No lesson credits are left.',
+    'O pagamento era do pacote de aulas particulares "Ten classes". Créditos de aula usados: 10. Não resta nenhum crédito de aula.']] as const)(
+    'says of a %s pack with no credits left only that, not how to remove them', async (kind, en, pt) => {
+      const f = await fixture(english);
+      await f.owner('en@example.invalid', 'en');
+      await f.owner('pt@example.invalid', 'pt-BR');
+      await f.notifications.staffNotice({ ...f.notice(), reason: 'dispute_lost', disputeId: 'dp_language', reversedCents: 10000,
+        pack: { kind, name: 'Ten classes', used: 10, unused: 0 } });
+      const text = Object.fromEntries(f.sent().map(message => [message.to, message.text.trim()]));
+      expect(text['en@example.invalid']!.endsWith(en)).toBe(true);
+      expect(text['pt@example.invalid']!.endsWith(pt)).toBe(true);
+    });
+  it('says of a cancelled lesson whose payment comes back that nothing is collected again', async () => {
+    const f = await fixture(english);
+    await f.owner('en@example.invalid', 'en');
+    await f.owner('pt@example.invalid', 'pt-BR');
+    await f.notifications.staffNotice({ ...f.notice(), reason: 'dispute_lost', disputeId: 'dp_language', reversedCents: 10000, lessonCancelled: true });
+    const text = Object.fromEntries(f.sent().map(message => [message.to, message.text]));
+    expect(text['en@example.invalid']).toContain('took back $100.00 of the payment for invoice 7.');
+    expect(text['en@example.invalid']).toContain('The payment was for a private lesson that was cancelled and whose payment comes back, so there is nothing to collect again.');
+    expect(text['en@example.invalid']).not.toContain('choose Collect again');
+    expect(text['pt@example.invalid']).toContain('O pagamento era de uma aula particular que foi cancelada e cujo pagamento é devolvido, então não há nada para cobrar de novo.');
+    expect(text['pt@example.invalid']).not.toContain('escolher Cobrar de novo');
+  });
   it('retries only the reader whose message was refused, in their language', async () => {
     const f = await fixture(english);
     await f.owner('a-pt@example.invalid', 'pt-BR');
