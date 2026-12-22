@@ -22,6 +22,7 @@ import { createGymSettingsAccessor } from '../../../settings/settings.js';
 import { createWebhookHealthQuery, createWebhookInbox, type WebhookHandler } from '../inbox.js';
 import { createWebhookInboxRoutes } from '../inbox.routes.js';
 import { createWebhookInboxJobs } from '../inbox.jobs.js';
+import { recordedByHandReference } from '../../paid-by-hand.js';
 import { createTransitionJobs } from '../../transitions/transitions.jobs.js';
 import { revokeBankMethod } from '../../transitions/bank.js';
 import { checkoutReviewAction } from '../../runner/reconciliation.js';
@@ -1228,9 +1229,27 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     refund(f, 're_dashboard', 2500, 'pending'); await f.run('refund.updated', { kind: 'refund', id: 're_dashboard' });
     expect((await f.read()).refunds[0]!.status).toBe('succeeded');
   });
-  it('adopts a duplicate-payment refund reservation without reducing the accepted payment', async () => {
-    const f = await fixture(); await f.composed.transitions.manualPayment({ gymId: f.gymId, actor: { kind: 'system' } },
+  /** Staff record the invoice as paid in cash, this long after (or, when negative, before) the payer's card payment. */
+  async function paidInCash(f: Fixture, afterSeconds: number) {
+    f.transport.objects.get('ch_2')!.created = Math.floor(f.clock.now().getTime() / 1000) - afterSeconds;
+    await f.composed.transitions.manualPayment({ gymId: f.gymId, actor: { kind: 'system' } },
       { invoiceId: f.invoice.id, paymentId: uuidv7(), method: 'cash', amountCents: 10000, currency: 'USD', paidAt: f.clock.now().toISOString() });
+  }
+  it('leaves a payment made before staff recorded the invoice by hand to them, whichever event reports it first', async () => {
+    for (const type of ['payment_intent.succeeded', 'charge.refunded', 'refund.created']) {
+      const f = await fixture(); await paidInCash(f, 30);
+      refund(f);
+      await f.run(type, type === 'refund.created' ? { kind: 'refund', id: 're_dashboard' } : undefined);
+      await f.run('payment_intent.succeeded'); await f.drain();
+      const rows = await f.read();
+      expect(rows.payments.map(({ method, accepted, reference }) => ({ method, accepted, reference })))
+        .toEqual(expect.arrayContaining([{ method: 'cash', accepted: true, reference: null }, { method: 'card', accepted: false, reference: recordedByHandReference }]));
+      expect(rows.refunds.map(row => row.processorId)).toEqual(type === 'payment_intent.succeeded' ? [] : ['re_dashboard']);
+      expect(rows.invoice.status).toBe('paid');
+    }
+  });
+  it('adopts a duplicate-payment refund reservation without reducing the accepted payment', async () => {
+    const f = await fixture(); await paidInCash(f, -30);
     await f.run('payment_intent.succeeded');
     const [reservation] = (await f.read()).refunds;
     refund(f, 're_worker', 10000, 'succeeded', { reservation_id: reservation!.id });
@@ -1239,8 +1258,7 @@ describe('billing webhook handlers with PostgreSQL and Stripe adapter fixtures',
     expect((await f.read()).invoice.status).toBe('paid');
   });
   it('releases a duplicate-payment reservation that a dashboard refund of the whole payment leaves no room for', async () => {
-    const f = await fixture(); await f.composed.transitions.manualPayment({ gymId: f.gymId, actor: { kind: 'system' } },
-      { invoiceId: f.invoice.id, paymentId: uuidv7(), method: 'cash', amountCents: 10000, currency: 'USD', paidAt: f.clock.now().toISOString() });
+    const f = await fixture(); await paidInCash(f, -30);
     await f.run('payment_intent.succeeded');
     const [reservation] = (await f.read()).refunds;
     refund(f, 're_dashboard', 10000);

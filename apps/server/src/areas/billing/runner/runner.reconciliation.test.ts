@@ -9,7 +9,9 @@ import type { FakePayments } from '../../../infra/payments/index.js';
 import { createChargeRunner } from './index.js';
 import { createRunnerJobs } from './runner.jobs.js';
 import { createRestoreCheckLease } from '../../health/restore.billing-lease.js';
+import { recordedByHandReference } from '../paid-by-hand.js';
 import { createPaymentService } from '../payments.js';
+import { readEffects } from '../transitions/effects.test-helper.js';
 import { useRunnerFixture, gate, type Fixture } from './runner.fixture.test-helper.js';
 import { stripeAuditFactory } from '../stripe-state.test-helper.js';
 import { stripeTestClearedAction } from '../stripe-writes.js';
@@ -33,9 +35,8 @@ describe('bank debit reconciliation', () => {
 
   it('1. records exactly one bank payment for a Checkout debit that settled without a webhook', async () => {
     const f = await fixture({ currency: 'USD' }), bill = await invoice(f);
-    const paymentIntentId = await processingCheckout(f, bill);
+    const paymentIntentId = await processingCheckout(f, bill), paidAt = f.clock.now();
     f.clock.advance(4 * day);
-    const paidAt = f.clock.now();
     f.provider.settleCharge(paymentIntentId, 'succeeded');
     f.clock.advance(7 * day);
     const find = vi.spyOn(f.provider, 'findCharge');
@@ -178,7 +179,8 @@ describe('bank debit reconciliation', () => {
     await expect(job.handler({}, f.context)).rejects.toThrow('Checkout bank debits remain unresolved');
   });
 
-  async function startLateCheckout() {
+  /** A Checkout debit the payer starts just before or just after staff record the invoice as paid in cash. */
+  async function startLateCheckout(started: 'before' | 'after' = 'after') {
     const f = await fixture({ currency: 'USD' }), bill = await invoice(f);
     const session = await f.provider.createCheckout({ mode: 'payment', customerId: 'cus_test', invoiceId: bill.id,
       amount: bill.amountCents, currency: 'usd', bankDebit: { type: 'us_bank_account' },
@@ -189,8 +191,13 @@ describe('bank debit reconciliation', () => {
       transitions: { ...f.transitions, async manualPayment(context, request) {
         // Checkout saves its session and completes after the staff service's last locked check.
         await db.forGym(f.gymId, tx => tx.update(invoices).set({ checkoutSessionId: session.id }).where(eq(invoices.id, bill.id)));
-        paymentIntentId = f.provider.completeCheckout(session.id, { method: 'us_bank_account' }).chargeId!;
-        return f.transitions.manualPayment(context, request);
+        const complete = () => { paymentIntentId = f.provider.completeCheckout(session.id, { method: 'us_bank_account' }).chargeId!; };
+        if (started === 'before') complete();
+        f.clock.advance(1000);
+        const recorded = await f.transitions.manualPayment(context, request);
+        f.clock.advance(1000);
+        if (started === 'after') complete();
+        return recorded;
       } },
     });
     const cash = await staff.manualPayment(actor(f), bill.id, { method: 'cash', amountCents: bill.amountCents,
@@ -203,7 +210,57 @@ describe('bank debit reconciliation', () => {
     return { f, bill, cash, paymentIntentId };
   }
 
-  it('recovers and refunds a Checkout debit that starts processing after cash won the invoice', async () => {
+  it('leaves a Checkout debit started before staff recorded cash to them, though it settles days later', async () => {
+    const { f, cash, paymentIntentId } = await startLateCheckout('before');
+    f.clock.advance(9 * day);
+    f.provider.settleCharge(paymentIntentId, 'succeeded');
+    f.clock.advance(2 * day);
+    expect(await f.runner.reconcile(f.gymId)).toEqual({ inspected: 1, issues: [] });
+    expect(await f.runner.reconcile(f.gymId)).toEqual({ inspected: 0, issues: [] });
+    await expectLeftToStaff(f, cash.id, paymentIntentId);
+  });
+
+  it.each(['the charge runner', 'its reconciliation'])('leaves a card payment staff recorded in cash before %s could record it to them', async route => {
+    const f = await fixture(), bill = await invoice(f), cashId = uuidv7();
+    const recordCash = async () => {
+      f.clock.advance(1000);
+      await f.transitions.manualPayment(actor(f), { invoiceId: bill.id, paymentId: cashId, amountCents: bill.amountCents,
+        currency: bill.currency, paidAt: f.clock.now().toISOString(), method: 'cash' });
+    };
+    if (route === 'the charge runner') {
+      const confirm = f.provider.confirmCharge.bind(f.provider);
+      vi.spyOn(f.provider, 'confirmCharge').mockImplementationOnce(async (id, options) => {
+        const outcome = await confirm(id, options);
+        await recordCash();
+        return outcome;
+      });
+      await f.runner.charge(f.gymId, bill.id);
+    } else {
+      f.provider.loseNextResponse('confirmCharge');
+      await expect(f.runner.charge(f.gymId, bill.id)).rejects.toThrow('Provider response lost');
+      expect((await f.read()).attempts).toMatchObject([{ status: 'pending' }]);
+      await recordCash();
+      f.clock.advance(3600_000);
+      expect(await f.runner.reconcile(f.gymId)).toEqual({ inspected: 1, issues: [] });
+    }
+    const [attempt] = (await f.read()).attempts;
+    expect(attempt).toMatchObject({ status: 'succeeded' });
+    await expectLeftToStaff(f, cashId, attempt!.paymentIntentId!);
+  });
+
+  /** The Stripe payment is recorded beside the cash, with no refund, and staff are told once. */
+  async function expectLeftToStaff(f: Fixture, cashId: string, paymentIntentId: string) {
+    const rows = await f.read();
+    expect(rows.invoices[0]?.status).toBe('paid');
+    expect(rows.payments).toHaveLength(2);
+    expect(rows.payments.find(payment => payment.id === cashId)).toMatchObject({ method: 'cash', accepted: true });
+    expect(rows.payments.find(payment => payment.paymentIntentId === paymentIntentId)).toMatchObject({ accepted: false, reference: recordedByHandReference });
+    expect(rows.refunds).toEqual([]);
+    expect(await readEffects(db.forGym, f.gymId, { kind: 'refund_duplicate' })).toEqual([]);
+    expect(await readEffects(db.forGym, f.gymId, { notice: 'paid_by_hand' })).toHaveLength(1);
+  }
+
+  it('recovers and refunds a Checkout debit started after cash won the invoice', async () => {
     const { f, bill, cash, paymentIntentId } = await startLateCheckout();
     const find = vi.spyOn(f.provider, 'findCharge');
     f.clock.advance(9 * day);

@@ -122,8 +122,8 @@ Email, Stripe and backups stay changeable after setup through
 `areas/settings/integrations.ts`, which shares these steps' parts rather than
 copying them: `sendSmtpTest` and `storedSmtpFromRequest` (`settings/smtp.ts`),
 `createStripeConnection` (the key probe and webhook endpoint lifecycle, in
-`stripe-step.ts`), `stripe-step.missed.ts` (what a repaired endpoint missed, kept in the
-stored Stripe settings; `billing/webhooks/inbox.md`, Missed events), and `backup-key.ts`
+`stripe-step.ts`), `stripe-step.missed.ts` (what a repaired endpoint or a disconnected gym
+missed, kept in the stored Stripe settings; `billing/webhooks/inbox.md`, Missed events), and `backup-key.ts`
 (key pair, key check, stored destination, blob key).
 
 Restore runs through `RestoreService`, outside the HTTP activity lease. The small

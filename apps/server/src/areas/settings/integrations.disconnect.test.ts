@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { and, asc, desc, eq, inArray, isNull } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Fixtures store received Stripe events and read whether they were finished.
-import { auditEvents, expiredCheckoutSessions, gymStripeStates, gyms, households, householdStripeCustomers, invoices, memberships, paymentAttempts, paymentMethods, payments, stripeDisconnects, stripeEvents, uuidv7, type Transaction } from '@plaingym/db';
+import { auditEvents, billingTransitionEffects, expiredCheckoutSessions, gymStripeStates, gyms, households, householdStripeCustomers, invoices, memberships, paymentAttempts, paymentMethods, payments, refunds, stripeDisconnects, stripeEvents, uuidv7, type Transaction } from '@plaingym/db';
 // eslint-disable-next-line no-restricted-imports, database/system-tables -- Removing audit rows needs the maintenance role on the disposable database.
 import { openConnection } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -16,6 +16,7 @@ import { errorHandler } from '../../core/errors.js';
 import type { RequestEnvironment } from '../../core/context.js';
 import { TestClock } from '../../core/clock.js';
 import { setLogSink } from '../../core/log.js';
+import { encryptSecret } from '../../core/secrets.js';
 import { authConfig } from '../../infra/auth/config.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
 import type { Payments } from '../../infra/payments/index.js';
@@ -23,6 +24,7 @@ import { StripeFixtures } from '../../infra/payments/stripe-fixtures.js';
 import { StripePayments } from '../../infra/payments/stripe.js';
 import { stripeProvisioner } from '../../infra/payments/setup.js';
 import { authorize } from '../staff/auth.permissions.js';
+import { recordedByHandReference } from '../billing/paid-by-hand.js';
 import { createPaymentJobs } from '../billing/payments.jobs.js';
 import { detachJob } from '../billing/payments.mutations.js';
 import { createPaymentService } from '../billing/payments.js';
@@ -755,7 +757,8 @@ describe('a Checkout payment whose event used up its retries without a working k
     const { inbox, queue } = inboxFor(storedKey);
     configureWebhookInboxJobs(inbox);
     const id = 'evt_paid_' + uuidv7(), type = 'checkout.session.completed';
-    const event = await factory('stripeEvents', f.gymId, { eventId: id, type, payload: { id, type, gymId: f.gymId, objectId: session.id, objectKind: 'checkout', livemode: true } });
+    const event = await factory('stripeEvents', f.gymId, { eventId: id, type, receivedAt: clock.now(),
+      payload: { id, type, gymId: f.gymId, objectId: session.id, objectKind: 'checkout', livemode: true } });
     await queue.enqueue(webhookDispatchJob, { eventId: id }, { gymId: f.gymId, timezone: 'UTC', idempotencyKey: event.id, maxAttempts: 10 });
     f.stripe.before = dead;
     const run = async () => { for (let runs = 0; runs < 12; runs++) { while (await queue.runNext()); clock.advance(600_000); } };
@@ -770,7 +773,7 @@ describe('a Checkout payment whose event used up its retries without a working k
       invoice: (await tx.select().from(invoices).where(eq(invoices.id, bill.id)))[0]!.status,
       payments: (await tx.select().from(payments).where(eq(payments.invoiceId, bill.id))).length }));
     const requeues = () => queue.jobs.filter(job => job.name === webhookRequeueJob).length;
-    return { ...f, event, queue, run, useUp, read, requeues };
+    return { ...f, bill, event, queue, run, useUp, read, requeues };
   }
   const lost = { processed: false, invoice: 'open', payments: 0 }, recorded = { processed: true, invoice: 'paid', payments: 1 };
 
@@ -795,6 +798,20 @@ describe('a Checkout payment whose event used up its retries without a working k
     expect((await f.saveKey(newKey)).status).toBe(200);
     await f.run();
     expect({ ...await f.read(), requeues: f.requeues() }).toEqual({ ...recorded, requeues: 1 });
+  });
+
+  it('is recorded without a refund when staff recorded the invoice by hand while Stripe was disconnected', async () => {
+    const f = await paidUnrecorded();
+    expect((await f.disconnect({ leavePagesOpen: true })).status).toBe(200);
+    await f.useUp();
+    await createInvoiceTransitions({ scope: database.forGym, clock }).manualPayment({ gymId: f.gymId, actor: { kind: 'user', userId: f.owner } }, {
+      invoiceId: f.bill.id, paymentId: uuidv7(), method: 'other', amountCents: f.bill.amountCents, currency: 'USD', paidAt: clock.now().toISOString() });
+    f.stripe.before = undefined;
+    expect((await f.saveKey()).status).toBe(200);
+    await f.run();
+    expect(await f.read()).toEqual({ ...recorded, payments: 2 });
+    expect(await database.forGym(f.gymId, tx => tx.select().from(payments).where(eq(payments.accepted, false)))).toMatchObject([{ reference: recordedByHandReference }]);
+    expect(await database.forGym(f.gymId, tx => tx.select().from(refunds))).toEqual([]);
   });
 
   it('is recorded once after the same account’s key is saved in the setup wizard', async () => {
@@ -898,6 +915,304 @@ it('reads back what a disabled endpoint missed once the key is saved again, and 
   expect((await database.forGym(f.gymId, tx => tx.select().from(invoices).where(eq(invoices.id, bill.id))))[0]).toMatchObject({ status: 'paid' });
   expect(await database.forGym(f.gymId, tx => tx.select().from(payments))).toHaveLength(1);
   expect((await f.config())!.missed).toMatchObject({ id: noted.id, doneAt: clock.now().toISOString(), stored: 1 });
+});
+
+describe('what Stripe sent while a gym was disconnected', () => {
+  const day = 24 * 3600_000, ago = (days: number) => new Date(clock.now().getTime() - days * day);
+  /** A gym whose one card payment is recorded, its inbox and queue, and the refunds the account has reported. */
+  async function paidGym(mode: 'test' | 'live' = 'test') {
+    const f = await connected(mode), bill = await f.invoice({ status: 'paid' });
+    const { inbox, queue } = inboxFor(Object.assign((gymId: string) => storedKey(gymId), { missedEvents: createMissedEvents({ key, scope: database.forGym, clock }) }));
+    configureWebhookInboxJobs(inbox);
+    const intent = 'pi_' + bill.id.replaceAll('-', ''), charge = 'ch_' + bill.id.replaceAll('-', '');
+    const objects = (stripe: Account) => {
+      stripe.objects.set(intent, { id: intent, object: 'payment_intent', amount: bill.amountCents, currency: 'usd', customer: f.customer.id, payment_method: 'pm_4242',
+        status: 'succeeded', latest_charge: charge, metadata: { gym_id: f.gymId, invoice_id: bill.id } });
+      stripe.objects.set(charge, { id: charge, object: 'charge', payment_intent: intent, metadata: {}, created: stripe.now });
+    };
+    objects(f.stripe);
+    await factory('payments', f.gymId, { invoiceId: bill.id, method: 'card', paymentIntentId: intent, chargeId: charge, amountCents: bill.amountCents, currency: bill.currency });
+    /** Stripe reports a refund made `days` ago, delivering nothing. */
+    const refund = (id: string, days: number, stripe = f.stripe) => {
+      stripe.objects.set(id, { id, object: 'refund', charge, amount: 100, currency: 'usd', status: 'succeeded', metadata: {}, created: stripe.now });
+      // As at Stripe, no two accounts' events share an ID.
+      return stripe.send('refund.created', id, ago(days), { id: 'evt_' + uuidv7().replaceAll('-', ''), livemode: mode === 'live' });
+    };
+    const delivered = (days: number) => factory('stripeEvents', f.gymId, { type: 'payment_intent.succeeded', receivedAt: ago(days), processedAt: ago(days), payload: {} });
+    const refunded = async () => (await database.forGym(f.gymId, tx => tx.select({ id: refunds.processorId }).from(refunds))).map(item => item.id).sort();
+    const drain = async () => { while (await queue.runNext()); };
+    const reads = () => queue.jobs.filter(job => job.name === webhookReadBackJob);
+    const kept = async () => (await database.forGym(f.gymId, tx => tx.select().from(stripeDisconnects).orderBy(asc(stripeDisconnects.id))))[0]!;
+    return { ...f, queue, intent, objects, refund, delivered, refunded, drain, reads, kept };
+  }
+
+  it.each(['test', 'live'] as const)('is read back once the same account is connected again (%s)', async mode => {
+    const other = await paidGym(mode), f = await paidGym(mode), received = await f.delivered(3);
+    f.refund('re_away', 1);
+    other.refund('re_other', 1);
+    expect((await f.disconnect()).status).toBe(200);
+    expect(await f.kept()).toMatchObject({ accountReference: '/v1/payment_intents/' + f.intent, mode, lastEventAt: received.receivedAt, unreadSince: null });
+    expect(f.reads()).toEqual([]);
+    expect((await f.saveKey()).status).toBe(200);
+    expect((await f.config())!.missed).toMatchObject({ from: received.receivedAt.toISOString(), at: clock.now().toISOString() });
+    // Only this gym's read, and nothing recorded before it runs.
+    expect(f.reads()).toMatchObject([{ options: { gymId: f.gymId } }]);
+    expect(await f.refunded()).toEqual([]);
+    await f.drain();
+    expect(await f.refunded()).toEqual(['re_away']);
+    expect(await other.refunded()).toEqual([]);
+    expect(await other.config()).not.toHaveProperty('missed');
+    // Saving the key again reads nothing more.
+    expect((await f.saveKey()).status).toBe(200);
+    await f.drain();
+    expect(await f.refunded()).toEqual(['re_away']);
+    expect((await f.config())!.missed).toMatchObject({ stored: 1 });
+  });
+
+  it('is read back too after a disconnect with settings that couldn\'t be read', async () => {
+    const f = await paidGym(), received = await f.delivered(3);
+    f.refund('re_away', 1);
+    await database.forGym(f.gymId, tx => tx.update(gyms).set({ stripeConfig: 'unreadable' }).where(eq(gyms.id, f.gymId)));
+    expect((await f.disconnect({ leavePagesOpen: true })).status).toBe(200);
+    expect(await f.kept()).toMatchObject({ accountReference: '/v1/payment_intents/' + f.intent, mode: 'test', lastEventAt: received.receivedAt, unreadSince: null });
+    expect((await f.saveKey()).status).toBe(200);
+    await f.drain();
+    expect(await f.refunded()).toEqual(['re_away']);
+  });
+
+  it('is read from the start of the gap an unfinished read left, and named when Stripe no longer has all of it', async () => {
+    const f = await paidGym(), received = await f.delivered(20);
+    f.refund('re_before', 15);
+    await f.stripe.request({ method: 'POST', path: '/v1/webhook_endpoints/' + (await f.config())!.endpointId, params: { disabled: true } });
+    // The repair notes the gap, but the gym disconnects before its read runs. A webhook has arrived since.
+    expect((await f.saveKey()).status).toBe(200);
+    await f.delivered(0);
+    expect((await f.disconnect()).status).toBe(200);
+    expect(await f.kept()).toMatchObject({ lastEventAt: clock.now(), unreadSince: received.receivedAt });
+    await f.drain();
+    expect(await f.refunded()).toEqual([]);
+    expect((await f.saveKey()).status).toBe(200);
+    expect((await f.config())!.missed).toMatchObject({ from: received.receivedAt.toISOString() });
+    await f.drain();
+    expect(await f.refunded()).toEqual(['re_before']);
+
+    const long = await paidGym();
+    await long.delivered(45);
+    expect((await long.disconnect()).status).toBe(200);
+    expect((await long.saveKey()).status).toBe(200);
+    expect((await long.config())!.missed!.lost).toEqual({ from: ago(45).toISOString(), to: ago(30).toISOString(), at: clock.now().toISOString() });
+  });
+
+  it('starts after a read that finished, not at the last webhook before it', async () => {
+    const f = await paidGym();
+    await f.delivered(20);
+    await f.stripe.request({ method: 'POST', path: '/v1/webhook_endpoints/' + (await f.config())!.endpointId, params: { disabled: true } });
+    expect((await f.saveKey()).status).toBe(200);
+    await f.drain();
+    expect((await f.disconnect()).status).toBe(200);
+    expect(await f.kept()).toMatchObject({ lastEventAt: clock.now(), unreadSince: null });
+  });
+
+  it('starts at the dates a finished read passed over or came too late for, while Health still names them', async () => {
+    const f = await paidGym();
+    await f.delivered(0);
+    f.refund('re_passed', 12);
+    /** Disconnects a gym whose finished read left these dates, noted `noted` days ago. */
+    const left = async (dates: object, noted: number) => {
+      const at = ago(noted).toISOString(), config = { ...(await f.config())!,
+        missed: { id: uuidv7(), since: at, from: at, at, doneAt: at, ...Object.fromEntries(Object.entries(dates).map(([name, range]) => [name, { ...range, at }])) } };
+      await database.forGym(f.gymId, tx => tx.update(gyms).set({ stripeConfig: encryptSecret(key, { secretClass: 'stripe_config', owner: f.gymId }, JSON.stringify(config)) })
+        .where(eq(gyms.id, f.gymId)));
+      expect((await f.disconnect()).status).toBe(200);
+      const kept = (await database.forGym(f.gymId, tx => tx.select().from(stripeDisconnects).orderBy(desc(stripeDisconnects.id))))[0]!;
+      expect((await f.saveKey()).status).toBe(200);
+      return kept.unreadSince;
+    };
+    const lost = { from: ago(50).toISOString(), to: ago(35).toISOString() }, refused = { from: ago(12).toISOString(), to: ago(10).toISOString() };
+    expect(await left({ lost, refused }, 31)).toBeNull();
+    expect(await left({ refused }, 5)).toEqual(ago(12));
+    // Read again, so what Stripe shows by now is recorded.
+    await f.drain();
+    expect(await f.refunded()).toEqual(['re_passed']);
+    expect(await left({ lost, refused }, 5)).toEqual(ago(50));
+    expect((await f.config())!.missed!.lost).toMatchObject({ from: ago(50).toISOString() });
+  });
+
+  it('stays unread for another account, the other mode, and an account other than the latest disconnect\'s', async () => {
+    const f = await paidGym('live');
+    f.refund('re_away', 1);
+    expect((await f.disconnect()).status).toBe(200);
+    // Another account's key is accepted when it reads one of the gym's customers, but it can't read the payment noted at the disconnect.
+    const elsewhere = 'rk_live_elsewhere' + keys, there = account(elsewhere);
+    there.objects.set(f.customer.id, { ...f.stripe.objects.get(f.customer.id)! });
+    f.refund('re_copy', 1, there);
+    expect((await f.saveKey(elsewhere)).status).toBe(200);
+    expect(await f.config()).not.toHaveProperty('missed');
+    expect(f.reads()).toEqual([]);
+    // Disconnected from that account, the gym's first one isn't the latest any more.
+    f.objects(there);
+    await f.delivered(0);
+    expect((await f.disconnect()).status).toBe(200);
+    await database.forGym(f.gymId, tx => tx.update(stripeDisconnects).set({ accountReference: '/v1/payment_intents/pi_elsewhere' })
+      .where(eq(stripeDisconnects.lastEventAt, clock.now())));
+    expect((await f.saveKey()).status).toBe(200);
+    expect(f.reads()).toEqual([]);
+
+    const g = await paidGym('live');
+    g.refund('re_live', 1);
+    expect((await g.disconnect()).status).toBe(200);
+    await database.forGym(g.gymId, tx => tx.update(stripeDisconnects).set({ mode: 'test' }));
+    expect((await g.saveKey()).status).toBe(200);
+    expect(g.reads()).toEqual([]);
+  });
+
+  it('stays unread after a disconnect an earlier release recorded, and while the key can\'t be checked nothing is saved', async () => {
+    const f = await paidGym();
+    f.refund('re_away', 1);
+    expect((await f.disconnect()).status).toBe(200);
+    const { accountReference } = await f.kept(), set = (value: string | null) => database.forGym(f.gymId, tx =>
+      tx.update(stripeDisconnects).set({ accountReference: value }));
+    await set('/v1/payment_intents/pi_unanswered');
+    f.stripe.before = (_method, path) => { if (path.endsWith('pi_unanswered')) throw Object.assign(new Error('Stripe is down'), { type: 'StripeConnectionError' }); };
+    expect((await f.saveKey()).status).toBe(503);
+    expect(await f.config()).toBeNull();
+    f.stripe.before = undefined;
+    await set(null);
+    expect(accountReference).not.toBeNull();
+    expect((await f.saveKey()).status).toBe(200);
+    expect(f.reads()).toEqual([]);
+
+    // Stripe refusing that one payment for good proves nothing, but doesn't lock the owner out either.
+    const g = await paidGym();
+    expect((await g.disconnect()).status).toBe(200);
+    await database.forGym(g.gymId, tx => tx.update(stripeDisconnects).set({ accountReference: '/v1/payment_intents/pi_refused' }));
+    g.stripe.before = (_method, path) => { if (path.endsWith('pi_refused')) throw Object.assign(new Error('Refused'), { type: 'StripePermissionError', statusCode: 403 }); };
+    expect((await g.saveKey()).status).toBe(200);
+    expect(g.reads()).toEqual([]);
+    expect(logs.join('\n')).toContain('payments.disconnect_reference_unreadable');
+  });
+
+  /** Payment pages paid while the gym was disconnected with a key Stripe refused, for invoices staff record by hand meanwhile. */
+  async function paidMeanwhile() {
+    const f = await paidGym(), transitions = createInvoiceTransitions({ scope: database.forGym, clock });
+    const seen = await f.payPage(), later = await f.payPage();
+    await f.delivered(1);
+    f.stripe.before = () => { throw Object.assign(new Error('Rejected'), rejected); };
+    expect((await f.disconnect({ leavePagesOpen: true })).status).toBe(200);
+    f.stripe.before = undefined;
+    const pay = (page: typeof seen) => {
+      f.stripe.completeCheckout(page.session.id);
+      const session = f.stripe.objects.get(page.session.id)!, intent = String(session.payment_intent);
+      f.stripe.send('checkout.session.completed', page.session.id, clock.now(), { id: 'evt_' + uuidv7().replaceAll('-', '') });
+      f.stripe.send('payment_intent.succeeded', intent, clock.now(), { id: 'evt_' + uuidv7().replaceAll('-', '') });
+      return { intent, charge: String(f.stripe.objects.get(intent)!.latest_charge) };
+    };
+    const record = (page: typeof seen) => transitions.manualPayment({ gymId: f.gymId, actor: { kind: 'user', userId: f.owner } }, { invoiceId: page.bill.id,
+      paymentId: uuidv7(), method: 'other', amountCents: page.bill.amountCents, currency: 'USD', paidAt: clock.now().toISOString(), reference: 'Seen in Stripe' });
+    const books = (page: typeof seen) => database.forGym(f.gymId, async tx => ({
+      payments: (await tx.select().from(payments).where(eq(payments.invoiceId, page.bill.id)).orderBy(asc(payments.id)))
+        .map(({ method, accepted, reference }) => ({ method, accepted, reference })),
+      refunds: (await tx.select({ refund: refunds }).from(refunds).innerJoin(payments, eq(payments.id, refunds.paymentId)).where(eq(payments.invoiceId, page.bill.id)))
+        .map(({ refund }) => ({ reason: refund.reason, status: refund.status, amountCents: refund.amountCents })),
+      effects: (await tx.select().from(billingTransitionEffects).where(eq(billingTransitionEffects.invoiceId, page.bill.id)))
+        .map(effect => effect.work as { kind: string; notice?: string }).filter(({ kind }) => ['refund_duplicate', 'staff_notice'].includes(kind))
+        .map(({ kind, notice }) => [kind, notice]).sort(),
+    }));
+    /** Stripe delivers an event of this type to the connected gym's webhook. */
+    const deliver = async (type: string, objectId: string) => {
+      const event = f.stripe.send(type, objectId, clock.now(), { id: 'evt_' + uuidv7().replaceAll('-', '') });
+      const row = await factory('stripeEvents', f.gymId, { eventId: String(event.id), type, receivedAt: clock.now(), payload: { id: event.id, type,
+        gymId: f.gymId, objectId, objectKind: type.startsWith('refund.') ? 'refund' : 'checkout', livemode: false } });
+      await f.queue.enqueue(webhookDispatchJob, { eventId: row.eventId }, { gymId: f.gymId, timezone: 'UTC', idempotencyKey: row.id, maxAttempts: 10 });
+      await f.drain();
+    };
+    return { ...f, seen, later, pay, record, books, deliver };
+  }
+
+  it('never refunds a payment staff recorded by hand meanwhile, and tells them once', async () => {
+    const f = await paidMeanwhile(), { intent, charge } = f.pay(f.seen);
+    await f.record(f.seen);
+    expect((await f.saveKey()).status).toBe(200);
+    await f.drain();
+    const held = { payments: [{ method: 'other', accepted: true, reference: 'Seen in Stripe' }, { method: 'card', accepted: false, reference: recordedByHandReference }],
+      refunds: [], effects: [['staff_notice', 'paid_by_hand']] };
+    expect(await f.books(f.seen)).toEqual(held);
+    expect((await database.forGym(f.gymId, tx => tx.select().from(payments).where(eq(payments.paymentIntentId, intent))))).toMatchObject([{ chargeId: charge }]);
+    expect(await database.forGym(f.gymId, tx => tx.select({ status: invoices.status }).from(invoices).where(eq(invoices.id, f.seen.bill.id)))).toEqual([{ status: 'paid' }]);
+    // A refund staff then make in Stripe is recorded on that payment and leaves the invoice paid.
+    f.stripe.objects.set('re_by_staff', { id: 're_by_staff', object: 'refund', charge, amount: f.seen.bill.amountCents, currency: 'usd', status: 'succeeded',
+      metadata: {}, created: f.stripe.now });
+    await f.deliver('refund.created', 're_by_staff');
+    expect(await f.books(f.seen)).toEqual({ ...held, refunds: [{ reason: null, status: 'succeeded', amountCents: f.seen.bill.amountCents }] });
+    expect(await database.forGym(f.gymId, tx => tx.select({ status: invoices.status }).from(invoices).where(eq(invoices.id, f.seen.bill.id)))).toEqual([{ status: 'paid' }]);
+  });
+
+  it('leaves a bank debit staff recorded by hand to them when it settles after the reconnect', async () => {
+    const f = await paidMeanwhile();
+    f.stripe.objects.get(f.seen.session.id)!.allowed_payment_method_types = ['card', 'us_bank_account'];
+    f.stripe.completeCheckout(f.seen.session.id, { method: 'us_bank_account' });
+    const intent = String(f.stripe.objects.get(f.seen.session.id)!.payment_intent), charge = String(f.stripe.objects.get(intent)!.latest_charge);
+    f.stripe.objects.get(charge)!.created = Math.floor(clock.now().getTime() / 1000);
+    f.stripe.send('checkout.session.completed', f.seen.session.id, clock.now(), { id: 'evt_' + uuidv7().replaceAll('-', '') });
+    await f.record(f.seen);
+    expect((await f.saveKey()).status).toBe(200);
+    await f.drain();
+    expect(await f.books(f.seen)).toMatchObject({ payments: [{ method: 'other' }], refunds: [] });
+    f.stripe.settle(intent);
+    clock.advance(1000);
+    await f.deliver('checkout.session.async_payment_succeeded', f.seen.session.id);
+    clock.advance(-1000);
+    expect(await f.books(f.seen)).toEqual({ payments: [{ method: 'other', accepted: true, reference: 'Seen in Stripe' },
+      { method: 'bank_debit', accepted: false, reference: recordedByHandReference }], refunds: [], effects: [['staff_notice', 'paid_by_hand']] });
+  });
+
+  it('holds back only the first payment made before staff recorded the invoice', async () => {
+    const f = await paidMeanwhile(), transitions = createInvoiceTransitions({ scope: database.forGym, clock });
+    await f.record(f.seen);
+    for (const n of ['a', 'b']) await transitions.cardSucceeded({ gymId: f.gymId, actor: { kind: 'system' } }, { method: 'card', invoiceId: f.seen.bill.id,
+      paymentId: uuidv7(), amountCents: f.seen.bill.amountCents, currency: 'USD', paymentIntentId: `pi_${n}_${f.gymId}`, chargeId: `ch_${n}_${f.gymId}`,
+      paidAt: clock.now().toISOString() });
+    expect(await f.books(f.seen)).toMatchObject({ payments: [{ method: 'other' }, { reference: recordedByHandReference }, { accepted: false, reference: null }],
+      refunds: [{ reason: 'duplicate_payment', status: 'pending', amountCents: f.seen.bill.amountCents }],
+      effects: [['refund_duplicate', undefined], ['staff_notice', undefined], ['staff_notice', 'paid_by_hand']] });
+  });
+
+  it('still refunds a payment made after staff recorded the invoice, and leaves one made before to them when a webhook delivers it', async () => {
+    const refunded = { payments: [{ method: 'other', accepted: true, reference: 'Seen in Stripe' }, { method: 'card', accepted: false, reference: null }],
+      refunds: [{ reason: 'duplicate_payment', status: 'pending' }], effects: [['refund_duplicate', undefined], ['staff_notice', undefined]] };
+    const f = await paidMeanwhile();
+    await f.record(f.later);
+    const { charge } = f.pay(f.later);
+    f.stripe.objects.get(charge)!.created = Math.floor(clock.now().getTime() / 1000) + 60;
+    expect((await f.saveKey()).status).toBe(200);
+    await f.drain();
+    expect(await f.books(f.later)).toMatchObject(refunded);
+
+    const g = await paidMeanwhile();
+    expect((await g.saveKey()).status).toBe(200);
+    await g.drain();
+    g.pay(g.seen);
+    await g.record(g.seen);
+    // Received after the disconnect, not at the same instant.
+    clock.advance(1000);
+    await g.deliver('checkout.session.completed', g.seen.session.id);
+    clock.advance(-1000);
+    expect(await g.books(g.seen)).toMatchObject({ payments: [{ method: 'other' }, { reference: recordedByHandReference }], refunds: [],
+      effects: [['staff_notice', 'paid_by_hand']] });
+  });
+
+  it('is read back too when the setup wizard connects the account again', async () => {
+    const f = await paidGym();
+    f.refund('re_away', 1);
+    expect((await f.disconnect()).status).toBe(200);
+    await database.forGym(f.gymId, tx => tx.update(gyms).set({ settings: { setup: { ownerId: f.owner, completed: false, completedSteps: [0, 1, 2, 3, 4, 5] } } })
+      .where(eq(gyms.id, f.gymId)));
+    const step = createStripeStep({ key, origin, clock, scope: database.forGym, transport: account, provisioner: apiKey => stripeProvisioner(account(apiKey)) });
+    await step.configure({ gymId: f.gymId, actor: { kind: 'user', userId: f.owner } },
+      { choice: 'configure', revision: (await row(f.gymId)).revision, restrictedKey: f.apiKey });
+    await f.drain();
+    expect(await f.refunded()).toEqual(['re_away']);
+  });
 });
 
 it('finishes leftover test events, unread, after the switch to live', async () => {

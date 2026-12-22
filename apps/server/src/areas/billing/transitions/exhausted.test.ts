@@ -172,6 +172,7 @@ it('queues one duplicate refund under concurrent staff retries, and reconciles r
   const f = await fixture();
   await f.transitions.manualPayment(f.context, { invoiceId: f.bill.id, paymentId: uuidv7(), method: 'cash',
     amountCents: f.bill.amountCents, currency: f.bill.currency, paidAt: f.clock.now().toISOString() });
+  f.clock.advance(1000);
   const intent = await f.provider.createCharge({ amount: f.bill.amountCents, currency: f.bill.currency.toLowerCase(),
     customerId: 'cus_test', paymentMethodId: 'pm_test', invoiceId: f.bill.id, attemptId: uuidv7(), idempotencyKey: 'duplicate-create' });
   await f.provider.confirmCharge(intent.id, { idempotencyKey: 'duplicate-confirm' });

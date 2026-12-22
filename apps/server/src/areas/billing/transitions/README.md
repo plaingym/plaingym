@@ -243,6 +243,10 @@ of it before, as with a returned bank debit:
   `../packs/lost-payment.ts`). With none left it only says so. Nothing takes those credits back by itself.
 * When it was for a cancelled private lesson whose payment comes back, the notice says there is nothing to collect again
   (`returnedLessons`, `../sale-invoices.ts`) instead of how to do so.
+* A payment left to staff because they had recorded its invoice by hand (`paidByHand`, `../paid-by-hand.ts`) never settled
+  the invoice, so its reversal isn't in `reversed_cents` and the invoice can't collect again. It may be the very payment
+  staff recorded, so they get the notice for it too, with wording of its own (`disputeLostPaidByHandBody`): the invoice
+  stays paid and revenue doesn't count the loss, so if it was that payment, they record a refund on theirs.
 * A refund that lowers a reversal after the money was collected again can leave the invoices made for it asking for more
   than is still owed (`overAsking`, `../collection.ts`). Owners and admins get a `collection_too_high` notice naming each,
   what it asks for and what of that is owed: void one that isn't paid, or refund the difference of one that is. Void
@@ -616,6 +620,22 @@ notice. It runs without a delay and names what the payment's succeeded refunds l
 unrefunded. An external refund's identity, reservation releases and recording share
 one invoice lock and transaction, so the notice counts the refund that caused the
 release once it has succeeded. If recording fails, all releases and their notices roll back too.
+
+A payment made before staff recorded its invoice as paid by hand is never refunded automatically, since it may be the one
+they recorded. `cardSucceeded` decides that from the payment itself, whatever brought it: a webhook, an event read back, the
+charge runner, its reconciliation, or the payment's own refund or dispute. When the invoice's accepted payment is a manual
+one, recorded (`created_at`) at or after the Stripe payment's `paidAt`, the Stripe payment is stored with `accepted = false`
+and the reference `recordedByHandReference` (`../paid-by-hand.ts`), reserves no refund, and queues one
+`notice: 'paid_by_hand'` staff notice. `paidAt` is when Stripe created the Charge, so a bank debit counts from when the
+payer started it, not from when it settled. A payment made after the manual one was recorded is a duplicate like any other.
+So is a second one made before it: staff recorded only one, so an invoice holds back only the first the app learns of.
+
+Staff refund the held payment from the invoice if the payer paid twice. The manual payment stands for it in the revenue
+report and in a cancelled private lesson's refund, so the held payment, its refunds and its lost disputes don't count there.
+When it was the payment staff recorded and they refund it, or lose a dispute of it (Disputes, above), they record a refund
+on the manual payment too, as the notices say. A switch to live replaces its reference with the test one, as on any other
+test payment.
+
 A payment may hold a refund staff recorded by hand as already made in Stripe (succeeded,
 no processor ID, reason `refunded_in_stripe`; `../payments.README.md`). A Stripe refund with
 no row of its own may be that money or other money, such as a retry of a part that failed.
@@ -814,7 +834,7 @@ An attempt already resolved on it stays as recorded. An attempt still pending, p
 listing it. Late card successes still record and refund duplicates.
 
 `createTransitionNotifications` sends localized receipts, signed pay/update-card
-links, and staff notices (a duplicate card payment, a failed processor refund, a
+links, and staff notices (a duplicate card payment, a Stripe payment found after its invoice was recorded as paid by hand, a failed processor refund, a
 canceled app-created refund, a missing processor refund, a later success for one and a failure after that success, a duplicate payment's released reservation, or a staff refund released after its window).
 Runtime must supply a gym SMTP resolver (or demo outbox), trusted canonical origin and staff recipients; `prepare` may also
 return the gym's name. A receipt uses the shared email layout (`renderReceipt` in `emails/billing/transitions.ts`)

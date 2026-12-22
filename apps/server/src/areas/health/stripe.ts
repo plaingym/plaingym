@@ -22,10 +22,12 @@ export function createStripeHealthProvider(options: {
    * Asks Stripe whether the gym's webhook endpoint is disabled. A failed or slow answer is logged and ignored. Its
    * `enabledAt`, asked only before a silence warning, gives when the app last enabled the endpoint again, from the
    * database: charges before that say nothing about whether webhooks arrive now. Its `missed` gives, also from the
-   * database, the dates whose events couldn't be read back after the endpoint was off (`retry` when trying again can help).
+   * database, the dates whose events couldn't be read back after the endpoint was off or Stripe disconnected: a `gap` (`retry`
+   * when trying again can help), and those of the events Stripe `refused` to show.
    */
   endpointDisabled?: (((gymId: string) => Promise<boolean>) & { enabledAt?: (gymId: string) => Promise<Date | null>;
-    missed?: (gymId: string, now: Date) => Promise<{ from: Date; to: Date; retry: boolean; timezone: string } | null> }) | undefined;
+    missed?: (gymId: string, now: Date) => Promise<{ gap: { from: Date; to: Date; retry: boolean } | null;
+      refused: { from: Date; to: Date } | null; timezone: string } | null> }) | undefined;
   endpointReadMs?: number;
   scope?: typeof forGym;
 }) {
@@ -76,16 +78,21 @@ export function createStripeHealthProvider(options: {
     // A disabled endpoint comes first: until it is repaired, no payment, refund or dispute reaches the gym.
     // A failure from the last 7 days needs attention now; an older one that nobody replayed is a reminder, not an alarm.
     // Dates staff must check come before older failures, which would hide them for as long as nobody replays those. Dates
-    // Stripe no longer has stay named for 30 days, so webhooks that stop meanwhile come before them.
+    // Stripe no longer has or refuses to show stay named for 30 days, so webhooks that stop meanwhile come before them.
     const silence = health.lastReceivedAt ? 'stopped' : 'neverArrived';
-    const message = off ? 'disabled' : health.recentFailedCount ? 'failed' : missed ? missed.retry ? 'unread' : silent ? silence : 'missed'
+    const date = (at: Date) => new Intl.DateTimeFormat(currentFormattingLocale(), { timeZone: missed!.timezone, dateStyle: 'medium' }).format(at);
+    const gap = missed?.gap, refused = missed?.refused && { from: date(missed.refused.from), to: date(missed.refused.to) };
+    const refusal = refused && (refused.from === refused.to ? 'refusedOn' : 'refusedBetween');
+    const message = off ? 'disabled' : health.recentFailedCount ? 'failed' : gap?.retry ? 'unread' : missed && silent ? silence : gap ? 'missed' : refusal ? refusal
       : health.failedCount ? 'failedOlder' : health.pendingCount ? 'pending' : silent ? silence
         : health.lastReceivedAt ? 'healthy' : 'waiting';
     const status = off || health.recentFailedCount ? 'error' : missed || health.failedCount || health.pendingCount || silent ? 'warning' : 'healthy';
     const failed = health.recentFailedCount || health.failedCount;
-    const date = (at: Date) => new Intl.DateTimeFormat(currentFormattingLocale(), { timeZone: missed!.timezone, dateStyle: 'medium' }).format(at);
-    return { id: 'stripe_webhooks', status, checkedAt, message: t('health/stripe:' + message,
-      { count: failed, total: formatCount(failed, currentFormattingLocale()), ...(missed ? { from: date(missed.from), to: date(missed.to) } : {}) }),
+    const text = t('health/stripe:' + message, { count: failed, total: formatCount(failed, currentFormattingLocale()),
+      ...(message === refusal ? refused : gap ? { from: date(gap.from), to: date(gap.to) } : {}) });
+    // Both are named at once: each asks staff to check other dates.
+    const also = refusal && (message === 'missed' || message === 'unread') ? ' ' + t('health/stripe:' + refusal, refused) : '';
+    return { id: 'stripe_webhooks', status, checkedAt, message: text + also,
       details: { lastReceivedAt: health.lastReceivedAt, lastProcessedAt: health.lastProcessedAt,
         pending: health.pendingCount, failed: health.failedCount } };
   });

@@ -436,7 +436,8 @@ source of truth; Stripe is the processor. In outline:
   audited, only if it succeeded with the invoice's amount and currency.
   The sweep also checks debits that began processing on terminal invoices. A settled
   debit on one of those invoices is recorded as a duplicate and reserved for refund
-  once the customer matches. A late debit Stripe reports as failed is marked
+  once the customer matches, unless it was started before staff recorded the invoice as
+  paid by hand (below). A late debit Stripe reports as failed is marked
   resolved, with an audit, which removes it from future sweeps.
   A failed bank payment can be retried on the gym's schedule until three bank
   attempts have failed. An unusable bank account is revoked and its invoice's
@@ -476,8 +477,10 @@ source of truth; Stripe is the processor. In outline:
   sweeps until its dispatch is reset, which reopens recovery. A redelivery resets
   it, and so does saving a Stripe key of the event's account and mode, in Settings or
   the setup wizard. An event that fails again after such a save no longer blocks a
-  Stripe disconnect. After a disabled or deleted endpoint is repaired, a job lists the events
-  Stripe sent meanwhile and stores them in the same inbox.
+  Stripe disconnect. After a disabled or deleted endpoint is repaired, or a disconnected Stripe
+  account is connected again, a job lists the events Stripe sent meanwhile and stores them in the
+  same inbox. A Stripe payment made before staff recorded its invoice as paid by hand isn't
+  refunded as a duplicate, however the app learns of it: staff are asked to check it.
 * **Signed links and campaigns** (`areas/links/`): pay, update-card, waiver and
   onboarding links, sent one at a time or as a campaign.
   Announcement unsubscribe links (`areas/announcements/unsubscribe.ts`) are

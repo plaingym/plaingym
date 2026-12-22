@@ -17,12 +17,12 @@ import { configuredWebhookInbox } from '../billing/webhooks/inbox.jobs.js';
 import { pauseRestoredBillingForStripe } from '../settings/go-live.restore.js';
 import { importedOnly, readsStripeReference, savedStripeMode, stripeReference } from '../settings/integrations.query.js';
 import { setupError } from './setup.language.js';
-import { createMissedEvents, keptMissed, queueMissed, type StripeMissedEvents, type StripeMissedEventStore } from './stripe-step.missed.js';
+import { createMissedEvents, keptMissed, missedSinceDisconnect, queueMissed, returningDisconnect, type StripeMissedEvents, type StripeMissedEventStore } from './stripe-step.missed.js';
 
 export interface StripeConfig { apiKey: string; endpointId: string; webhookSecret: string; mode: 'test' | 'live';
   /** When the startup check last enabled this endpoint again after Stripe had disabled it (ISO). A key save drops it. */
   enabledAt?: string;
-  /** What Stripe sent while the endpoint was off, to be read back. A key save for the same account and mode keeps it. */
+  /** What Stripe sent while the endpoint was off or the account disconnected, to be read back. A key save for the same account and mode keeps it. */
   missed?: StripeMissedEvents }
 export type StripeProvisioner = ReturnType<typeof stripeProvisioner>;
 /** A test's fake provisioner for a key; it's told `testOnly`, so it can refuse a live key as the real transport does. */
@@ -153,7 +153,7 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
     async configure(context: MutationContext, input: SetupStripeRequest) {
       const { gym: before, reference, saved: savedMode } = await current(context, input.revision, input.choice === 'configure');
       const previous = readStripeConfig(options.key, before.stripeConfig, context.gymId);
-      let config: StripeConfig | null = null, reused = false, sameAccount = false, checked: typeof reference = null;
+      let config: StripeConfig | null = null, reused = false, sameAccount = false, checked: typeof reference = null, returning: string | null = null;
       if (input.choice === 'configure') {
         const mode = restrictedKeyMode(input.restrictedKey, refuse);
         const locked = previous?.mode ?? (reference?.own ? savedMode : null);
@@ -165,6 +165,8 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
           ({ config, reused, sameAccount } = await connection.connect(context.gymId, options.origin, input.revision, input.restrictedKey, previous, async () => {
             if (checked && !await readsStripeReference(transportFor(input.restrictedKey), checked))
               throw new AppError('invalid_request', setupError('setup/errors:stripeAccountLocked'), { restrictedKey: ['account_locked'] });
+            if (before.stripeConfig === null) returning = await returningDisconnect(scope, context.gymId, mode,
+              path => readsStripeReference(transportFor(input.restrictedKey), { paths: [path] }));
             return checked?.own === true;
           }));
         } catch (error) { throw stripeFailure(context.gymId, error, 'setup.stripe_key_failed'); }
@@ -186,7 +188,8 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
           const now = await stripeReference(tx, context.gymId);
           if (now !== null && !importedOnly(was, now)) throw new AppError('conflict', setupError('setup/errors:stripeCustomersRecorded'));
         }
-        if (config) config = { ...config, ...keptMissed(was, config, sameAccount) };
+        if (config) config = { ...config, ...keptMissed(was, config, sameAccount),
+          ...(gym.stripeConfig === null ? await missedSinceDisconnect(tx, context.gymId, returning, clock.now()) : {}) };
         const paused = config && await pauseRestoredBillingForStripe(tx, context, gym.billingEnabled, clock.now(), config.mode);
         const updated = assertRevised(await tx.update(gyms).set({
           ...(paused ? { billingEnabled: false } : {}),

@@ -277,7 +277,9 @@ describe('revenue report with real PostgreSQL and RLS', () => {
     // Current transitions require the exact invoice amount. Historical/imported excess receipts can still exist in storage.
     const excessBill = await invoice(f, [{ kind: 'charge', amountCents: 100 }]);
     await payment(f, excessBill.id, 130, '2026-03-04T12:00:00Z', 'other');
-    await transitions.manualPayment(context, { invoiceId: bill.id, paymentId: uuidv7(), amountCents: 100, currency: 'USD', method: 'other', paidAt: '2026-03-04T12:00:00Z' });
+    // Recorded before the card payment was made, so that one is an ordinary duplicate.
+    await createInvoiceTransitions({ scope: database.forGym, clock: new TestClock('2026-03-04T12:00:00Z') })
+      .manualPayment(context, { invoiceId: bill.id, paymentId: uuidv7(), amountCents: 100, currency: 'USD', method: 'other', paidAt: '2026-03-04T12:00:00Z' });
     const duplicate = uuidv7();
     await transitions.cardSucceeded(context, { method: 'card', invoiceId: bill.id, paymentId: duplicate, amountCents: 100, currency: 'USD',
       paymentIntentId: 'pi_' + uuidv7(), chargeId: 'ch_' + uuidv7(), paidAt: '2026-03-05T12:00:00Z' });
@@ -289,6 +291,19 @@ describe('revenue report with real PostgreSQL and RLS', () => {
     await factory('refunds', f.gymId, { paymentId: duplicate, amountCents: 100, status: 'succeeded', resolvedAt: new Date('2026-04-02T12:00:00Z') });
     const april = (await service.get(f, query)).data.currencies[0]!.buckets[2]!;
     expect(april.groups).toEqual([{ kind: 'unapplied', id: null, name: null, ...amounts(0, 100) }]);
+  });
+  it('counts a Stripe payment staff had recorded by hand once, as theirs', async () => {
+    const f = await fixture(), bill = await invoice(f, [{ kind: 'charge', amountCents: 100 }]);
+    const transitions = createInvoiceTransitions({ scope: database.forGym, clock });
+    const context = { gymId: f.gymId, actor: { kind: 'system' as const } }, paidAt = '2026-03-04T12:00:00Z', stripePayment = uuidv7();
+    await transitions.manualPayment(context, { invoiceId: bill.id, paymentId: uuidv7(), amountCents: 100, currency: 'USD', method: 'other', paidAt });
+    await transitions.cardSucceeded(context, { method: 'card', invoiceId: bill.id, paymentId: stripePayment, amountCents: 100, currency: 'USD',
+      paymentIntentId: 'pi_' + uuidv7(), chargeId: 'ch_' + uuidv7(), paidAt });
+    await factory('refunds', f.gymId, { paymentId: stripePayment, amountCents: 40, status: 'succeeded', resolvedAt: new Date('2026-04-02T12:00:00Z') });
+    await factory('invoiceDisputeRecords', f.gymId, { invoiceId: bill.id, disputeId: 'dp_' + uuidv7(), paymentId: stripePayment, status: 'lost',
+      disputedAmountCents: 60, reversedAmountCents: 60, reversedAt: new Date('2026-04-03T12:00:00Z') });
+    const { buckets } = (await service.get(f, query)).data.currencies[0]!;
+    expect(buckets.map(bucket => bucket.groups)).toEqual([[], [{ kind: 'other', id: null, name: null, ...amounts(100) }], [], []]);
   });
   it('never exposes gym B payments, refunds, IDs or archived names through service or HTTP', async () => {
     const a = await fixture(), b = await fixture('USD', 'FOREIGN SECRET ');

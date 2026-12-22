@@ -196,7 +196,14 @@ again, and every change is recorded in the audit log without them.
   app), and **Health** warns when webhooks stop arriving. The app then reads from Stripe the
   payments, refunds and disputes it missed. Stripe keeps them for 30 days: if no event had
   arrived for longer than that, some may be missing, and **Health** names the dates to check in
-  Stripe. It also does when they still can't be read after a day.
+  Stripe. It also does when they still can't be read after a day, or when Stripe refuses to show
+  one of them. Connecting the same Stripe account again after disconnecting it reads what it sent
+  meanwhile in the same way, if the gym had taken or tried a card or bank payment there.
+  If staff record an invoice as paid by hand and the app then learns of a Stripe payment the payer
+  had made before that, it doesn't refund the payment or count it as revenue, since it may be the one
+  they recorded. It emails owners and admins, who refund it on the invoice if the payer paid twice.
+  A bank payment counts from when the payer started it. A payment made after staff recorded theirs
+  is refunded automatically, and so is a second one made before it.
   Once any household has a Stripe customer,
   a card is saved or a card payment exists, the new key must be for the same Stripe
   account and the same mode: those customers, cards and payments belong to it.
@@ -227,7 +234,11 @@ again, and every change is recorded in the audit log without them.
   staff get an email and the billing dashboard lists it until an owner or admin
   chooses **Already refunded in Stripe** on its invoice. If Stripe refuses the stored key, or it can't be read, open pages can't
   be closed: the page asks you to confirm once more, and you then check the Stripe
-  Dashboard for payments made over the next day. The same confirmation lets you
+  Dashboard for payments made over the next day, and record or refund them. Connecting the
+  same account again within 30 days reads them from Stripe too, and leaves one you
+  recorded for you to check. That needs a card or bank payment the gym took or tried
+  before you disconnected: without one the app can't tell that the account is the same,
+  and reads nothing. The same confirmation lets you
   disconnect while payments, refunds or updates from Stripe are unfinished, as after a
   Stripe account was closed, and says how many there are. They stay as they are, and
   connecting the same account again lets the app check how they ended (a bank payment

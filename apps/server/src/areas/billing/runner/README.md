@@ -363,7 +363,9 @@ transition records the intent as a `late` row in `invoice_payment_intents`, once
 invoice, intent and latest switch from Stripe test mode to live, with a
 `billing.invoice.late_processing` audit beside it. After ten
 days the hourly job reads it by ID. If it settled, the invoice retains its
-state and the transition records the duplicate payment and reserves its refund.
+state and the transition records the duplicate payment and reserves its refund. One
+the payer started before staff recorded the invoice as paid by hand is left to staff
+instead (`../transitions/README.md`, Payment transitions).
 If Stripe reports a failure, the sweep resolves the intent's `late` rows and records one
 `billing.invoice.late_processing_resolved` audit per invoice and intent under
 the invoice lock. Future sweeps skip that intent. The sweep also skips recorded

@@ -243,7 +243,8 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   never sends it and leaves it to staff like a cash payment, and the booker's email says the gym refunds it itself. A refund of its own still unanswered from before the dispute was lost, for
   more than the dispute left, isn't sent again: the job retries until the hourly check has settled it
   (`areas/billing/payments.README.md`). A payment marked as made in Stripe test mode (`isTestPayment`) moved no money and is skipped, so it never
-  holds up the rest. A cash, check or other manual payment is left as paid (no money would move): the transaction that sets
+  holds up the rest. So is a Stripe payment found after staff had recorded the invoice as paid by hand
+  (`areas/billing/paid-by-hand.ts`): what staff recorded is handed back instead. A cash, check or other manual payment is left as paid (no money would move): the transaction that sets
   `completed_at` audits `privates.booking.refund_owed` (invoice, amount still owed back, currency) and queues one
   `private_refund_owed` billing alert (`billing.alerts.send`, `areas/billing/alerts/README.md`) for staff; the billing
   dashboard's `refundsOwed` counts the lesson until staff record its refund (`areas/dashboard/billing.README.md`). The

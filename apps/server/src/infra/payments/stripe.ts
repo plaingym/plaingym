@@ -6,7 +6,7 @@ import { clock as systemClock } from '../../core/clock.js';
 import { CustomerCreationInProgress, CustomerDeleted, ERASED_CUSTOMER_NAME, normalizeChargeOutcome, type ClearedCustomerEmail, type DetachOptions, type Payments, type CreateCustomer, type CreateCharge, type CheckoutRequest,
   type CheckoutSession, type CheckoutExpiry, type ChargeReference, type ChargeOutcome, type PaymentMetadata,
   type PaymentObjectReference, type PaymentObjectResult, type PaymentObject, type PaymentChange,
-  type PaymentEvent, type PaymentEventQuery, type ListedPaymentEvent, type Refund, type RefundRequest, type CustomerMatch, CardImportRefused, CardCursorRefused,
+  type PaymentEvent, type PaymentEventQuery, type ListedPaymentEvent, type RefusedObjects, type Refund, type RefundRequest, type CustomerMatch, CardImportRefused, CardCursorRefused,
   type CustomerCardPage, type CustomerCardQuery, type PaymentMethod, type PaymentMethodType, type BankPaymentMethod,
   type BankAccountImportRead, type BankPaymentMethodForImport, BankDebitUnavailable, hasBankLast4,
   PaymentObjectNotForGym, PaymentObjectUntagged, PaymentMethodCustomerDeleted, PaymentMethodUnusable, isProviderOutage } from './index.js';
@@ -147,6 +147,9 @@ function absent(error: unknown): boolean {
   const value = error as { code?: string; statusCode?: number } | null;
   return value?.code === 'resource_missing' && [400, 404].includes(value.statusCode ?? 0);
 }
+/** One list of each kind an object read may touch: listing a kind takes the same permission as reading one of it. */
+const readableKinds: readonly { path: string; params?: ObjectData }[] = [{ path: 'customers' }, { path: 'payment_intents' }, { path: 'checkout/sessions' },
+  { path: 'setup_intents' }, { path: 'payment_methods', params: { type: 'card' } }, { path: 'charges' }, { path: 'refunds' }, { path: 'disputes' }];
 
 export class StripePayments implements Payments {
   readonly #transport: PaymentTransport;
@@ -163,8 +166,14 @@ export class StripePayments implements Payments {
     assertNoTransaction('payments.stripe');
     return this.#transport.request(input);
   }
-  #get(path: string, params?: ObjectData): Promise<ObjectData> {
-    return this.#request({ method: 'GET', path, ...(params ? { params } : {}) });
+  /** Which object each failed read was of: the one asked for, or another one behind it. */
+  readonly #failedReads = new WeakMap<object, string>();
+  async #get(path: string, params?: ObjectData): Promise<ObjectData> {
+    try { return await this.#request({ method: 'GET', path, ...(params ? { params } : {}) }); }
+    catch (error) {
+      if (typeof error === 'object' && error !== null) this.#failedReads.set(error, path);
+      throw error;
+    }
   }
   #post(path: string, params: ObjectData, idempotencyKey?: string): Promise<ObjectData> {
     if (idempotencyKey !== undefined) key(idempotencyKey);
@@ -441,7 +450,26 @@ export class StripePayments implements Payments {
     } while (cursor);
     return refunds;
   }
-  async readPaymentObject(reference: PaymentObjectReference): Promise<PaymentObjectResult> {
+  /** Asked anew each time: a key's permissions can change in Stripe while this provider is in use. */
+  async #canReadEveryKind(): Promise<boolean> {
+    for (const { path, params } of readableKinds) {
+      try { await this.#get('/v1/' + path, { ...params, limit: 1 }); }
+      // An outage says nothing about the key: it is raised in the refusal's place, so the caller waits it out.
+      catch (error) { if (isProviderOutage(error)) throw error; return false; }
+    }
+    return true;
+  }
+  /**
+   * The path of the one object Stripe refused by itself, else undefined. A permission the key lacks refuses every object of
+   * a kind, so that isn't one.
+   */
+  async #objectRefused(error: unknown): Promise<string | undefined> {
+    if (typeof error !== 'object' || error === null) return undefined;
+    const status = (error as { statusCode?: unknown }).statusCode, path = this.#failedReads.get(error);
+    if (path === undefined || status !== 400 && status !== 403 || isProviderOutage(error) || absent(error)) return undefined;
+    return await this.#canReadEveryKind() ? path : undefined;
+  }
+  async readPaymentObject(reference: PaymentObjectReference, options: RefusedObjects = {}): Promise<PaymentObjectResult> {
     assertNoTransaction('payments.readPaymentObject');
     try { return { status: 'found', value: await this.#read(reference, { markMissingRefund: true }) }; }
     catch (error) {
@@ -450,6 +478,8 @@ export class StripePayments implements Payments {
       // Only a not-found for the refund itself is `missing`; its charge or parent intent missing is unverified.
       if (error instanceof RefundMissing) return { status: 'unknown', reference, missing: true };
       if (missing(error) || error instanceof PaymentObjectNotForGym) return { status: 'unknown', reference };
+      const refused = options.passRefused ? await this.#objectRefused(error) : undefined;
+      if (refused !== undefined) return { status: 'unknown', reference, refused };
       throw error;
     }
   }
@@ -906,7 +936,7 @@ export class StripePayments implements Payments {
   }
   async listEventsSince(since: Date, options: PaymentEventQuery = {}): Promise<{ events: readonly ListedPaymentEvent[]; nextCursor: string | null }> {
     assertNoTransaction('payments.listEventsSince');
-    const { cursor, limit = 100, types } = options, seconds = Math.floor(since.getTime() / 1000);
+    const { cursor, limit = 100, types, passRefused } = options, seconds = Math.floor(since.getTime() / 1000);
     if (!Number.isFinite(seconds) || !Number.isInteger(limit) || limit < 1 || limit > 100
       || cursor !== undefined && !/^[A-Za-z0-9_]+$/.test(cursor)) throw new Error('Invalid event page');
     let page: ObjectData;
@@ -928,10 +958,16 @@ export class StripePayments implements Payments {
       // object's kind and ID are read from it.
       const object = data(data(event.data).object);
       if (typeof object.id !== 'string' || !/^[A-Za-z0-9_]+$/.test(object.id)) continue;
+      const listedEvent = { id: id(event.id), type, createdAt: timestamp(event.created) };
       let reference: PaymentObjectReference | undefined;
       try { reference = await this.#reference(object); }
-      catch (error) { if (!absent(error)) throw error; }
-      if (reference) events.push({ id: id(event.id), type, objectId: reference.id, objectKind: reference.kind });
+      catch (error) {
+        if (absent(error)) continue;
+        const refused = passRefused ? await this.#objectRefused(error) : undefined;
+        if (refused === undefined) throw error;
+        events.push({ ...listedEvent, objectId: object.id, objectKind: 'charge', refused });
+      }
+      if (reference) events.push({ ...listedEvent, objectId: reference.id, objectKind: reference.kind });
     }
     return { events, nextCursor: page.has_more ? id(listed.at(-1)!.id) : null };
   }

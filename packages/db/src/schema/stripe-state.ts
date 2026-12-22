@@ -29,10 +29,20 @@ export const gymStripeStates = pgTable('gym_stripe_states', {
     ['stripe_test_cleared', 'stripe_removed', 'stripe_mode_changed']),
 ]).enableRLS();
 
-/** Each time the gym's owner disconnected Stripe. A row's ID is that of the disconnect's audit row. */
+/**
+ * Each time the gym's owner disconnected Stripe. A row's ID is that of the disconnect's audit row.
+ *
+ * The other columns outlive the deleted settings, so what Stripe sent meanwhile can be read back when the same account is
+ * connected again. `account_reference` is the Stripe path of one of the gym's payments there, which only a key for that
+ * account and `mode` can read; null when the gym had none, or an earlier release disconnected. `last_event_at` is when the
+ * last webhook arrived, or the last finished read of missed events was noted if that is later. `unread_since` is where the
+ * gap of a read that hadn't finished began, or the dates Health still named as unread, if earlier.
+ */
 export const stripeDisconnects = pgTable('stripe_disconnects', {
   ...base(), disconnectedAt: instant('disconnected_at').notNull(),
-}, (t) => [...scoped('stripe_disconnects', t), index('stripe_disconnects_at_idx').on(t.gymId, t.disconnectedAt)]).enableRLS();
+  accountReference: text('account_reference'), mode: text('mode'), lastEventAt: instant('last_event_at'), unreadSince: instant('unread_since'),
+}, (t) => [...scoped('stripe_disconnects', t), index('stripe_disconnects_at_idx').on(t.gymId, t.disconnectedAt),
+  choice('stripe_disconnects_mode_check', t.mode, stripeModes)]).enableRLS();
 
 /** Checkout sessions known to have expired at Stripe, one row each: an expired session can never be paid. */
 export const expiredCheckoutSessions = pgTable('expired_checkout_sessions', {

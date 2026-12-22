@@ -21,6 +21,7 @@ import {
   processorRefundLeftToStaff, refundOwedRoles, unansweredRefunds,
 } from '../billing/alerts/refund-owed.js';
 import { staffLanguagesIn } from '../billing/recipient-locale.js';
+import { paidByHand } from '../billing/paid-by-hand.js';
 import type { PaymentService } from '../billing/payments.js';
 import { chargedAmounts, checkoutReviewReason, openCheckoutReview, recordedCheckouts, unrefundable } from '../billing/refused-checkout.js';
 import { refundsSending } from '../billing/transitions/lapsed-refunds.js';
@@ -114,13 +115,16 @@ export interface PrivateCancelOptions {
 /** A card or bank-debit payment a switch to a live key marked as made in Stripe test mode: it moved no money, so nothing comes back. */
 export const isTestPayment = (payment: Pick<typeof payments.$inferSelect, 'method' | 'reference'>) =>
   !isManualPayment(payment.method) && payment.reference === stripeTestPaymentReference;
+/** One a cancellation leaves out: a test payment, or one staff had recorded by hand, whose own payment they hand back. */
+export const leftOut = (payment: Pick<typeof payments.$inferSelect, 'method' | 'reference' | 'accepted'>) =>
+  isTestPayment(payment) || paidByHand(payment);
 
 /**
  * Whether the invoice has card or bank-debit payments and the app refunds none of them: each was made in Stripe test mode,
- * or the bank repaid all of it through a lost dispute, or its refunds and what a lost dispute took leave none of it and no
- * refund of it is pending (staff refunded the rest of a payment a dispute took part of), or Stripe took it in another
- * currency, so staff refund it there. The payments of the invoices that collected a lost one again count too, and while one
- * of those is unpaid the job still has it to void.
+ * or recorded by hand before the app learned of it, or the bank repaid all of it through a lost dispute, or its refunds and
+ * what a lost dispute took leave none of it and no refund of it is pending (staff refunded the rest of a
+ * payment a dispute took part of), or Stripe took it in another currency, so staff refund it there. The
+ * payments of the invoices that collected a lost one again count too, and while one of those is unpaid the job still has it to void.
  */
 async function nothingToSend(tx: Transaction, sale: readonly InvoiceRow[]) {
   if (sale.slice(1).some(row => unsettled(row.status))) return false;
@@ -134,7 +138,7 @@ async function nothingToSend(tx: Transaction, sale: readonly InvoiceRow[]) {
     return !own.some(refund => refund.status === 'pending')
       && charged(row) - lost(row) - own.reduce((sum, refund) => sum + refund.amountCents, 0) <= 0;
   };
-  return processor.length > 0 && processor.every(row => isTestPayment(row) || onlyStripe(row) || lost(row) >= charged(row) || settled(row));
+  return processor.length > 0 && processor.every(row => leftOut(row) || onlyStripe(row) || lost(row) >= charged(row) || settled(row));
 }
 /** Which of an invoice's payments Stripe took in another currency than the invoice's, so the app can't refund them (`unrefundable`). */
 export async function stripeOnlyOf(tx: Transaction, invoiceId: string) {
@@ -438,7 +442,7 @@ export function createPrivateCancellation(options: PrivateCancelOptions = {}) {
     const paidRows = await scope(gymId, async tx => {
       const ids = [invoice, ...collecting].map(row => row.id), onlyStripe = await byInvoice(tx, ids, stripeOnlyOf);
       return (await tx.select().from(payments).where(inArray(payments.invoiceId, ids)).orderBy(asc(payments.id)))
-        .filter(row => !isManualPayment(row.method) && !isTestPayment(row) && !onlyStripe(row));
+        .filter(row => !isManualPayment(row.method) && !leftOut(row) && !onlyStripe(row));
     });
     const refundRest = async (payment: typeof paidRows[number]) => {
       const existing = () => scope(gymId, async tx => {

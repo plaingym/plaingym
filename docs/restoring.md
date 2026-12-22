@@ -215,6 +215,14 @@ completed setup. You work on the server over SSH.
      endpoint at the new address (the same key and mode are accepted without clearing
      anything). Then delete the old hostname's endpoint in Stripe's dashboard: the app
      leaves it there, and Stripe would go on sending it every event.
+
+   A payment made after the snapshot has no invoice in the restored copy. The *Payment
+   reconciliation* item of step 2 lists it, and what Stripe reports about it, a refund or a
+   dispute included, can't be recorded here. What Stripe delivers or
+   reports after the restore, such as a new dispute, shows as a failed event in **System
+   health**. A report from before the restore that the app only reads later is just noted in the
+   audit log. Follow those payments in Stripe's dashboard, where a dispute has a deadline to
+   answer. Refunds and disputes of payments the snapshot has are recorded as usual.
 4. **Backups.** Check that **System health** shows a new successful backup. New snapshots
    continue after a restore, but the bucket's old snapshots aren't pruned until the owner
    uses **Confirm the old server is gone** in Settings or on the Last backup tile and confirms

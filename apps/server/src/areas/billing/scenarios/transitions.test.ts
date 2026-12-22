@@ -239,8 +239,9 @@ describe('billing scenarios: PostgreSQL invoice transitions and published effect
       paidAt: f.clock.now().toISOString(), method };
     await f.transitions.manualPayment(f.context, manual);
     expect((await f.transitions.manualPayment(f.context, manual)).outcome).toBe('ignored');
+    // Paid after staff recorded theirs, so it can't be the payment they recorded.
     const checkoutSuccess: CardSuccess = { method: 'card', invoiceId: f.invoice.id, paymentId: f.success.paymentId,
-      paymentIntentId: f.success.paymentIntentId, chargeId: f.success.chargeId, paidAt: f.success.paidAt,
+      paymentIntentId: f.success.paymentIntentId, chargeId: f.success.chargeId, paidAt: new Date(f.clock.now().getTime() + 1000).toISOString(),
       amountCents: f.success.amountCents, currency: f.success.currency };
     expect(await f.transitions.cardSucceeded(f.context, checkoutSuccess)).toMatchObject({ outcome: 'duplicate_payment', invoice: { status: 'paid' } });
     await f.transitions.cardSucceeded(f.context, checkoutSuccess);

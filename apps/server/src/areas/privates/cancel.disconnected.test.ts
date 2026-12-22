@@ -9,6 +9,7 @@ import { stripeTestPaymentReference } from '@plaingym/shared/contracts';
 import { FakePayments, type Dispute } from '../../infra/payments/index.js';
 import { createBillingAlerts, sendAlertJob } from '../billing/alerts/index.js';
 import { createDisputeRefundWriter } from '../billing/disputes-refunds.js';
+import { recordedByHandReference } from '../billing/paid-by-hand.js';
 import { recordStripeSave } from '../billing/stripe-writes.js';
 import { readEffectWork } from '../billing/transitions/effects.test-helper.js';
 import { createInvoiceTransitions } from '../billing/transitions/index.js';
@@ -161,6 +162,20 @@ describe('a card-paid private lesson cancelled with Stripe disconnected', () => 
     expect(await owed(f)).toBeUndefined();
     expect(await f.read.refunds(invoiceId)).toEqual([]);
   });
+
+  it.each([['disconnected', null], ['connected', 'live']] as const)(
+    'hands back only what staff recorded by hand when Stripe later showed the same payment, with Stripe %s', async (_state, mode) => {
+      const { f, row, invoiceId } = await paidLesson(true);
+      const { id } = await cardPayment(f, invoiceId);
+      await db.forGym(f.gymId, tx => tx.update(paymentRows).set({ accepted: false, reference: recordedByHandReference }).where(eq(paymentRows.id, id)));
+      if (!mode) await saveStripe(f, null);
+      await cancel(f, row.id);
+      await f.run(privateRefundJob, 2);
+      expect((await f.read.commands(row.id))[0]!.completedAt).not.toBeNull();
+      expect((await f.read.audits(privateRefundOwedAction)).map(event => event.after)).toEqual([{ invoiceId, amountCents: 3000, currency: 'USD' }]);
+      expect(await owed(f)).toEqual(counted(invoiceId, 3000));
+      expect(await f.read.refunds(invoiceId)).toEqual([]);
+    });
 
   it.each([['disconnected', null], ['connected', 'live']] as const)(
     'hands back the cash beside a Stripe test-mode payment, with Stripe %s', async (_state, mode) => {

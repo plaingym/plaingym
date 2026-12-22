@@ -24,9 +24,10 @@ export async function lastStripeDisconnect(tx: Transaction, gymId: string) {
     .orderBy(desc(stripeDisconnects.disconnectedAt)).limit(1))[0]?.at;
 }
 
-/** Records a disconnect beside its audit row, in the disconnect's transaction. */
-export async function recordStripeDisconnect(tx: Transaction, gymId: string, audit: { id: string; occurredAt: Date }) {
-  await tx.insert(stripeDisconnects).values({ id: audit.id, gymId, disconnectedAt: audit.occurredAt });
+/** Records a disconnect beside its audit row, in the disconnect's transaction, with what a reconnect needs (`disconnectedGap`). */
+export async function recordStripeDisconnect(tx: Transaction, gymId: string, audit: { id: string; occurredAt: Date },
+  gap: Partial<Pick<typeof stripeDisconnects.$inferInsert, 'accountReference' | 'mode' | 'lastEventAt' | 'unreadSince'>> = {}) {
+  await tx.insert(stripeDisconnects).values({ ...gap, id: audit.id, gymId, disconnectedAt: audit.occurredAt });
 }
 
 /**
