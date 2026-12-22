@@ -65,8 +65,9 @@ checklist or a billing save) and a failed SMS read in a texts save are logged as
 `settings.go_live.read_failed` with the gym ID, the read and the error name.
 
 Webhook readiness uses `WebhookHealthQuery`, implemented by the real inbox by
-default: a processed event and no pending/failed events are ready. It never reads
-webhook payloads. Reconciliation flags pending or processing payment attempts,
+default: a processed event that a webhook delivered (not one only read back,
+`billing/webhooks/inbox.md`, Missed events) and no pending/failed events are ready. It
+never returns webhook payloads. Reconciliation flags pending or processing payment attempts,
 processing invoices, pending refunds and any restore whose latest check did
 not succeed with zero unresolved objects.
 Tagged refund reservations without a processor ID settle automatically once they

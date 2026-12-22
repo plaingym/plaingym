@@ -83,6 +83,7 @@ describe('transaction guards', () => {
     ['payments.findCharge', () => payments.findCharge({ kind: 'charge', id: 'pi' })],
     ['payments.readPaymentObject', () => payments.readPaymentObject({ kind: 'setup', id: 'seti' })],
     ['payments.listChangesSince', () => payments.listChangesSince(new Date(initial))],
+    ['payments.listEventsSince', () => payments.listEventsSince(new Date(initial))],
     ['payments.refund', () => payments.refund({ chargeId: 'pi', amount: 1, idempotencyKey: 'refund' })],
     ['payments.createCheckout', () => payments.createCheckout(checkout)],
     ['payments.expireCheckout', () => payments.expireCheckout('cs')],

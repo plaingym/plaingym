@@ -33,8 +33,10 @@ import { createInvoiceTransitions } from '../billing/transitions/index.js';
 import { registerBillingWebhookHandlers } from '../billing/webhooks/handlers/index.js';
 import { configureWebhookInboxJobs, createWebhookInboxJobs } from '../billing/webhooks/inbox.jobs.js';
 import { createWebhookHealthQuery, createWebhookInbox, testEventSkippedAction, webhookDispatchJob, webhookRequeueJob, type PaymentsResolver } from '../billing/webhooks/inbox.js';
+import { webhookReadBackJob } from '../billing/webhooks/inbox-missed.js';
 import { unfinishedStripeEvents } from '../billing/webhooks/inbox-unfinished.js';
 import { createErasureJobs, redactCustomerJob } from '../members/members.routes.js';
+import { createMissedEvents } from '../setup/stripe-step.missed.js';
 import { createPaymentsResolver, createStripeStep, readStripeConfig } from '../setup/stripe-step.js';
 import { createJoinCleanup } from '../../public/pages/join.cleanup.js';
 import { createIntegrationsService, type IntegrationsOptions } from './integrations.js';
@@ -868,6 +870,34 @@ describe('a Checkout payment whose event used up its retries without a working k
     expect(queue.jobs.map(job => [job.name, job.status])).toEqual([[webhookRequeueJob, 'completed'], [webhookDispatchJob, 'completed']]);
     expect(await f.read()).toEqual(recorded);
   });
+});
+
+it('reads back what a disabled endpoint missed once the key is saved again, and only when that save commits', async () => {
+  const f = await connected('test'), { bill, session } = await f.payPage(), before = clock.now();
+  const { inbox, queue } = inboxFor(Object.assign((gymId: string) => storedKey(gymId), { missedEvents: createMissedEvents({ key, scope: database.forGym, clock }) }));
+  configureWebhookInboxJobs(inbox);
+  await f.stripe.request({ method: 'POST', path: '/v1/webhook_endpoints/' + (await f.config())!.endpointId, params: { disabled: true } });
+  f.stripe.completeCheckout(session.id);
+  f.stripe.send('checkout.session.completed', session.id, before);
+  // Repaired at Stripe, but the save fails: what was missed stays noted, and nothing is queued.
+  const failing = createIntegrationsService({ ...base, scope: (gymId, work) => database.forGym(gymId, async tx => {
+    const saves = () => tx.select().from(auditEvents).where(eq(auditEvents.action, 'integrations.stripe_saved')), count = (await saves()).length;
+    const result = await work(tx);
+    if ((await saves()).length > count) throw new Error('Commit failed');
+    return result;
+  }) });
+  expect((await call(server(f.gymId, f.owner, { service: failing }), 'PUT', '/stripe', { revision: (await row(f.gymId)).revision, restrictedKey: f.apiKey })).status).toBe(500);
+  const noted = (await f.config())!.missed!;
+  expect(noted).toMatchObject({ id: expect.any(String), at: clock.now().toISOString() });
+  expect(await database.forGym(f.gymId, tx => tx.select().from(stripeEvents))).toEqual([]);
+  expect(queue.jobs.filter(job => job.name === webhookReadBackJob)).toEqual([]);
+  // The endpoint is on by now; the next save still finds the unfinished read.
+  expect((await f.saveKey()).status).toBe(200);
+  expect((await f.config())!.missed).toEqual(noted);
+  while (await queue.runNext());
+  expect((await database.forGym(f.gymId, tx => tx.select().from(invoices).where(eq(invoices.id, bill.id))))[0]).toMatchObject({ status: 'paid' });
+  expect(await database.forGym(f.gymId, tx => tx.select().from(payments))).toHaveLength(1);
+  expect((await f.config())!.missed).toMatchObject({ id: noted.id, doneAt: clock.now().toISOString(), stored: 1 });
 });
 
 it('finishes leftover test events, unread, after the switch to live', async () => {

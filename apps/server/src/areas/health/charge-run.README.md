@@ -28,7 +28,12 @@ what the database says. Its `enabledAt(gymId)`, asked only before the silence wa
 reads from the gym's stored Stripe settings when the startup check last enabled a
 disabled endpoint again. Charge attempts from before that don't count either, so the
 warning ends with the repair and comes back only when a later charge goes a day
-unanswered.
+unanswered. Its `missed(gymId, now)` reads from the same settings the dates whose events
+couldn't be read back after the endpoint was off (`areas/billing/webhooks/inbox.md`, Missed
+events). The tile then warns and names them, in the gym's timezone, after a disabled
+endpoint and recent failures but before older failures, pending events and silence. Only
+dates Stripe no longer has, which stay named for 30 days, give way to silence: webhooks
+that stopped since need attention first.
 
 `monitorChargeRunner(runner, { scope, clock, settings })` returns a runner whose
 `daily` method records start and completion in append-only `audit_events`, with

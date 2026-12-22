@@ -189,6 +189,51 @@ try fails. An event whose own requeue job fails its last attempt while queuing i
 same way; a last attempt that fails before it reaches the event (reading the key or the stored event fails) or whose
 lease runs out leaves it blocking until the sweep's next try. An event that first fails after the save blocks as any other does.
 
+## Missed events
+
+Stripe doesn't deliver what it sent while the gym's endpoint was off or deleted
+(`infra/payments/README.md`, Webhook endpoint lifecycle). When the startup check, a key saved
+in Settings → Payments or the setup wizard repairs such an endpoint, one
+`billing.webhooks.read_back` job (`inbox-missed.ts`) lists the account's events with
+`listEventsSince`, newest first, and stores those of the registered types here, under the
+IDs a webhook delivers them with. The unique event ID and the one dispatch job per event keep
+each handled once, whether it comes by webhook, by the job or by both. The job reads each
+event's object to tell whether it is this gym's, never the listed payload, and the handlers
+read it again, so an old event applies the object's current state. The listing leaves out the
+key's other mode. An event whose object the app can't read is logged
+(`billing.webhook.missed_event_unreadable`) and passed over; an error from Stripe ends the
+try.
+
+An event the job stored has `readBack: true` in its payload. It says nothing about whether
+webhooks arrive, so `createWebhookHealthQuery` leaves it out of the last received and
+processed times that Health, Settings and the go-live check show, but counts it while it is pending or
+failed. If Stripe delivers it after all, `receive` stores the delivered payload and time
+instead, and it counts from then on.
+
+What to read is kept as `missed` in the gym's encrypted Stripe settings
+(`areas/setup/stripe-step.missed.ts`), beside the key that can read it. It is written before the
+endpoint is repaired, so a repair cut short is read back from the next start or save. The read starts three
+days and an hour before the last webhook arrived (Stripe gives up its retries of up to three days when it
+finds the endpoint off) or, when that is later, before the repair whose read finished last, since that
+read covered what came before it. It goes at most 30 days back, as long as Stripe keeps events; before any
+event or finished read, the full 30 days. Each page of 50 commits its events, their
+dispatch jobs and the place reached in one transaction, under the gym's row lock and only
+while the settings still hold that read. So a restart goes on where it stopped, and a
+disconnect, or a key for another account or mode, ends it with nothing more stored. A second
+repair before the read finished replaces it with one that covers both gaps from the top.
+The end is audited as `billing.webhook.missed_events_read` with the number stored.
+
+While Stripe is down or limits the rate, the job is deferred: it uses no attempt and tries again
+after at most an hour, for as long as it takes. Any other error, a rejected key included, uses one of its ten attempts, and once
+they run out the next start or key save queues the read again.
+Health names the dates staff must check in Stripe: the whole gap once its read
+is unfinished a day after the repair, and for 30 days the part of the gap that Stripe no
+longer had at the repair or, for a read that waited, at its end. The app knows when the last event
+arrived, not when the endpoint went off or whether Stripe sent anything on those dates, so
+Health says that something may be missing.
+
+## Failures, demo installs and replay
+
 A failed handler records only `handler_failed` and the failure time as
 `failed_at`, preserves any existing `processed_at` (a failed replay cannot erase
 a prior successful dispatch), and rethrows to the queue. When reading the stored
@@ -219,7 +264,8 @@ keeps that list in step with the handlers), and the message is letters and
 spaces only, at most 100 characters. Any other message, a provider's, one
 holding an ID or a name, or a fixed text with punctuation, is never logged.
 Dispatch jobs allow ten attempts with the queue's backoff.
-`createWebhookHealthQuery` exposes only per-gym webhook timestamps, the time of
+`createWebhookHealthQuery` exposes only per-gym webhook timestamps (of delivered events, not
+those only read back: Missed events, above), the time of
 the first Stripe charge attempt since the gym's latest Stripe save or webhook
 endpoint registration (its first ever when there is neither), and unprocessed
 pending/failed counts; it never returns payloads, audit contents or provider

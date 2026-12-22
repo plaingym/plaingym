@@ -116,16 +116,19 @@ export function stripeProvisioner(transport: PaymentTransport, mode: 'test' | 'l
      * Keeps `previous` when this key's account still has it, tagged for this gym, at this install's URL and API version,
      * subscribing it to any missing events and enabling it if Stripe disabled it; otherwise (also when Stripe refuses to
      * enable it) creates a new endpoint. Nothing is deleted here: call `retire` after the new registration is saved.
+     * `repairing` is awaited before a `previous` endpoint that delivers nothing here is enabled or replaced: a disabled one,
+     * one at another URL, or one this key doesn't show (deleted, or in another account: `found` is then false).
      */
-    async register(gymId: string, origin: string, revision: number, previous?: WebhookRegistration): Promise<WebhookRegistration & { reused: boolean }> {
+    async register(gymId: string, origin: string, revision: number, previous?: WebhookRegistration,
+      repairing?: (found: boolean) => Promise<void>): Promise<WebhookRegistration & { reused: boolean }> {
       assertNoTransaction('payments.registerWebhook');
       const url = webhookUrl(origin);
       if (previous) {
-        const endpoint = await read(previous.endpointId);
+        const endpoint = await read(previous.endpointId), delivering = !!endpoint && ours(endpoint, gymId, url) && isEnabled(endpoint);
+        if (!delivering) await repairing?.(!!endpoint);
         if (endpoint && ours(endpoint, gymId, url) && endpoint.api_version === STRIPE_API_VERSION) {
-          const enabled = isEnabled(endpoint);
-          if (enabled && !sameEvents(endpoint.enabled_events)) await updateEvents(previous.endpointId);
-          if (enabled || await enable(previous.endpointId)) return { ...previous, reused: true };
+          if (delivering && !sameEvents(endpoint.enabled_events)) await updateEvents(previous.endpointId);
+          if (delivering || await enable(previous.endpointId)) return { ...previous, reused: true };
         }
       }
       return { ...await create(gymId, url, gymId + ':webhook:' + revision), reused: false };
@@ -171,12 +174,18 @@ export function stripeProvisioner(transport: PaymentTransport, mode: 'test' | 'l
      * replaces the endpoint (a new signing secret the caller must store, then `retire`).
      * An endpoint that no longer exists (only a 404 resource_missing on its ID counts; any other read error is raised) is
      * recreated the same way. One not tagged for this gym, at another URL, or in the other mode is reported and left alone.
+     * `repairing` is awaited before a missing or disabled endpoint is recreated, enabled or replaced, so the caller can note
+     * that events were missed before any arrive again.
      */
-    async check(gymId: string, origin: string, stored: WebhookRegistration): Promise<WebhookCheck> {
+    async check(gymId: string, origin: string, stored: WebhookRegistration, repairing?: () => Promise<void>): Promise<WebhookCheck> {
       assertNoTransaction('payments.checkWebhook');
       const url = webhookUrl(origin), endpoint = await read(stored.endpointId);
-      if (!endpoint) return { status: 'recreated', registration: await create(gymId, url, gymId + ':webhook:recreate:' + stored.endpointId) };
+      if (!endpoint) {
+        await repairing?.();
+        return { status: 'recreated', registration: await create(gymId, url, gymId + ':webhook:recreate:' + stored.endpointId) };
+      }
       if (!ours(endpoint, gymId, url)) return { status: 'skipped' };
+      if (!isEnabled(endpoint)) await repairing?.();
       if (endpoint.api_version !== STRIPE_API_VERSION)
         return { status: 'replaced', registration: await create(gymId, url, gymId + ':webhook:replace:' + stored.endpointId + ':' + STRIPE_API_VERSION) };
       if (!isEnabled(endpoint)) return await enable(stored.endpointId) ? { status: 'reenabled' }

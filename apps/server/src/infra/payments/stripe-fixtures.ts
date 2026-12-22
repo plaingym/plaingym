@@ -16,6 +16,8 @@ export class StripeFixtures implements PaymentTransport {
   readonly requests: ProviderRequest[] = [];
   readonly #keys = new Map<string, { request: ProviderRequest; result: ObjectData }>();
   readonly #changes: ObjectData[] = [];
+  /** Events a test sent, listed newest first as Stripe lists them; until one is, the listing has one untyped event per change. */
+  readonly sentEvents: ObjectData[] = [];
   #nextId: number;
   /** `firstId` keeps a second fixture's generated IDs clear of objects an earlier fixture stored for the same gym. */
   constructor(readonly gymId: string, readonly now = 1792756800, firstId = 0) {
@@ -78,6 +80,27 @@ export class StripeFixtures implements PaymentTransport {
     intent.latest_charge = this.#store('ch', { object: 'charge', payment_intent: intent.id, metadata: intent.metadata,
       payment_method_details: { type, [type]: { mandate } } }).id;
   }
+  /**
+   * Adds an event about a stored object to the account's history and returns it as a webhook would carry it. The payload is
+   * the object as it is now, in the account's own older API version unless `values` says otherwise.
+   */
+  send(type: string, objectId: string, at: Date, values: ObjectData = {}): ObjectData {
+    const event: ObjectData = { id: 'evt_' + this.gymId.replaceAll('-', '') + '_' + (this.sentEvents.length + 1), object: 'event', type,
+      created: Math.floor(at.getTime() / 1000), livemode: false, api_version: '2020-08-27',
+      data: { object: structuredClone(this.objects.get(objectId)!) }, ...values };
+    this.sentEvents.push(event);
+    return structuredClone(event);
+  }
+  #listSent(params: ObjectData): ObjectData {
+    const { gte } = (params.created ?? {}) as { gte?: number }, types = params.types as string[] | undefined;
+    if (types && types.length > 20) throw Object.assign(new Error('Too many types'), { type: 'StripeInvalidRequestError', statusCode: 400 });
+    const listed = this.sentEvents.filter(event => Number(event.created) >= (gte ?? 0) && (!types || types.includes(String(event.type))))
+      .sort((a, b) => Number(b.created) - Number(a.created));
+    const after = params.starting_after ? listed.findIndex(event => event.id === params.starting_after) + 1 : 0;
+    if (params.starting_after && !after) throw Object.assign(new Error('No such event'), { type: 'StripeInvalidRequestError', code: 'resource_missing', statusCode: 400 });
+    const limit = Number(params.limit ?? 10);
+    return { data: listed.slice(after, after + limit), has_more: after + limit < listed.length };
+  }
   /** Settle a processing debit and return a Stripe event envelope suitable for signed webhook delivery and replay. */
   settle(intentId: string) {
     const intent = this.objects.get(intentId);
@@ -128,6 +151,7 @@ export class StripeFixtures implements PaymentTransport {
     const objectId = parts[resource === 'checkout/sessions' ? 2 : 1];
     const action = parts[resource === 'checkout/sessions' ? 3 : 2];
     const params = input.params ?? {};
+    if (input.method === 'GET' && resource === 'events' && this.sentEvents.length) return this.#listSent(params);
     if (input.method === 'GET' && !objectId) {
       const kind: Record<string, string> = { customers: 'customer', payment_intents: 'payment_intent', refunds: 'refund',
         disputes: 'dispute', charges: 'charge', setup_intents: 'setup_intent', payment_methods: 'payment_method', webhook_endpoints: 'webhook_endpoint', 'checkout/sessions': 'checkout.session' };

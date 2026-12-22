@@ -230,11 +230,13 @@ describe('Settings → Payments', () => {
     // Saving the same key again repairs an endpoint Stripe disabled, and keeps its signing secret.
     await account('rk_test_first').request({ method: 'POST', path: '/v1/webhook_endpoints/' + firstConfig.endpointId, params: { disabled: true } });
     expect((await save('rk_test_first')).status).toBe(200);
-    expect(await stripeOf()).toEqual(firstConfig);
+    // What it missed while it was off is noted beside the key.
+    expect(await stripeOf()).toEqual({ ...firstConfig, missed: expect.objectContaining({ id: expect.any(String), at: clock.now().toISOString() }) });
     expect(account('rk_test_first').objects.get(firstConfig.endpointId)).toMatchObject({ status: 'enabled' });
     const other = await save('rk_test_other');
     expect(other.status).toBe(200);
-    expect(await stripeOf()).toMatchObject({ apiKey: 'rk_test_other' });
+    // Another account's key can't read those events, so they are dropped.
+    expect(await stripeOf()).toEqual({ apiKey: 'rk_test_other', mode: 'test', endpointId: expect.any(String), webhookSecret: expect.any(String) });
     // The old account's endpoint is removed once the new settings are saved.
     expect(account('rk_test_first').objects.has(firstConfig.endpointId)).toBe(false);
     const [audit] = await database.forGym(gymA, (tx) => tx.select().from(auditEvents).where(eq(auditEvents.action, 'integrations.stripe_saved')));

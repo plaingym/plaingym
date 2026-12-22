@@ -12,14 +12,18 @@ import { StripePayments, stripeTransport } from '../../infra/payments/stripe.js'
 import { StripePermissionError, stripeProvisioner } from '../../infra/payments/setup.js';
 import type { PaymentTransport } from '../../infra/payments/transport.js';
 import { recordStripeSave } from '../billing/stripe-writes.js';
+import type { PaymentsResolver } from '../billing/webhooks/inbox.js';
 import { configuredWebhookInbox } from '../billing/webhooks/inbox.jobs.js';
 import { pauseRestoredBillingForStripe } from '../settings/go-live.restore.js';
 import { importedOnly, readsStripeReference, savedStripeMode, stripeReference } from '../settings/integrations.query.js';
 import { setupError } from './setup.language.js';
+import { createMissedEvents, keptMissed, queueMissed, type StripeMissedEvents, type StripeMissedEventStore } from './stripe-step.missed.js';
 
 export interface StripeConfig { apiKey: string; endpointId: string; webhookSecret: string; mode: 'test' | 'live';
   /** When the startup check last enabled this endpoint again after Stripe had disabled it (ISO). A key save drops it. */
-  enabledAt?: string }
+  enabledAt?: string;
+  /** What Stripe sent while the endpoint was off, to be read back. A key save for the same account and mode keeps it. */
+  missed?: StripeMissedEvents }
 export type StripeProvisioner = ReturnType<typeof stripeProvisioner>;
 /** A test's fake provisioner for a key; it's told `testOnly`, so it can refuse a live key as the real transport does. */
 export type StripeProvisionerFactory = (key: string, testOnly: boolean) => StripeProvisioner;
@@ -58,23 +62,32 @@ export function restrictedKeyMode(restrictedKey: string, refuse: LiveKeyRefusal 
  * permissions and registers (or reuses) the gym's webhook endpoint, all outside any transaction; the caller saves the
  * result, then calls `retireStale`.
  */
-export function createStripeConnection(options: { provisioner?: StripeProvisionerFactory | undefined } & LiveKeyRefusal) {
+export function createStripeConnection(options: { provisioner?: StripeProvisionerFactory | undefined; missed: Pick<StripeMissedEventStore, 'note'> } & LiveKeyRefusal) {
   // A local test install connects test-mode keys only: its transport refuses any other, whatever the caller checked. The one
   // exception is `retireStale` removing a previous live key's endpoint (a read and a delete, never a charge).
   const testOnly = options.testInstall === true;
   return {
-    /** `checked` runs after the permission probe and before any endpoint is registered (Settings checks the account there). */
+    /**
+     * `checked` runs after the permission probe and before any endpoint is registered (Settings checks the account there);
+     * it answers whether the key read an object of the app's own, which proves the account. In the result, `sameAccount` says
+     * whether the key is for the previous key's account. Only then does a repaired endpoint have events to read back: they
+     * are noted in the stored settings before the repair, and the save takes them over (`keptMissed`).
+     */
     async connect(gymId: string, origin: string, revision: number, restrictedKey: string, previous: StripeConfig | null,
-      checked?: () => Promise<void>): Promise<{ config: StripeConfig; reused: boolean }> {
+      checked?: () => Promise<boolean>): Promise<{ config: StripeConfig; reused: boolean; sameAccount: boolean }> {
       const mode = restrictedKeyMode(restrictedKey, options);
       const provisioner = provisionerFor(options.provisioner, restrictedKey, mode, testOnly);
       await provisioner.validate();
-      await checked?.();
+      let sameAccount = await checked?.() === true || previous?.apiKey === restrictedKey;
       // The signing secret exists only at creation, so a stored endpoint the new key can still see is kept (and its events
       // brought up to date); otherwise a new one is created. Nothing is deleted until the new settings are saved.
       const endpoint = await provisioner.register(gymId, origin, revision,
-        previous ? { endpointId: previous.endpointId, webhookSecret: previous.webhookSecret } : undefined);
-      return { config: { apiKey: restrictedKey, mode, endpointId: endpoint.endpointId, webhookSecret: endpoint.webhookSecret }, reused: endpoint.reused };
+        previous ? { endpointId: previous.endpointId, webhookSecret: previous.webhookSecret } : undefined, async (found) => {
+          // A key that shows the stored endpoint is for the account it's in.
+          sameAccount ||= found;
+          if (sameAccount && previous?.mode === mode) await options.missed.note(gymId, previous.endpointId);
+        });
+      return { config: { apiKey: restrictedKey, mode, endpointId: endpoint.endpointId, webhookSecret: endpoint.webhookSecret }, reused: endpoint.reused, sameAccount };
     },
     /** After the new settings are saved: delete this gym's other endpoints, then the old one if the key moved to another account. Failures are logged, never raised. */
     async retireStale(gymId: string, origin: string, previous: StripeConfig | null, config: StripeConfig | null, kept: boolean): Promise<void> {
@@ -115,7 +128,7 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
   const scope = options.scope ?? forGym, clock = options.clock ?? systemClock;
   const refuse = { demoMode: options.demoMode, testInstall: options.testInstall };
   const transportFor = options.transport ?? ((apiKey: string) => stripeTransport(apiKey, { testOnly: options.testInstall === true }));
-  const connection = createStripeConnection({ provisioner: options.provisioner, ...refuse });
+  const connection = createStripeConnection({ provisioner: options.provisioner, missed: createMissedEvents({ key: options.key, scope, clock }), ...refuse });
   async function current(context: MutationContext, revision: number, references: boolean) {
     return scope(context.gymId, async (tx) => {
       const [gym] = await tx.select().from(gyms).where(eq(gyms.id, context.gymId));
@@ -140,7 +153,7 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
     async configure(context: MutationContext, input: SetupStripeRequest) {
       const { gym: before, reference, saved: savedMode } = await current(context, input.revision, input.choice === 'configure');
       const previous = readStripeConfig(options.key, before.stripeConfig, context.gymId);
-      let config: StripeConfig | null = null, reused = false, checked: typeof reference = null;
+      let config: StripeConfig | null = null, reused = false, sameAccount = false, checked: typeof reference = null;
       if (input.choice === 'configure') {
         const mode = restrictedKeyMode(input.restrictedKey, refuse);
         const locked = previous?.mode ?? (reference?.own ? savedMode : null);
@@ -149,9 +162,10 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
         checked = reference && !importedOnly(previous, reference) ? reference : null;
         try {
           // After the permission probe, so a key missing a permission is told which one; before any endpoint is registered.
-          ({ config, reused } = await connection.connect(context.gymId, options.origin, input.revision, input.restrictedKey, previous, async () => {
+          ({ config, reused, sameAccount } = await connection.connect(context.gymId, options.origin, input.revision, input.restrictedKey, previous, async () => {
             if (checked && !await readsStripeReference(transportFor(input.restrictedKey), checked))
               throw new AppError('invalid_request', setupError('setup/errors:stripeAccountLocked'), { restrictedKey: ['account_locked'] });
+            return checked?.own === true;
           }));
         } catch (error) { throw stripeFailure(context.gymId, error, 'setup.stripe_key_failed'); }
       }
@@ -172,6 +186,7 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
           const now = await stripeReference(tx, context.gymId);
           if (now !== null && !importedOnly(was, now)) throw new AppError('conflict', setupError('setup/errors:stripeCustomersRecorded'));
         }
+        if (config) config = { ...config, ...keptMissed(was, config, sameAccount) };
         const paused = config && await pauseRestoredBillingForStripe(tx, context, gym.billingEnabled, clock.now(), config.mode);
         const updated = assertRevised(await tx.update(gyms).set({
           ...(paused ? { billingEnabled: false } : {}),
@@ -186,6 +201,7 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
         await recordStripeSave(tx, context.gymId, { auditId: audit.id, before: was?.mode ?? null, after: config?.mode ?? null });
         // As the Payments save does: only the app's own references prove the events' account.
         if (config) await configuredWebhookInbox()?.keySaved(transaction, { id: audit.id, timezone: gym.timezone, sameAccount: checked?.own === true });
+        await queueMissed(transaction, config, gym.timezone);
         return { configured: !!config, mode: config?.mode ?? null, webhookRegistered: !!config, revision: updated.revision };
       });
       await connection.retireStale(context.gymId, options.origin, previous, config, reused);
@@ -193,10 +209,14 @@ export function createStripeStep(options: { key: Buffer; origin: string; clock?:
     },
   };
 }
-/** Each gym's payments from its stored Stripe settings. A local test install (`testOnly`) never uses a stored live key. */
-export function createPaymentsResolver(options: { key: Buffer; scope?: typeof forGym; clock?: Clock; testOnly?: boolean }) {
-  const scope = options.scope ?? forGym;
-  return async (gymId: string) => {
+/**
+ * Each gym's payments from its stored Stripe settings. A local test install (`testOnly`) never uses a stored live key.
+ * Its `missedEvents` are what the webhook inbox still has to read back for the stored key.
+ */
+export function createPaymentsResolver(options: { key: Buffer; scope?: typeof forGym; clock?: Clock; testOnly?: boolean }):
+  ((gymId: string) => Promise<StripePayments | null>) & Pick<PaymentsResolver, 'missedEvents'> {
+  const scope = options.scope ?? forGym, { read, advance } = createMissedEvents(options);
+  const resolve = async (gymId: string) => {
     const encrypted = await scope(gymId, async (tx) => (await tx.select({ config: gyms.stripeConfig }).from(gyms).where(eq(gyms.id, gymId)))[0]?.config);
     if (!encrypted) return null;
     const config = JSON.parse(decryptSecret(options.key, { secretClass: 'stripe_config', owner: gymId }, encrypted)) as StripeConfig;
@@ -204,4 +224,5 @@ export function createPaymentsResolver(options: { key: Buffer; scope?: typeof fo
     return new StripePayments(gymId, { transport: stripeTransport(config.apiKey, { testOnly: options.testOnly === true }), webhookSecret: config.webhookSecret, mode: config.mode,
       ...(options.clock ? { clock: options.clock } : {}) });
   };
+  return Object.assign(resolve, { missedEvents: { read, advance } });
 }

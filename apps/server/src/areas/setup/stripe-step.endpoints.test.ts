@@ -13,6 +13,7 @@ import { stripeProvisioner } from '../../infra/payments/setup.js';
 import { createWebhookHealthQuery } from '../billing/webhooks/inbox.js';
 import { createStripeHealthProvider } from '../health/stripe.js';
 import { createStripeEndpointCheck, createStripeEndpointDisabled } from './stripe-step.endpoints.js';
+import { createMissedEvents } from './stripe-step.missed.js';
 import type { StripeConfig, StripeProvisioner } from './stripe-step.js';
 
 const database = useTestDatabase(), factory = createFactories(database), clock = new TestClock('2026-10-29T12:00:00Z');
@@ -76,6 +77,25 @@ it('replaces an endpoint at another API version, storing the new signing secret 
   expect(JSON.stringify([audits, logs.lines])).not.toMatch(/rk_test_|fixture-signing-secret|whsec_/);
   expect(logs.lines).toContainEqual(expect.objectContaining({ event: 'payments.webhook_endpoint_replaced', gymId: gym.gymId }));
 });
+it('deletes the old endpoint also when queueing an unfinished read fails after the new one is saved', async () => {
+  const gym = await gymWith((gymId, apiKey) => add(apiKey, params(gymId, { api_version: '2025-01-01.old' })));
+  const at = clock.now().toISOString(), config: StripeConfig = { ...gym.config, missed: { id: uuidv7(), since: at, from: at, at } };
+  await database.forGym(gym.gymId, (tx) => tx.update(gyms).set({
+    stripeConfig: encryptSecret(key, { secretClass: 'stripe_config', owner: gym.gymId }, JSON.stringify(config)) }).where(eq(gyms.id, gym.gymId)));
+  const logs = capture();
+  // The database goes away once the replacement is saved and audited.
+  try {
+    await checkFor([gym.gymId], { scope: (gymId, work) => database.forGym(gymId, async (tx) => {
+      if ((await tx.select().from(auditEvents)).length) throw new Error('Connection lost');
+      return work(tx);
+    }) }).run();
+  } finally { logs.done(); }
+  expect(logs.lines).toContainEqual(expect.objectContaining({ event: 'payments.webhook_check_failed', gymId: gym.gymId }));
+  const saved = (await readConfig(gym.gymId))!;
+  expect(saved.endpointId).not.toBe(gym.config.endpointId);
+  expect(saved.missed).toEqual(config.missed);
+  expect(ids(gym.apiKey)).toEqual([saved.endpointId]);
+});
 const disable = (apiKey: string, id: string) =>
   account(apiKey).request({ method: 'POST', path: '/v1/webhook_endpoints/' + id, params: { disabled: true } });
 it('enables an endpoint Stripe disabled, keeping its secret, and reports it', async () => {
@@ -86,7 +106,9 @@ it('enables an endpoint Stripe disabled, keeping its secret, and reports it', as
   try { await checkFor([gym.gymId]).run(); } finally { logs.done(); }
   expect(account(gym.apiKey).objects.get(gym.config.endpointId)).toMatchObject({ status: 'enabled' });
   expect(account(gym.apiKey).objects.get(foreign)).toMatchObject({ status: 'disabled' });
-  expect(await readConfig(gym.gymId)).toEqual({ ...gym.config, enabledAt: clock.now().toISOString() });
+  // What it missed is noted too; with no event ever received, that is all Stripe still has.
+  expect(await readConfig(gym.gymId)).toEqual({ ...gym.config, enabledAt: clock.now().toISOString(),
+    missed: { id: expect.any(String), since: '2026-09-29T12:00:00.000Z', from: null, at: clock.now().toISOString() } });
   expect(logs.lines).toEqual([expect.objectContaining({ event: 'payments.webhook_endpoint_reenabled', gymId: gym.gymId })]);
   const audits = await database.forGym(gym.gymId, (tx) => tx.select().from(auditEvents));
   expect(audits).toMatchObject([{ actorKind: 'system', action: 'payments.webhook_endpoint_reenabled',
@@ -130,6 +152,9 @@ describe('Health\'s silence warning after the startup check enables an endpoint 
     };
     expect(await tile(0)).toMatchObject({ status: 'error', message: expect.stringContaining('disabled in Stripe') });
     await checkFor([gym.gymId]).run();
+    // The queued job reads back what was missed; left unread, those dates would be the warning a day later.
+    const missed = createMissedEvents({ key, scope: database.forGym, clock }), read = (await missed.read(gym.gymId))!;
+    await database.forGym(gym.gymId, (tx) => missed.advance(tx, gym.gymId, read.id, { cursor: null, stored: 0 }));
     return tile;
   }
   it.each([['with', true], ['without', false]] as const)('stays off for a charge made before the repair, in a gym %s earlier events', async (_name, event) => {

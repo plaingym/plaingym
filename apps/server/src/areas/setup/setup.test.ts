@@ -234,7 +234,7 @@ describe('first-boot setup', () => {
     revision = (await service.status()).revision;
     const stripe = await call('/api/setup/stripe', 'PUT', { choice: 'configure', restrictedKey: 'rk_test_PrivateSetupKey', revision }, cookie);
     expect(await stripe.json()).toMatchObject({ data: { configured: true, mode: 'test', webhookRegistered: true } });
-    expect(registered).toHaveBeenCalledWith(gymId, origin, revision, undefined);
+    expect(registered).toHaveBeenCalledWith(gymId, origin, revision, undefined, expect.any(Function));
     const [configured] = await database.forSystem((tx) => tx.select().from(gyms));
     expect(JSON.parse(decryptSecret(key, { secretClass: 'stripe_config', owner: gymId }, configured!.stripeConfig!))).toEqual({ apiKey: 'rk_test_PrivateSetupKey',
       mode: 'test', endpointId: 'we_synthetic', webhookSecret: 'whsec_private_signing_secret' });

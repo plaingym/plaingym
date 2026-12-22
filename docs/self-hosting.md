@@ -193,7 +193,11 @@ again, and every change is recorded in the audit log without them.
   endpoint is registered. A new restricted key is checked and its webhook endpoint
   kept or replaced exactly as in setup. Stripe disables an endpoint it can't reach for
   several days; pasting the same key again turns it back on (so does restarting the
-  app), and **Health** warns when webhooks stop arriving. Once any household has a Stripe customer,
+  app), and **Health** warns when webhooks stop arriving. The app then reads from Stripe the
+  payments, refunds and disputes it missed. Stripe keeps them for 30 days: if no event had
+  arrived for longer than that, some may be missing, and **Health** names the dates to check in
+  Stripe. It also does when they still can't be read after a day.
+  Once any household has a Stripe customer,
   a card is saved or a card payment exists, the new key must be for the same Stripe
   account and the same mode: those customers, cards and payments belong to it.
   To go live after trying billing in test mode, paste the live key: the page lists

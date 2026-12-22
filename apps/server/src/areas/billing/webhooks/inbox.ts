@@ -14,12 +14,17 @@ import { ensureCaughtUp } from '../../../core/ensure-caught-up.js';
 import { stripeDisconnected } from '../../settings/stripe-disconnected.js';
 import { recordExpiredSessions } from '../expired-sessions.js';
 import { createWebhookInboxRecovery, discountEarlierAttempt, putBackSkipped, recoveryStart, resetRedeliveredDispatch, restartTriedEvents } from './inbox-recovery.js';
+import { createMissedEventReader, deliveredEvent, isReadBack, type MissedEvents } from './inbox-missed.js';
 import { closingEvent, unprocessedStripeEvents } from './inbox-unfinished.js';
 import { expiryFinishedAction, latestTestSwitch, stripeSwitchSnapshot, StripeTestModeSwitched, withProviderWrites } from '../stripe-writes.js';
 
 export const webhookDispatchJob = 'billing.webhooks.dispatch';
 export const webhookRequeueJob = 'billing.webhooks.requeue';
-export type PaymentsResolver = (gymId: string) => Promise<Payments | null>;
+export interface PaymentsResolver {
+  (gymId: string): Promise<Payments | null>;
+  /** What the stored key can still read back after its webhook endpoint was off. A resolver without it reads nothing back. */
+  readonly missedEvents?: MissedEvents;
+}
 /** Handlers re-read payment objects through Payments and apply idempotent transitions. */
 export type WebhookHandler = (event: PaymentEvent, context: JobContext & { payments: Payments }) => Promise<void>;
 /**
@@ -140,6 +145,8 @@ export function createWebhookInbox(options: {
       await resetRedeliveredDispatch({ job: webhookDispatchJob, scope, clock, recovery: options.recovery }, gymId, row.id, jobId, savedKey);
   }
   return {
+    ...createMissedEventReader({ missed: options.paymentsFor.missedEvents, paymentsFor: options.paymentsFor, jobs: options.jobs,
+      recovery: options.recovery, dispatchJob: webhookDispatchJob, types: () => [...handlers.keys()], scope, clock }),
     recoverFailed: createWebhookInboxRecovery({ job: webhookDispatchJob, scope, clock, ...(options.recovery ? { recovery: options.recovery } : {}) }),
     register(type: string, handler: WebhookHandler) {
       if (!type || handlers.has(type)) throw new Error('Duplicate or empty webhook handler');
@@ -158,6 +165,9 @@ export function createWebhookInbox(options: {
       // A delivery can die after insertion but before enqueue. A duplicate repairs that gap;
       // the queue's persistent idempotency key still creates only one dispatch job.
       const row = await stored(gymId, event.id);
+      // One already read back has now arrived by webhook, so from here on it counts as delivered.
+      if (row && isReadBack(row.payload)) await scope(gymId, tx => tx.update(stripeEvents).set({ payload, receivedAt: clock.now() })
+        .where(match(gymId, event.id)));
       if (!row || row.processedAt) return;
       await queueDispatch(gymId, timezone, row);
     },
@@ -315,8 +325,9 @@ export function createWebhookHealthQuery(scope: typeof forGym = forGym, clock: C
   return { async get(gymId) {
     const since = new Date(clock.now().getTime() - recentWebhookFailureMs);
     return scope(gymId, async (tx) => {
+      // An event only read back doesn't show that webhooks arrive. The counts below take it in: it still has to be processed.
       const [times] = await tx.select({ received: max(stripeEvents.receivedAt), processed: max(stripeEvents.processedAt) })
-        .from(stripeEvents).where(eq(stripeEvents.gymId, gymId));
+        .from(stripeEvents).where(and(eq(stripeEvents.gymId, gymId), deliveredEvent));
       const [pending] = await tx.select({ total: count() }).from(stripeEvents)
         .where(and(eq(stripeEvents.gymId, gymId), isNull(stripeEvents.processedAt), isNull(stripeEvents.error)));
       const [failed] = await tx.select({ total: count() }).from(stripeEvents)

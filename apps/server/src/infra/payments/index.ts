@@ -224,6 +224,18 @@ export interface PaymentEvent {
   readonly objectId: string;
   readonly objectKind: PaymentObjectReference['kind'];
 }
+/**
+ * One event of the account's own history, in the key's mode. Its gym isn't checked: read the object with
+ * `readPaymentObject` before taking the event in. It never carries the object, whose shape may be another API version's.
+ */
+export type ListedPaymentEvent = Omit<PaymentEvent, 'gymId'>;
+export interface PaymentEventQuery {
+  readonly cursor?: string;
+  /** At most 100, the default. */
+  readonly limit?: number;
+  /** Only these event types. */
+  readonly types?: readonly string[];
+}
 export interface DetachOptions { readonly redactBillingDetails?: boolean }
 /** Result of `clearCustomerEmail`: whether any email, name or phone matched, and the methods left holding the placeholder email. */
 export interface ClearedCustomerEmail { matched: boolean; placeholderMethods: readonly string[]; failedMethods: readonly string[] }
@@ -269,6 +281,11 @@ export interface Payments {
     changes: readonly PaymentChange[];
     nextCursor: string | null;
   }>;
+  /**
+   * The account's events created at or after `since`, newest first, with the IDs a webhook delivers them under. The
+   * provider keeps events for 30 days. A page can be empty while `nextCursor` isn't null.
+   */
+  listEventsSince(since: Date, options?: PaymentEventQuery): Promise<{ events: readonly ListedPaymentEvent[]; nextCursor: string | null }>;
   refund(request: RefundRequest): Promise<Refund>;
   createCheckout(request: CheckoutRequest): Promise<CheckoutSession>;
   expireCheckout(id: string): Promise<CheckoutExpiry>;
@@ -425,6 +442,7 @@ export class FakePayments implements Payments {
   readonly #customers: ({ id: string; email: string | null; gymId: string | null; name?: string; householdId?: string; deleted?: boolean } & CustomerDetails)[] = [];
   readonly #billing = new Map<string, BillingDetails>();
   readonly #changes: ChangeRecord[] = [];
+  readonly #events: { event: ListedPaymentEvent; createdAt: Date }[] = [];
   readonly #idempotency = new Map<string, IdempotentRecord>();
   readonly #uncertain = new Set<string>();
   #confirmation: Confirmation | { error: unknown } = 'succeeded';
@@ -490,8 +508,35 @@ export class FakePayments implements Payments {
     return `${prefix}_${++this.#nextId}`;
   }
   #record(kind: ChangeRecord['kind'], id: string): void {
+    const first = !this.#changes.some(change => change.kind === kind && change.id === id);
     this.#changes.push({ kind, id, changedAt: this.clock.now() });
+    const type = this.#eventType(kind, id, first);
+    if (type) this.recordEvent({ id: 'evt_' + this.gymId + '_' + (this.#events.length + 1), type, objectId: id, objectKind: kind });
   }
+  /** The event a change sends, or undefined for one the provider reports none for (a Checkout page opened). */
+  #eventType(kind: ChangeRecord['kind'], id: string, first: boolean): string | undefined {
+    switch (kind) {
+      case 'charge': {
+        const charge = this.#charges.get(id)!;
+        return 'payment_intent.' + (first && charge.status === 'pending' ? 'created' : charge.status === 'succeeded' ? 'succeeded'
+          : charge.status === 'processing' ? 'processing' : charge.status === 'action_required' ? 'requires_action'
+            : charge.status === 'failed' && charge.code === 'canceled' ? 'canceled' : 'payment_failed');
+      }
+      case 'checkout': {
+        const { status } = this.#checkouts.get(id)!;
+        return status === 'open' ? undefined : status === 'expired' ? 'checkout.session.expired' : 'checkout.session.completed';
+      }
+      case 'refund': return first ? 'refund.created' : this.#refunds.get(id)!.status === 'failed' ? 'refund.failed' : 'refund.updated';
+      case 'dispute': return 'charge.dispute.' + (first ? 'created' : this.#disputes.get(id)!.status === 'open' ? 'updated' : 'closed');
+      case 'setup': {
+        const { status } = this.#setups.get(id)!;
+        return status === 'succeeded' ? 'setup_intent.succeeded' : status === 'failed' ? 'setup_intent.setup_failed' : undefined;
+      }
+      case 'payment_method': return first ? 'payment_method.attached' : 'payment_method.updated';
+    }
+  }
+  /** Adds an event to the account's history as it stands, such as one about another gym's object. */
+  recordEvent(event: ListedPaymentEvent): void { this.#events.push({ event: { ...event }, createdAt: this.clock.now() }); }
   /** An open session past its requested expiry reads as expired, as the provider reports it. */
   #lapse(id: string): void {
     const session = this.#checkouts.get(id), expiresAt = this.#checkoutRequests.get(id)?.expiresAt;
@@ -913,6 +958,18 @@ export class FakePayments implements Payments {
       changes,
       nextCursor: start + limit < records.length ? String(start + limit) : null,
     });
+  }
+  async listEventsSince(since: Date, options: PaymentEventQuery = {}) {
+    assertNoTransaction('payments.listEventsSince');
+    const limit = options.limit ?? 100;
+    if (!Number.isFinite(since.getTime()) || !Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid event page');
+    const listed = this.#events.filter(({ event, createdAt }) => createdAt >= since && (!options.types || options.types.includes(event.type)))
+      .map(({ event }) => event).reverse();
+    // As at Stripe, the cursor names the last event read, so events added meanwhile shift nothing.
+    const after = options.cursor === undefined ? 0 : listed.findIndex(event => event.id === options.cursor) + 1;
+    if (options.cursor !== undefined && !after) return { events: [], nextCursor: null };
+    const events = structuredClone(listed.slice(after, after + limit));
+    return { events, nextCursor: after + limit < listed.length ? events.at(-1)!.id : null };
   }
   async findCustomerByEmail(email: string): Promise<readonly CustomerMatch[]> {
     assertNoTransaction('payments.findCustomerByEmail');

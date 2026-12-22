@@ -25,6 +25,7 @@ import type { PaymentTransport } from '../../infra/payments/transport.js';
 import { setupTestMessage } from '../../emails/setup/setup.js';
 import { localTestMode } from '../../core/local-test-mode.js';
 import { createStripeConnection, readStripeConfig, restrictedKeyMode, stripeFailure, type StripeConfig, type StripeProvisionerFactory } from '../setup/stripe-step.js';
+import { createMissedEvents, keptMissed, queueMissed } from '../setup/stripe-step.missed.js';
 import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { pauseRestoredBillingForStripe } from './go-live.restore.js';
 import { backupColumns, backupKeyPair, newBlobKey, recipientOf } from '../setup/backup-key.js';
@@ -126,7 +127,7 @@ export function createIntegrationsService(options: IntegrationsOptions) {
   const google = createGoogleClientResolver({ key: options.key, env: options.env, tenancy: options.config.tenancy, scope });
   // A local test install (`LOCAL_TEST_MODE`, read from the runtime's environment) takes test-mode Stripe keys only.
   const testInstall = localTestMode(options.env);
-  const stripe = createStripeConnection({ provisioner: options.provisioner, testInstall });
+  const stripe = createStripeConnection({ provisioner: options.provisioner, testInstall, missed: createMissedEvents({ key: options.key, scope, clock }) });
   const transportFor = options.transport ?? ((apiKey: string) => stripeTransport(apiKey, { testOnly: testInstall }));
 
   const readGym = (tx: Transaction, gymId: string) => tx.select().from(gyms).where(eq(gyms.id, gymId));
@@ -639,12 +640,13 @@ export function createIntegrationsService(options: IntegrationsOptions) {
       }
       const checked = reference && !switching && !importedOnly(previous, reference) ? reference : null;
       const origin = await options.origin(gymId);
-      let connected: { config: StripeConfig; reused: boolean };
+      let connected: { config: StripeConfig; reused: boolean; sameAccount: boolean };
       try {
         // After the permission probe, so a key missing a permission is told which one; before any endpoint is registered.
         connected = await stripe.connect(gymId, origin, input.revision, input.restrictedKey, previous, async () => {
           if (checked && !await readsStripeReference(transportFor(input.restrictedKey), checked))
             throw new AppError('conflict', 'The key belongs to another Stripe account', { restrictedKey: ['account_locked'] });
+          return checked?.own === true;
         });
       } catch (error) { throw stripeFailure(gymId, error, 'settings.stripe_key_failed'); }
       const { config, reused } = connected;
@@ -659,7 +661,8 @@ export function createIntegrationsService(options: IntegrationsOptions) {
         if (switching) retire = await clearTestData(tx, gymId, userId, before.timezone);
         const was = readStripeConfig(options.key, before.stripeConfig, gymId);
         const paused = await pauseRestoredBillingForStripe(tx, context, before.billingEnabled, clock.now(), config.mode);
-        return { set: { stripeConfig: encryptSecret(options.key, { secretClass: 'stripe_config', owner: gymId }, JSON.stringify(config)),
+        const next = { ...config, ...keptMissed(was, config, connected.sameAccount) };
+        return { set: { stripeConfig: encryptSecret(options.key, { secretClass: 'stripe_config', owner: gymId }, JSON.stringify(next)),
           ...(paused ? { billingEnabled: false } : {}) }, action: 'integrations.stripe_saved',
           before: { mode: was?.mode ?? null, endpointId: was?.endpointId ?? null },
           after: () => ({ mode: config.mode, endpointId: config.endpointId, endpointReused: reused, testDataCleared: switching }),
@@ -668,6 +671,7 @@ export function createIntegrationsService(options: IntegrationsOptions) {
             // Events whose retries ran out while no key worked are queued again (`billing/webhooks/inbox.md`). Imported
             // references may be another account's than the events, so only the app's own prove the account.
             await configuredWebhookInbox()?.keySaved(transaction, { id: audit.id, timezone: before.timezone, sameAccount: checked?.own === true });
+            await queueMissed(transaction, next, before.timezone);
           } };
       });
       await stripe.retireStale(gymId, origin, previous, config, reused);

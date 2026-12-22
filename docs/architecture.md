@@ -473,7 +473,8 @@ source of truth; Stripe is the processor. In outline:
   sweeps until its dispatch is reset, which reopens recovery. A redelivery resets
   it, and so does saving a Stripe key of the event's account and mode, in Settings or
   the setup wizard. An event that fails again after such a save no longer blocks a
-  Stripe disconnect.
+  Stripe disconnect. After a disabled or deleted endpoint is repaired, a job lists the events
+  Stripe sent meanwhile and stores them in the same inbox.
 * **Signed links and campaigns** (`areas/links/`): pay, update-card, waiver and
   onboarding links, sent one at a time or as a campaign.
   Announcement unsubscribe links (`areas/announcements/unsubscribe.ts`) are

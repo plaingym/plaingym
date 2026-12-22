@@ -449,6 +449,61 @@ it('reconciles untagged dashboard refunds and disputes through Charge -> Payment
   const changes = await payments.listChangesSince(new Date('2026-10-01'));
   expect(changes.changes).toEqual(expect.arrayContaining([expect.objectContaining({ kind: 'refund' }), expect.objectContaining({ kind: 'dispute' })]));
 });
+it("lists the account's events by ID, newest first, reading only the object's kind and ID from another version's payload", async () => {
+  const { payments, transport } = fixture(), since = new Date('2026-10-23T12:00:00Z');
+  const at = (minutes: number) => new Date(since.getTime() + minutes * 60_000), intent = await payments.createCharge(charge);
+  transport.objects.set('ch_1', { id: 'ch_1', object: 'charge', payment_intent: intent.id, metadata: {} });
+  transport.objects.set('re_1', { id: 're_1', object: 'refund', charge: 'ch_1', metadata: {} });
+  transport.objects.set('ch_direct', { id: 'ch_direct', object: 'charge', payment_intent: null, metadata: {} });
+  const sent = [transport.send('refund.created', 're_1', at(-1)), transport.send('payment_intent.succeeded', intent.id, at(0), { api_version: '2015-01-01' }),
+    transport.send('customer.updated', 'cus_fixture', at(1)), transport.send('charge.refunded', 'ch_1', at(2)),
+    transport.send('refund.created', 're_1', at(3), { livemode: true }), transport.send('charge.refunded', 'ch_direct', at(4)),
+    transport.send('charge.refunded', 'ch_gone', at(5), { data: { object: { id: 'ch_gone', object: 'charge' } } }), transport.send('refund.created', 're_1', at(6))];
+  const listed = [{ id: sent[7]!.id, type: 'refund.created', objectId: 're_1', objectKind: 'refund' },
+    { id: sent[3]!.id, type: 'charge.refunded', objectId: intent.id, objectKind: 'charge' },
+    { id: sent[1]!.id, type: 'payment_intent.succeeded', objectId: intent.id, objectKind: 'charge' }];
+  const types = ['refund.created', 'charge.refunded', 'payment_intent.succeeded'];
+  expect(await payments.listEventsSince(since, { types })).toEqual({ events: listed, nextCursor: null });
+  // Too many types for Stripe's own filter are filtered from the full list.
+  expect(await payments.listEventsSince(since, { types: [...types, ...Array.from({ length: 20 }, (_, index) => 'other.' + index)] })).toEqual({ events: listed, nextCursor: null });
+  const events: unknown[] = [];
+  let cursor: string | undefined;
+  do {
+    const page = await payments.listEventsSince(since, { types, limit: 2, ...(cursor ? { cursor } : {}) });
+    events.push(...page.events); cursor = page.nextCursor ?? undefined;
+  } while (cursor);
+  expect(events).toEqual(listed);
+  // Stripe dropped the event a page ended on: the older ones are gone too.
+  expect(await payments.listEventsSince(since, { types, cursor: 'evt_expired' })).toEqual({ events: [], nextCursor: null });
+  await expect(payments.listEventsSince(since, { limit: 101 })).rejects.toThrow('Invalid event page');
+  await expect(payments.listEventsSince(since, { cursor: 'evt/1' })).rejects.toThrow('Invalid event page');
+  const denied = Object.assign(new Error('Permission denied'), { statusCode: 403 });
+  await expect(new StripePayments(gymId, { webhookSecret: 'unused', transport: { async request() { throw denied; } } }).listEventsSince(since, { cursor: 'evt_1' })).rejects.toBe(denied);
+});
+it('lists fake events under the type each change sends, with the IDs a webhook delivers', async () => {
+  const clock = new TestClock('2026-10-23T12:00:00Z'), payments = new FakePayments(gymId, clock), since = clock.now();
+  const intent = await payments.createCharge(charge);
+  await payments.confirmCharge(intent.id, { idempotencyKey: 'confirm' });
+  const refund = await payments.refund({ chargeId: intent.id, amount: 10, idempotencyKey: 'refund' });
+  payments.setRefundStatus(refund.id, 'failed');
+  const dispute = { id: 'dp_1', chargeId: intent.id, amount: 100 };
+  payments.recordDispute({ ...dispute, status: 'open' });
+  payments.recordDispute({ ...dispute, status: 'lost' });
+  const session = await payments.createCheckout(checkout);
+  payments.completeCheckout(session.id);
+  const { events } = await payments.listEventsSince(since);
+  expect(events.map(event => event.type).reverse()).toEqual(expect.arrayContaining(['payment_intent.created', 'payment_intent.succeeded', 'refund.created',
+    'refund.failed', 'charge.dispute.created', 'charge.dispute.closed', 'checkout.session.completed']));
+  const [failed] = (await payments.listEventsSince(since, { types: ['refund.failed'] })).events;
+  expect(failed).toEqual({ id: expect.any(String), type: 'refund.failed', objectId: refund.id, objectKind: 'refund' });
+  const body = new TextEncoder().encode(JSON.stringify({ ...failed, gymId }));
+  expect(await payments.parseWebhook(body, payments.signWebhook(body))).toEqual({ ...failed, gymId });
+  const first = await payments.listEventsSince(since, { limit: 1 });
+  payments.recordDispute({ ...dispute, id: 'dp_2', status: 'open' });
+  expect((await payments.listEventsSince(since, { cursor: first.nextCursor! })).events).toEqual(events.slice(1));
+  clock.advance(1000);
+  expect(await payments.listEventsSince(clock.now())).toEqual({ events: [], nextCursor: null });
+});
 it('rejects foreign gym objects and mutates none of them', async () => {
   const { payments, transport } = fixture(), intent = await payments.createCharge(charge);
   transport.objects.get(intent.id)!.metadata = { gym_id: 'other' };
@@ -1013,7 +1068,7 @@ it('blocks all provider operations inside a database transaction before any requ
       () => payments.createCharge(charge), () => payments.confirmCharge('pi_fixture', { idempotencyKey: 'confirm' }),
       () => payments.cancelCharge('pi_fixture'), () => payments.findCharge({ kind: 'charge', id: 'pi_fixture' }),
       () => payments.readPaymentObject({ kind: 'setup', id: 'seti_fixture' }), () => payments.listChangesSince(new Date()),
-      () => payments.listRefunds('pi_fixture'),
+      () => payments.listEventsSince(new Date()), () => payments.listRefunds('pi_fixture'),
       () => payments.refund({ chargeId: 'pi_fixture', amount: 1, idempotencyKey: 'refund' }), () => payments.createCheckout(checkout),
       () => payments.expireCheckout('cs_fixture'), () => payments.findCustomerByEmail('payer@example.invalid'),
       () => payments.adoptCustomer('cus_fixture'), () => payments.detachPaymentMethod('pm_4242'), () => payments.redactCustomer('cus_fixture'),

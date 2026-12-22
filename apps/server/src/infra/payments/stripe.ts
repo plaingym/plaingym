@@ -6,7 +6,7 @@ import { clock as systemClock } from '../../core/clock.js';
 import { CustomerCreationInProgress, CustomerDeleted, ERASED_CUSTOMER_NAME, normalizeChargeOutcome, type ClearedCustomerEmail, type DetachOptions, type Payments, type CreateCustomer, type CreateCharge, type CheckoutRequest,
   type CheckoutSession, type CheckoutExpiry, type ChargeReference, type ChargeOutcome, type PaymentMetadata,
   type PaymentObjectReference, type PaymentObjectResult, type PaymentObject, type PaymentChange,
-  type PaymentEvent, type Refund, type RefundRequest, type CustomerMatch, CardImportRefused, CardCursorRefused,
+  type PaymentEvent, type PaymentEventQuery, type ListedPaymentEvent, type Refund, type RefundRequest, type CustomerMatch, CardImportRefused, CardCursorRefused,
   type CustomerCardPage, type CustomerCardQuery, type PaymentMethod, type PaymentMethodType, type BankPaymentMethod,
   type BankAccountImportRead, type BankPaymentMethodForImport, BankDebitUnavailable, hasBankLast4,
   PaymentObjectNotForGym, PaymentObjectUntagged, PaymentMethodCustomerDeleted, PaymentMethodUnusable, isProviderOutage } from './index.js';
@@ -902,6 +902,37 @@ export class StripePayments implements Payments {
       if (changes.length >= limit) break;
     }
     return { changes, nextCursor: cursor.resource < resources.length ? Buffer.from(JSON.stringify(cursor)).toString('base64url') : null };
+  }
+  async listEventsSince(since: Date, options: PaymentEventQuery = {}): Promise<{ events: readonly ListedPaymentEvent[]; nextCursor: string | null }> {
+    assertNoTransaction('payments.listEventsSince');
+    const { cursor, limit = 100, types } = options, seconds = Math.floor(since.getTime() / 1000);
+    if (!Number.isFinite(seconds) || !Number.isInteger(limit) || limit < 1 || limit > 100
+      || cursor !== undefined && !/^[A-Za-z0-9_]+$/.test(cursor)) throw new Error('Invalid event page');
+    let page: ObjectData;
+    try {
+      // Stripe filters by at most 20 types; a longer list is filtered here alone.
+      page = await this.#get('/v1/events', { created: { gte: seconds }, limit, ...(types && types.length <= 20 ? { types: [...types] } : {}),
+        ...(cursor === undefined ? {} : { starting_after: cursor }) });
+    } catch (error) {
+      // Stripe no longer has the last event read, so every older one has expired too.
+      if (cursor !== undefined && absent(error)) return { events: [], nextCursor: null };
+      throw error;
+    }
+    const listed = (page.data as Json[]).map(data), events: ListedPaymentEvent[] = [];
+    if (page.has_more && !listed.length) throw new Error('Invalid Stripe page');
+    for (const event of listed) {
+      const type = String(event.type);
+      if (event.livemode !== (this.#mode === 'live') || types && !types.includes(type)) continue;
+      // A listed event keeps the API version it was created in (the account's own, not this release's), so only the
+      // object's kind and ID are read from it.
+      const object = data(data(event.data).object);
+      if (typeof object.id !== 'string' || !/^[A-Za-z0-9_]+$/.test(object.id)) continue;
+      let reference: PaymentObjectReference | undefined;
+      try { reference = await this.#reference(object); }
+      catch (error) { if (!absent(error)) throw error; }
+      if (reference) events.push({ id: id(event.id), type, objectId: reference.id, objectKind: reference.kind });
+    }
+    return { events, nextCursor: page.has_more ? id(listed.at(-1)!.id) : null };
   }
   async parseWebhook(body: Uint8Array, signature: string): Promise<PaymentEvent> {
     assertNoTransaction('payments.parseWebhook');

@@ -259,6 +259,17 @@ Provider/network errors still fail the pass. `readPaymentObject` and
 `notForGym`, never a missing one.
 Do not use search to decide whether a charge happened.
 
+`listEventsSince(since, { types?, limit?, cursor? })` lists the account's events themselves,
+newest first, one page (1–100, default 100) at a time, for the inbox to store under the ID
+a webhook would have delivered. Each is an ID, a type and the object's kind and ID, never
+its payload: Stripe renders a listed event in the API version it was created in, whatever
+the request's version, so the caller reads the object again. An event of the key's other
+mode, of an unsupported object, or about a charge without a payment is left out. The
+events aren't checked for the gym, which the caller does by reading the object. Stripe
+filters by at most 20 types, so a longer list is filtered here. The cursor is the last
+event listed; once Stripe no longer has that event, the listing ends, since the older
+ones are gone too. The fake lists what its own changes would send.
+
 `stripeTransport` puts GET filters in the URL: the SDK's `rawRequest` accepts
 parameters as a body only for POST. Read filters retain Stripe's bracket notation
 for creation bounds and pagination.
@@ -312,6 +323,15 @@ only when it does not.
   An outage, rate limit or permission error is raised, and nothing is created.
   `disabled(gymId, origin, endpointId)` only reads the state, for the Health page.
   Cleanup and removal delete a disabled endpoint like any other.
+- **What Stripe sent meanwhile.** Stripe retries a failed delivery for up to three days in
+  live mode, and a few hours in a sandbox. It gives up on an event when it finds the
+  endpoint disabled or deleted at a retry; if the endpoint is enabled before that retry, the
+  retries go on ([webhooks](https://docs.stripe.com/webhooks)). Its docs promise no delivery
+  of events created while the endpoint was off, and say to
+  [list undelivered events](https://docs.stripe.com/webhooks/process-undelivered-events)
+  instead, which it keeps for [30 days](https://docs.stripe.com/api/events). So before
+  `check` or `register` repairs a disabled or missing endpoint, it awaits the caller's
+  `repairing` callback, which notes what must be read back; if the callback fails, nothing is repaired.
 - **A deleted endpoint** (for example, removed in the Stripe dashboard) is recreated
   the same way, since the key can only be saved during setup. Only a 404
   `resource_missing` on the stored ID counts as missing; an outage, permission or
@@ -328,7 +348,7 @@ The check logs what it did (`payments.webhook_endpoint_reenabled` for a disabled
 enables a disabled endpoint it also stores the time in the encrypted settings (`enabledAt`),
 unless they changed meanwhile, and audits it under the same name: Health's silence warning then
 counts only charges made since. Events Stripe couldn't deliver while the endpoint was off are
-not fetched. Replacing
+read back by a job (`areas/billing/webhooks/inbox.md`, Missed events). Replacing
 or recreating an endpoint compare-and-sets the stored settings and writes an audit
 event (`payments.webhook_endpoint_replaced` or `payments.webhook_endpoint_recreated`,
 with the before and after endpoint IDs), then retires the gym's other stale

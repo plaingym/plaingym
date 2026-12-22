@@ -21,9 +21,11 @@ export function createStripeHealthProvider(options: {
   /**
    * Asks Stripe whether the gym's webhook endpoint is disabled. A failed or slow answer is logged and ignored. Its
    * `enabledAt`, asked only before a silence warning, gives when the app last enabled the endpoint again, from the
-   * database: charges before that say nothing about whether webhooks arrive now.
+   * database: charges before that say nothing about whether webhooks arrive now. Its `missed` gives, also from the
+   * database, the dates whose events couldn't be read back after the endpoint was off (`retry` when trying again can help).
    */
-  endpointDisabled?: (((gymId: string) => Promise<boolean>) & { enabledAt?: (gymId: string) => Promise<Date | null> }) | undefined;
+  endpointDisabled?: (((gymId: string) => Promise<boolean>) & { enabledAt?: (gymId: string) => Promise<Date | null>;
+    missed?: (gymId: string, now: Date) => Promise<{ from: Date; to: Date; retry: boolean; timezone: string } | null> }) | undefined;
   endpointReadMs?: number;
   scope?: typeof forGym;
 }) {
@@ -67,18 +69,23 @@ export function createStripeHealthProvider(options: {
     const checkedAt = context.clock.now().toISOString();
     if (!await options.configured(context.gymId)) return { id: 'stripe_webhooks', status: 'not_configured',
       checkedAt, details: null, message: t('health/stripe:missing') };
-    const [health, off] = await Promise.all([options.webhooks.get(context.gymId), disabled(context.gymId)]);
+    const [health, off, missed] = await Promise.all([options.webhooks.get(context.gymId), disabled(context.gymId),
+      options.endpointDisabled?.missed?.(context.gymId, context.clock.now()) ?? null]);
     let silent = await isSilent(context.gymId, health, context.clock.now().getTime());
     if (silent && options.silenceCheck) silent = await options.silenceCheck(context.gymId);
     // A disabled endpoint comes first: until it is repaired, no payment, refund or dispute reaches the gym.
     // A failure from the last 7 days needs attention now; an older one that nobody replayed is a reminder, not an alarm.
-    const message = off ? 'disabled' : health.recentFailedCount ? 'failed' : health.failedCount ? 'failedOlder'
-      : health.pendingCount ? 'pending' : silent ? health.lastReceivedAt ? 'stopped' : 'neverArrived'
+    // Dates staff must check come before older failures, which would hide them for as long as nobody replays those. Dates
+    // Stripe no longer has stay named for 30 days, so webhooks that stop meanwhile come before them.
+    const silence = health.lastReceivedAt ? 'stopped' : 'neverArrived';
+    const message = off ? 'disabled' : health.recentFailedCount ? 'failed' : missed ? missed.retry ? 'unread' : silent ? silence : 'missed'
+      : health.failedCount ? 'failedOlder' : health.pendingCount ? 'pending' : silent ? silence
         : health.lastReceivedAt ? 'healthy' : 'waiting';
-    const status = off || health.recentFailedCount ? 'error' : health.failedCount || health.pendingCount || silent ? 'warning' : 'healthy';
+    const status = off || health.recentFailedCount ? 'error' : missed || health.failedCount || health.pendingCount || silent ? 'warning' : 'healthy';
     const failed = health.recentFailedCount || health.failedCount;
+    const date = (at: Date) => new Intl.DateTimeFormat(currentFormattingLocale(), { timeZone: missed!.timezone, dateStyle: 'medium' }).format(at);
     return { id: 'stripe_webhooks', status, checkedAt, message: t('health/stripe:' + message,
-      { count: failed, total: formatCount(failed, currentFormattingLocale()) }),
+      { count: failed, total: formatCount(failed, currentFormattingLocale()), ...(missed ? { from: date(missed.from), to: date(missed.to) } : {}) }),
       details: { lastReceivedAt: health.lastReceivedAt, lastProcessedAt: health.lastProcessedAt,
         pending: health.pendingCount, failed: health.failedCount } };
   });
