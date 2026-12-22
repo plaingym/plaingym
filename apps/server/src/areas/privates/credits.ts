@@ -70,16 +70,21 @@ export const privateCreditReturnWithheld = 'privates.credits.return_withheld';
 
 /**
  * A private lesson pack sale's full-refund reversals: it stands reversed while it has more `reverse` than `reinstate`
- * entries, and `outstanding` is what the standing reversal took (a reinstatement puts back exactly what its reversal took).
- * Read it holding lockMemberPrivateCredits for the sale's member, which every writer of these entries holds (after the
- * sale's invoice lock).
+ * entries, `outstanding` is what the standing reversal took, and `taken` says from which lots (a reinstatement puts back
+ * exactly what its reversal took from each). Read it holding lockMemberPrivateCredits for the sale's member, which every
+ * writer of these entries holds (after the sale's invoice lock).
  */
 export async function saleReversal(tx: Transaction, saleId: string) {
   const rows = await tx.select().from(privateCreditEntries)
     .where(and(eq(privateCreditEntries.saleId, saleId), inArray(privateCreditEntries.kind, ['reverse', 'reinstate'])));
   const reverses = rows.filter(row => row.kind === 'reverse');
+  const lots = new Map<string, { lotId: string; lessonTypeId: string; credits: number }>();
+  for (const row of rows) {
+    const lot = lots.get(row.lotId!) ?? { lotId: row.lotId!, lessonTypeId: row.lessonTypeId, credits: 0 };
+    lots.set(lot.lotId, { ...lot, credits: lot.credits - row.credits });
+  }
   return { standing: reverses.length > rows.length - reverses.length, outstanding: -rows.reduce((total, row) => total + row.credits, 0),
-    reverse: reverses[0], reverses: reverses.length };
+    taken: [...lots.values()].filter(lot => lot.credits > 0), reverses: reverses.length };
 }
 
 /** Which of these private lesson pack sales stand refunded in full (`refundedInFull`). */
@@ -136,7 +141,8 @@ async function packExpiryDays(tx: Transaction, lotId: string): Promise<number | 
  * it grants one fresh credit instead (an erased member's answer stays `'expired'`), of the same lesson type and tied to the booking (no sale), expiring after the
  * pack's own expiry length counted from `now`'s local date, audited, and answers true. Call it holding
  * lockMemberPrivateCredits for the booking's member. A booking's credit comes back at most once: a second call writes
- * nothing and gives the first answer.
+ * nothing and gives the first answer. A failed refund also calls it, for a gym cancellation whose credit was withheld
+ * until then (`packs.credits.ts`).
  */
 export async function returnPrivateCredit(tx: Transaction, input: { gymId: string; bookingId: string; now: Date } & PrivateCreditReturnBy): Promise<boolean | 'expired' | null> {
   const moves = await tx.select().from(privateCreditEntries).where(eq(privateCreditEntries.bookingId, input.bookingId));
@@ -162,7 +168,8 @@ export async function returnPrivateCredit(tx: Transaction, input: { gymId: strin
     const [member] = await tx.select({ anonymizedAt: members.anonymizedAt }).from(members).where(eq(members.id, use.memberId));
     if (member?.anonymizedAt) return 'expired';
     // The gym caused the cancellation, so the member gets a credit they can use. It belongs to no sale: a later refund
-    // of the expired lot's pack doesn't take it back.
+    // of the expired lot's pack doesn't take it back (one granted only when a failed refund released it is the
+    // exception, `packs.credits.ts`).
     const days = await packExpiryDays(tx, use.lotId!);
     const expiresAt = days === null ? null : localMidnight(addDays(localDate(input.now, input.timezone), days), input.timezone);
     const [entry] = await tx.insert(privateCreditEntries).values({ id: uuidv7(input.now.getTime()), gymId: input.gymId,

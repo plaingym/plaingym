@@ -29,14 +29,14 @@ export interface TransitionNotice {
   invoice: InvoiceSnapshot;
   payment?: typeof payments.$inferSelect;
 }
-type PrivateRefundNote = { credits: number; reinstated: boolean; expired?: boolean };
+type PrivateRefundNote = { credits: number; reinstated: boolean; expired?: boolean; fresh?: number };
 /** Staff are told about a duplicate card payment (the default), a processor refund that failed (`reversed` when it
  * failed after it was reported successful), a duplicate payment's reservation released with no processor refund, with
  * what isn't recorded as refunded, an app-created refund that was canceled, or a staff refund the app released on its own. */
 export type StaffNotice = TransitionNotice & ({ reason?: 'duplicate_payment' }
   /** `reversedCredits`: class pack credits the full refund took back, which staff restore by adjustment if owed.
-   * `privateCredits`: private lesson pack credits it took back, whether they have been put back, and whether onto a lot
-   * that had expired. */
+   * `privateCredits`: private lesson pack credits it took back, whether they have been put back, whether onto a lot
+   * that had expired, and the fresh credits given then for lessons the gym cancelled. */
   | { reason: 'refund_failed'; refund: typeof refunds.$inferSelect; reversed?: boolean; reversedCredits?: number;
     privateCredits?: PrivateRefundNote }
   | { reason: 'refund_canceled'; refund: typeof refunds.$inferSelect }
@@ -189,7 +189,9 @@ export function createTransitionNotifications(options: {
             const creditsNote = credits && refundNote ? '\n\n' + t('billing/transitions:creditsReversedNote', values) : '';
             const privateNote = privateCredits && refundNote ? '\n\n' + t(!privateCredits.reinstated ? 'billing/transitions:privateCreditsReversedNote'
               : privateCredits.expired ? 'billing/transitions:privateCreditsExpiredNote' : 'billing/transitions:privateCreditsReinstatedNote',
-            { credits: privateCredits.credits, count: privateCredits.credits }) : '';
+            { credits: privateCredits.credits, count: privateCredits.credits })
+              + (privateCredits.fresh ? ' ' + t('billing/transitions:privateCreditsFreshNote',
+                { credits: privateCredits.fresh, count: privateCredits.fresh }) : '') : '';
             // With no credits left there is nothing to review or remove, so the note only says so.
             const packNote = pack ? '\n\n' + t(`billing/transitions:disputeLost${pack.kind === 'class' ? 'Class' : 'Private'}Pack${pack.unused ? '' : 'Used'}Note`,
               { pack: pack.name, used: pack.used, unused: pack.unused }) : '';

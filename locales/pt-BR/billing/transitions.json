@@ -64,6 +64,8 @@
   "privateCreditsReinstatedNote_other": "{credits} créditos de aula particular foram retirados e devolvidos ao pacote do aluno, pois a fatura não está mais reembolsada integralmente.",
   "privateCreditsExpiredNote_one": "O reembolso também retirou {credits} crédito de aula particular não usado do pacote do aluno. Esse crédito tinha vencido e não pode ser usado.",
   "privateCreditsExpiredNote_other": "O reembolso também retirou {credits} créditos de aula particular não usados do pacote do aluno. Esses créditos tinham vencido e não podem ser usados.",
+  "privateCreditsFreshNote_one": "O aluno recebeu {credits} novo crédito de aula particular que pode ser usado, por uma aula que a academia cancelou.",
+  "privateCreditsFreshNote_other": "O aluno recebeu {credits} novos créditos de aula particular que podem ser usados, um para cada aula que a academia cancelou.",
   "privateCreditsReversedNote_one": "O reembolso também retirou {credits} crédito de aula particular não usado do pacote do aluno. Ele não foi devolvido: a fatura continua reembolsada integralmente, ou os dados pessoais do aluno foram apagados.",
   "privateCreditsReversedNote_other": "O reembolso também retirou {credits} créditos de aula particular não usados do pacote do aluno. Eles não foram devolvidos: a fatura continua reembolsada integralmente, ou os dados pessoais do aluno foram apagados.",
   "privateCreditsNotGrantedSubject": "Créditos de aula particular não concedidos para a fatura {number}",

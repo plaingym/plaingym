@@ -2,7 +2,8 @@
 import { and, asc, eq, exists, gt, inArray, isNotNull, isNull, lt, lte, notExists, notInArray, or, sum } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Self-join aliases of private_credit_entries and invoices for correlated lookups; no raw SQL.
 import { alias } from 'drizzle-orm/pg-core';
-import { auditEvents, forGym, invoices, members, privateCreditEntries, privateLessonPackSales, type Transaction } from '@plaingym/db';
+import { auditEvents, forGym, invoices, members, privateBookings, privateCreditEntries, privateLessonPackSales,
+  type Transaction } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../core/clock.js';
 import { logError } from '../../core/log.js';
@@ -14,12 +15,13 @@ import { createPrivatePackCredits, privateCreditsReversed, type PrivatePackCredi
 const pageSize = 100;
 const lot = alias(privateCreditEntries, 'lot'), movement = alias(privateCreditEntries, 'movement');
 const returned = alias(privateCreditEntries, 'returned'), again = alias(invoices, 'collecting_invoice');
+const fresh = alias(privateCreditEntries, 'fresh');
 
 /**
  * Whether the lot `of` has credits left: its own entry plus every entry on it (through the primary key and
  * `private_credit_entries_lot_idx`), summed above zero.
  */
-const hasCreditsLeft = (tx: Transaction, of: typeof privateCreditEntries | typeof lot) => gt(tx.select({ credits: sum(movement.credits) })
+const hasCreditsLeft = (tx: Transaction, of: typeof privateCreditEntries | typeof lot | typeof fresh) => gt(tx.select({ credits: sum(movement.credits) })
   .from(movement).where(and(eq(movement.gymId, of.gymId), or(eq(movement.id, of.id), eq(movement.lotId, of.id)))), 0);
 
 /**
@@ -37,9 +39,10 @@ const collectedAgain = (tx: Transaction, statuses: string[]) => exists(tx.select
 
 /**
  * A page of sales, after `cursor`, refunded in full, whose reversal doesn't stand, and that have work left: credits left on
- * their lot, or no reversal audit yet. A sale with the audit and nothing left is settled and drops out in the query: while
- * it stays refunded no credit comes back to its lot (`returnPrivateCredit` refuses one). A reversal put back after its
- * refund failed, then refunded in full again, leaves credits on the lot, so the sale is due again.
+ * their lot or on a fresh lot standing in for one of its credits, or no reversal audit yet. A sale with the audit and
+ * nothing left is settled and drops out in the query: while it stays refunded no credit comes back to its lot
+ * (`returnPrivateCredit` refuses one). A reversal put back after its refund failed, then refunded in full again, leaves
+ * credits on the lot, so the sale is due again.
  *
  * Refunded in full: by its invoice's status, or, when a lost payment was collected again, across all of its invoices
  * (`refundedInFull`), which only a sale with a refund on one of those can be.
@@ -49,10 +52,19 @@ export async function reversalCandidates(tx: Transaction, cursor?: string) {
     eq(auditEvents.action, privateCreditsReversed), eq(auditEvents.targetId, privateLessonPackSales.id)));
   const left = tx.select({ id: lot.id }).from(lot).where(and(eq(lot.gymId, privateLessonPackSales.gymId),
     eq(lot.saleId, privateLessonPackSales.id), eq(lot.kind, 'grant'), hasCreditsLeft(tx, lot)));
+  // The fresh lots `freshLots` (`packs.credits.ts`) finds: granted after the cancellation of a lesson paid from the lot.
+  const freshLeft = tx.select({ id: fresh.id }).from(lot)
+    .innerJoin(movement, and(eq(movement.gymId, lot.gymId), eq(movement.lotId, lot.id), eq(movement.kind, 'use')))
+    .innerJoin(fresh, and(eq(fresh.gymId, movement.gymId), eq(fresh.bookingId, movement.bookingId), eq(fresh.kind, 'grant')))
+    .innerJoin(privateBookings, and(eq(privateBookings.gymId, fresh.gymId), eq(privateBookings.id, fresh.bookingId),
+      lt(privateBookings.cancelledAt, fresh.createdAt)))
+    .where(and(eq(lot.gymId, privateLessonPackSales.gymId), eq(lot.saleId, privateLessonPackSales.id), eq(lot.kind, 'grant'),
+      hasCreditsLeft(tx, fresh)));
   const sales = await tx.select({ id: privateLessonPackSales.id }).from(privateLessonPackSales)
     .innerJoin(invoices, eq(invoices.id, privateLessonPackSales.invoiceId))
     .where(and(or(eq(invoices.status, 'refunded'), collectedAgain(tx, ['partially_refunded', 'refunded'])),
-      notInArray(privateLessonPackSales.id, standingSales(tx)), or(notExists(audited), exists(left)), cursor ? gt(privateLessonPackSales.id, cursor) : undefined))
+      notInArray(privateLessonPackSales.id, standingSales(tx)), or(notExists(audited), exists(left), exists(freshLeft)),
+      cursor ? gt(privateLessonPackSales.id, cursor) : undefined))
     .orderBy(asc(privateLessonPackSales.id)).limit(pageSize);
   const refunded = await refundedPrivateSales(tx, sales.map(sale => sale.id));
   return { last: sales.at(-1)?.id, due: sales.map(sale => sale.id).filter(id => refunded.has(id)) };
@@ -82,14 +94,19 @@ export async function grantCandidates(tx: Transaction, cursor?: string) {
  * A page of sales, after `cursor`, whose invoice is paid again (`paid` or `partially_refunded`: its full refund failed, or
  * one of an invoice that collects its lost payment again) and whose member isn't erased, with work left: a reversal that
  * stands, or a lesson cancelled while the invoice was refunded whose withheld credit (`privates.credits.return_withheld`)
- * hasn't come back to the sale's lot, unexpired at `now`. Each is put back (`reinstate`), so a failed refund's staff notice
- * effect that never ran can't leave either taken.
+ * hasn't come back: to the sale's lot, unexpired at `now`, or, once that expired and the gym cancelled the lesson, as a
+ * fresh credit. Each is put back (`reinstate`), so a failed refund's staff notice effect that never ran can't leave
+ * either taken.
  */
 export async function reinstateCandidates(tx: Transaction, now: Date, cursor?: string) {
   const withheld = tx.select({ id: movement.id }).from(lot)
     .innerJoin(movement, and(eq(movement.gymId, lot.gymId), eq(movement.lotId, lot.id), eq(movement.kind, 'use')))
     .where(and(eq(lot.gymId, privateLessonPackSales.gymId), eq(lot.saleId, privateLessonPackSales.id), eq(lot.kind, 'grant'),
-      or(isNull(lot.expiresAt), gt(lot.expiresAt, now)),
+      or(isNull(lot.expiresAt), gt(lot.expiresAt, now), exists(tx.select({ id: privateBookings.id }).from(privateBookings)
+        .where(and(eq(privateBookings.gymId, movement.gymId), eq(privateBookings.id, movement.bookingId),
+          eq(privateBookings.cancelledByKind, 'gym'))))),
+      notExists(tx.select({ id: fresh.id }).from(fresh).where(and(eq(fresh.gymId, movement.gymId),
+        eq(fresh.bookingId, movement.bookingId), eq(fresh.kind, 'grant')))),
       exists(tx.select({ id: auditEvents.id }).from(auditEvents).where(and(eq(auditEvents.gymId, movement.gymId),
         eq(auditEvents.action, privateCreditReturnWithheld), eq(auditEvents.targetId, movement.bookingId)))),
       notExists(tx.select({ id: returned.id }).from(returned).where(and(eq(returned.gymId, movement.gymId),
@@ -108,8 +125,8 @@ export async function reinstateCandidates(tx: Transaction, now: Date, cursor?: s
 /**
  * A page of lots, after `cursor`, past their expiry at `cutoff` with no `expire` entry and with credits left, and their
  * members: a sale's lot, and a lot a gym cancellation granted (tied to a booking, no sale). A used-up lot drops out in
- * the query; a credit given back to it later brings it back. The sale passes above find lots by their sale, so they
- * never reach a cancellation's lot.
+ * the query; a credit given back to it later brings it back. The sale passes above find lots by their sale, so of the
+ * lots tied to a booking they reach only the fresh ones a failed refund released (`freshLeft`).
  */
 export async function expiryCandidates(tx: Transaction, cutoff: Date, cursor?: string) {
   const lots = await tx.select({ id: privateCreditEntries.id, memberId: privateCreditEntries.memberId })

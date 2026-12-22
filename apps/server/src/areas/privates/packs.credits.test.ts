@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { invoices, leads, members, privateBookings, privateLessonPackSales, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { drawCredits, lockMemberCredits, usableLots } from '../billing/packs/ledger.js';
 import { seedEffectEvent } from '../billing/transitions/effects.test-helper.js';
 import { lockInvoice } from '../billing/transitions/store.js';
-import { lockMemberPrivateCredits, privateCreditReturnWithheld, returnPrivateCredit, spendPrivateCredit, usablePrivateLots } from './credits.js';
+import { createPrivateCancellation } from './cancel.js';
+import { lockMemberPrivateCredits, privateCreditCancelGranted, privateCreditReturnWithheld, returnPrivateCredit, spendPrivateCredit,
+  usablePrivateLots } from './credits.js';
 import { packsFixture, type PacksFixture } from './packs.fixture.test-helper.js';
 import { createPrivatePackCredits, privateCreditsNotGranted, privateCreditsReinstated, privateCreditsReversed, privateCreditsWithheldReturned,
   reinstatePrivateCredits } from './packs.credits.js';
 import { createPrivatePackReversal, grantCandidates, reinstateCandidates, reversalCandidates } from './packs.jobs.js';
 import { setLogSink } from '../../core/log.js';
+import { FakeJobs } from '../../infra/jobs/index.js';
 
 const database = useTestDatabase();
 
@@ -22,11 +25,13 @@ async function bought(f: PacksFixture) {
   await f.run('activate_memberships');
   return { invoice, paymentId };
 }
-/** Books and spends `count` of the member's credits. */
-async function spend(f: PacksFixture, count: number) {
+/** Books and spends `count` of the member's credits, on lessons a week apart from `from` when it is given. */
+async function spend(f: PacksFixture, count: number, from?: Date) {
   const bookings = [];
   for (let n = 0; n < count; n++) {
-    const booking = await f.factory('privateBookings', f.gymId, { memberId: f.member.id, householdId: f.home.id, lessonTypeId: f.type.id });
+    const at = from && new Date(from.getTime() + n * 7 * 86_400_000);
+    const booking = await f.factory('privateBookings', f.gymId, { memberId: f.member.id, householdId: f.home.id, lessonTypeId: f.type.id,
+      ...(at ? { startsAt: at, endsAt: new Date(at.getTime() + 3_600_000) } : {}) });
     const spent = await database.forGym(f.gymId, async tx => {
       await lockMemberPrivateCredits(tx, f.member.id);
       return spendPrivateCredit(tx, { gymId: f.gymId, memberId: f.member.id, lessonTypeId: f.type.id, bookingId: booking.id, now: f.clock.now() });
@@ -57,6 +62,32 @@ const processorRefund = (invoice: { id: string; amountCents: number }, paymentId
 /** The staff notices the effects sent for `reason`. */
 const staffNotices = (f: PacksFixture, reason: string) => f.notifications.staffNotice.mock.calls
   .map(([notice]) => notice as unknown as Record<string, unknown>).filter(notice => notice.reason === reason);
+/** Cancels a lesson as the app does: the gym's cancellation, or the member's own. */
+const cancel = (f: PacksFixture, bookingId: string, by: 'gym' | 'booker') =>
+  createPrivateCancellation({ scope: database.forGym, clock: f.clock, jobs: () => new FakeJobs(f.clock) })
+    .cancel({ gymId: f.gymId }, { bookingId, by, actor: by === 'gym' ? { kind: 'staff', userId: f.user.id } : { kind: 'link' } });
+/** When the lessons the tests below cancel take place: after every pack in them has expired. */
+const later = new Date('2027-09-01T12:00:00Z');
+/** A 30-day pack paid by card, `count` lessons booked with it, then refunded in full and its credits taken back. */
+async function refundedPack(count: number, lessons = 5) {
+  const f = await packsFixture(database, { expiryDays: 30, lessons }), sold = await cardBought(f);
+  const booked = await spend(f, count, later);
+  const refund = processorRefund(sold.invoice, sold.paymentId);
+  await f.transitions.refund(f.context, refund);
+  await reverse(f);
+  return { f, ...sold, booked, refund };
+}
+/** The refund is reported failed, a minute later and after `days` more. */
+async function fail(f: PacksFixture, refund: ReturnType<typeof processorRefund>, days = 0) {
+  f.clock.advance(days * 86_400_000 + 60_000);
+  await f.transitions.refund(f.context, { ...refund, status: 'failed' });
+}
+/** The fresh lots granted to lessons. */
+const freshLots = async (f: PacksFixture) => (await f.ledger()).filter(row => row.kind === 'grant' && row.bookingId !== null);
+const bookingsOf = async (f: PacksFixture, ids: readonly string[]) => {
+  const rows = await database.forGym(f.gymId, tx => tx.select().from(privateBookings).where(inArray(privateBookings.id, [...ids])));
+  return ids.map(id => rows.find(row => row.id === id)!);
+};
 
 describe('private lesson pack credits', () => {
   it('grants a paid sale\'s lessons once to its member, however often the paid effect or the grant runs', async () => {
@@ -381,6 +412,131 @@ describe('private lesson pack credits', () => {
     expect(await balance(f)).toBe(0);
     expect(staffNotices(f, 'refund_failed')).toMatchObject([{ privateCredits: { credits: 4, reinstated: true, expired: true } }]);
     expect(await f.audits(privateCreditsReinstated)).toMatchObject([{ after: { credits: 4, expired: true } }]);
+  });
+
+  it('gives a fresh credit for each lesson the gym cancelled when the refund fails after the pack expired', async () => {
+    for (const byGym of [1, 2]) {
+      const { f, refund, booked } = await refundedPack(3);
+      const gym = booked.slice(0, byGym).map(row => row.id), own = booked[2]!.id;
+      for (const id of gym) expect((await cancel(f, id, 'gym')).outcome).toBe('kept');
+      expect((await cancel(f, own, 'booker')).outcome).toBe('kept');
+      await fail(f, refund, 31);
+      // Reported twice, the notice effect replayed and the sweep run: one credit for each of the gym's lessons.
+      await f.transitions.refund(f.context, { ...refund, status: 'failed' });
+      await f.run('staff_notice');
+      await f.run('staff_notice');
+      await reverse(f);
+      const fresh = await freshLots(f);
+      expect(fresh.map(row => row.bookingId).sort()).toEqual([...gym].sort());
+      // The pack's 30 days, counted from the day the credit is given.
+      expect(fresh.map(row => row.expiresAt)).toEqual(gym.map(() => new Date('2027-05-01T00:00:00Z')));
+      expect(fresh).toMatchObject(gym.map(() => ({ credits: 1, saleId: null, lessonTypeId: f.type.id })));
+      expect(await balance(f)).toBe(byGym);
+      expect((await bookingsOf(f, [...gym, own])).map(row => row.cancelReturned)).toEqual([...gym.map(() => true), false]);
+      expect(await f.audits(privateCreditCancelGranted)).toHaveLength(byGym);
+      expect(await f.audits(privateCreditsReinstated)).toMatchObject([{ after: { credits: 2, returned: byGym, expired: true } }]);
+      expect(staffNotices(f, 'refund_failed')).toMatchObject([{ privateCredits: { credits: 2, reinstated: true, expired: true, fresh: byGym } }]);
+      // The notice effect running after the sweep still names them.
+      const invoiceId = refund.invoiceId;
+      await database.forGym(f.gymId, async tx => {
+        expect(await reinstatePrivateCredits(tx, f.gymId, f.clock, await lockInvoice(tx, invoiceId), refund.refundId))
+          .toEqual({ credits: 2, reinstated: true, expired: true, fresh: byGym });
+      });
+      expect(await freshLots(f)).toHaveLength(byGym);
+    }
+  });
+
+  it('takes an unused fresh credit back with a later full refund, and puts it back if that one fails too', async () => {
+    // Every credit is spent, so the refunds find nothing left on the pack itself.
+    const { f, invoice, paymentId, refund, booked } = await refundedPack(5);
+    const [first, second] = booked.map(row => row.id);
+    await cancel(f, first!, 'gym');
+    await cancel(f, second!, 'gym');
+    await fail(f, refund, 31);
+    const [failed] = await f.recordedEffects({ notice: 'refund_failed' });
+    await seedEffectEvent(database.forGym, f.gymId, failed!.id, 'dismissed',
+      { at: f.clock.now(), after: { invoiceId: invoice.id, kind: 'staff_notice', reason: 'handled_by_hand' } });
+    const candidates = () => database.forGym(f.gymId, tx => reinstateCandidates(tx, f.clock.now()));
+    expect((await candidates()).due).toHaveLength(1);
+    await reverse(f);
+    expect(await balance(f)).toBe(2);
+    expect(await f.audits(privateCreditsWithheldReturned)).toMatchObject([{ after: { returned: 2 } }]);
+    expect((await candidates()).due).toEqual([]);
+    // One fresh credit is used on a new lesson; a later refund takes only the other.
+    await spend(f, 1, new Date('2027-11-01T12:00:00Z'));
+    f.clock.advance(60_000);
+    const again = processorRefund(invoice, paymentId);
+    await f.transitions.refund(f.context, again);
+    expect(await reverse(f)).toBe(1);
+    expect(await reverse(f)).toBe(0);
+    expect(await balance(f)).toBe(0);
+    const [sale] = await database.forGym(f.gymId, tx => tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.invoiceId, invoice.id)));
+    const taken = (await f.ledger()).filter(row => row.kind === 'reverse');
+    expect(taken).toMatchObject([{ credits: -1, saleId: sale!.id }]);
+    expect((await freshLots(f)).map(row => row.id)).toContain(taken[0]!.lotId);
+    await fail(f, again);
+    await f.run('staff_notice');
+    expect(await balance(f)).toBe(1);
+    expect((await f.ledger()).filter(row => row.kind === 'reinstate')).toMatchObject([{ credits: 1, lotId: taken[0]!.lotId }]);
+    expect(await freshLots(f)).toHaveLength(2);
+    expect(staffNotices(f, 'refund_failed')).toMatchObject([{ privateCredits: { credits: 1, reinstated: true, expired: false } }]);
+    expect(staffNotices(f, 'refund_failed')[0]!.privateCredits).not.toHaveProperty('fresh');
+  });
+
+  it('takes back only the fresh credit when the pack\'s expired ones are not yet written off', async () => {
+    const { f, invoice, paymentId, refund, booked } = await refundedPack(2);
+    await cancel(f, booked[0]!.id, 'gym');
+    await fail(f, refund, 31);
+    await f.run('staff_notice');
+    f.clock.advance(60_000);
+    const again = processorRefund(invoice, paymentId);
+    await f.transitions.refund(f.context, again);
+    expect(await reverse(f)).toBe(1);
+    expect((await f.ledger()).filter(row => row.kind === 'reverse' && row.createdAt.getTime() === f.clock.now().getTime()))
+      .toMatchObject([{ credits: -1, lotId: (await freshLots(f))[0]!.id }]);
+    await fail(f, again);
+    await f.run('staff_notice');
+    expect(staffNotices(f, 'refund_failed')[1]!.privateCredits).toEqual({ credits: 1, reinstated: true, expired: false });
+    expect(await balance(f)).toBe(1);
+  });
+
+  it('gives the lesson\'s credit back to a pack that hasn\'t expired, with no fresh one', async () => {
+    const { f, refund, booked } = await refundedPack(2);
+    await cancel(f, booked[0]!.id, 'gym');
+    await fail(f, refund);
+    await f.run('staff_notice');
+    expect(await freshLots(f)).toEqual([]);
+    expect((await f.ledger()).filter(row => row.kind === 'return')).toMatchObject([{ bookingId: booked[0]!.id }]);
+    expect(await balance(f)).toBe(4);
+    expect(staffNotices(f, 'refund_failed')[0]!.privateCredits).toEqual({ credits: 3, reinstated: true, expired: false });
+  });
+
+  it('leaves the fresh credit a gym cancellation gave itself when the old pack is refunded afterwards', async () => {
+    const f = await packsFixture(database, { expiryDays: 30 }), { invoice, paymentId } = await cardBought(f);
+    const [booking] = await spend(f, 1, later);
+    f.clock.advance(31 * 86_400_000);
+    expect((await cancel(f, booking!.id, 'gym')).outcome).toBe('returned');
+    f.clock.advance(60_000);
+    await f.transitions.refund(f.context, processorRefund(invoice, paymentId));
+    await reverse(f);
+    expect(await balance(f)).toBe(1);
+    expect((await f.ledger()).filter(row => row.kind === 'reverse').map(row => row.lotId)).not.toContain((await freshLots(f))[0]!.id);
+  });
+
+  it('gives no fresh credit through another gym', async () => {
+    const { f, invoice, refund, booked } = await refundedPack(1);
+    const other = await packsFixture(database);
+    await cancel(f, booked[0]!.id, 'gym');
+    await fail(f, refund, 31);
+    const [sale] = await database.forGym(f.gymId, tx => tx.select().from(privateLessonPackSales).where(eq(privateLessonPackSales.invoiceId, invoice.id)));
+    const before = await f.ledger();
+    expect(await other.credits.reinstate(other.gymId, sale!.id)).toBe(0);
+    await reverse(other);
+    expect(await f.ledger()).toEqual(before);
+    expect(await other.ledger()).toEqual([]);
+    expect(await f.credits.reinstate(f.gymId, sale!.id)).toBe(1);
+    expect(await freshLots(f)).toHaveLength(1);
+    expect(await other.ledger()).toEqual([]);
   });
 
   it('puts nothing back for a failed refund that took no credits, or for a member erased since', async () => {

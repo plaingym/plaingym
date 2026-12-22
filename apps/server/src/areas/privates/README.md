@@ -60,9 +60,10 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   granted lot back to its sale; null never expires), audits `privates.credits.cancel_granted` with the cancellation's
   actor (`actor`, the system by default) and gives `true`. The
   refunded-pack check on the old lot runs first, and an erased member gets no fresh credit (`'expired'`, as before). The fresh lot is spent, given back to and expired like a sale's lot;
-  it belongs to no sale, so a later refund of the old pack doesn't take it back. `saleReversal` says whether a sale stands reversed: more
+  it belongs to no sale, so a later refund of the old pack doesn't take it back (one a failed refund released is the
+  exception, `packs.credits.ts` below). `saleReversal` says whether a sale stands reversed: more
   `reverse` than `reinstate` entries, read holding the member's credit lock, which every writer of them takes
-  (after the invoice lock).
+  (after the invoice lock), and what the standing reversal took from which lots.
   Only this ledger is read: class credits never pay a private lesson.
 * `packs.ts`: `createPrivatePackCatalogService` lists, reads, creates and updates private lesson packs, apart
   from class packs: a lesson type, 1–50 lessons, a price in the gym's currency (shared money validation, with the
@@ -96,19 +97,24 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
   grant's (null never expires); audit `privates.credits.granted`; and marks the buyer's lead won (`markLeadWon`). An
   erased member gets nothing, one `privates.credits.not_granted` audit and one `private_credits_not_granted` staff
   notice effect. `reverse(gymId, saleId)` writes, for a sale refunded in full (never for a lost dispute alone),
-  one `reverse` of its lot's remainder unless a reversal stands, or with nothing left only the audit, once; a reversal
+  one `reverse` of its lot's remainder (and one of each fresh lot a failed refund released for one of its lessons,
+  below) unless a reversal stands, or with nothing left only the audit, once; a reversal
   put back lets a later full refund reverse again. `reinstatePrivateCredits(tx, gymId, clock, invoice, refundId?)`,
   which the invoice transitions' `refund_failed` staff notice effect calls under the invoice lock, writes for a sale
   standing reversed that is no longer refunded in full (also when the failed refund was of an invoice that collected its lost
-  payment again; `invoice` is always the sale's own) one `reinstate` of what that `reverse` took
-  (none for a member erased since), a `return` for each lesson whose credit was withheld meanwhile (unless the lot has
-  expired; the booking then reads `cancelReturned: true`, with a new revision and no second member email), and audits
+  payment again; `invoice` is always the sale's own) one `reinstate` of what each `reverse` took
+  (none for a member erased since), a `return` for each lesson whose credit was withheld meanwhile (the booking then
+  reads `cancelReturned: true`, with a new revision and no second member email), and audits
   `privates.credits.reinstated` with the refund it was put back for: the first refund of the sale's invoices audited
   `billing.refund.reversed` since the reversal and not named by an earlier reinstatement. It answers, for the notice of
   `refundId`, what the standing reversal took and that it stays, or what was put back when the reinstatement is that
-  refund's (a replay answers the same and writes nothing), or nothing. With no reversal standing and the invoice paid
-  again, it instead returns each withheld lesson's credit (unless the lot has expired) and audits
-  `privates.credits.withheld_returned` on the sale. `reinstate(gymId, saleId)` does either for the
+  refund's (a replay answers the same and writes nothing), with how many fresh credits it gave, or nothing. With no
+  reversal standing and the invoice paid again, it instead returns each withheld lesson's credit and audits
+  `privates.credits.withheld_returned` on the sale. With the lot expired, either way, a withheld lesson the gym
+  cancelled gets the fresh lot `returnPrivateCredit` grants for a gym cancellation (once, its expiry counted from the
+  release), and a lesson cancelled for the member gets nothing. Such a lot is told from a cancellation's own by being
+  written after the lesson's `cancelled_at`, and while unused a later full refund takes it back with the sale's
+  lot. `reinstate(gymId, saleId)` does either for the
   reversal sweep, so a notice effect that never runs can't leave the credits taken or withheld. A booking's credit returns to a
   reinstated lot. `expire(gymId, memberId)` writes
   one `expire` per lot past its expiry with credits left. `remove(context, memberId, { requestId, lotId, credits, reason })`
@@ -121,8 +127,9 @@ booking does, then share-locks its tax rates in ID order before it reads or repl
 * `packs.jobs.ts`: `privates.packs.reverse` every 15 minutes and `privates.credits.expire` at 00:09 gym time, both in
   the batch lane and without `moduleId`, so they run while private lessons are off. Each scans bounded pages of
   candidates, filtered in the query (refunded sales with no standing reversal and work left: credits left on the lot or
-  no `privates.credits.reversed` audit yet; then sales whose invoice is `paid` or `partially_refunded` again and
-  whose member isn't erased, with a standing reversal or a withheld credit not yet returned to an unexpired lot,
+  on a fresh lot released for one of its lessons, or no `privates.credits.reversed` audit yet; then sales whose invoice
+  is `paid` or `partially_refunded` again and whose member isn't erased, with a standing reversal or a withheld credit
+  not yet returned to an unexpired lot or, for a lesson the gym cancelled from an expired one, not yet granted afresh,
   which it puts back; then sales of such an invoice with no
   `grant`, no standing reversal and a member not erased, which it grants; lots past expiry with no `expire` entry and
   credits left, a sale's or a gym cancellation's alike) and takes one short transaction per sale or member. A sale that throws is logged

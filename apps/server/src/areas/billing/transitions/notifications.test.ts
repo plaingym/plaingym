@@ -77,6 +77,10 @@ describe('keyed billing notices', () => {
     expect(f.fake.messages[1]!.text).toContain('took back 2 unused class credits');
     expect(f.fake.messages[1]!.text).toContain('took back 3 unused private lesson credits');
     expect(f.fake.messages[1]!.text).toContain("They weren't put back");
+    expect(f.fake.messages[2]!.text).not.toContain('new private lesson credit');
+    await f.notifications.staffNotice({ ...await f.notice(uuidv7()), reason: 'refund_failed', refund, reversed: true,
+      privateCredits: { credits: 2, reinstated: true, expired: true, fresh: 1 } });
+    expect(f.fake.messages[3]!.text).toContain("These credits had expired and can't be used. The member was given 1 new private lesson credit");
   });
   it('tells staff a private lesson pack paid for an erased member granted no credits', async () => {
     const f = await fixture();

@@ -164,9 +164,13 @@ Packs are a catalog of their own, apart from class packs. Owners and admins set 
   credits it took back are put back on the pack (with those of lessons cancelled meanwhile, which then read
   as returned; the member isn't emailed again), or the pack's credits are added if they never were, and
   that refund's failed-refund email to staff names what was put back, or says those credits had expired
-  and can't be used; another failed refund's email names none. If the email's work never runs, credits
-  the refund took back are still put back, credits of lessons cancelled meanwhile come back, and a pack's
-  credits never added are added, within 15 minutes. A later full refund takes them back again.
+  and can't be used; another failed refund's email names none. If the pack has expired by then, a lesson
+  the gym cancelled meanwhile gets one new credit instead, as when the gym cancels a lesson from an expired
+  pack (see **Cancelling a private lesson**), and a lesson cancelled for the student gets none. The same email says
+  how many new credits were given; when the refund had taken no credits back, since the pack was used up, it
+  names none. If the email's work never runs, credits the refund took back are still put back, credits of
+  lessons cancelled meanwhile come back (or their new credits are given), and a pack's credits never added are
+  added, within 15 minutes. A later full refund takes back what is unused again, those new credits included.
 * **Lost disputes.** When the bank takes a pack's payment back through a lost dispute, the member keeps the pack's
   credits. The email that tells owners and admins about the loss names the pack and how many of its credits are used
   and left, so they can review it and remove credits by hand (below), or says that none are left. If staff collect the
@@ -296,7 +300,10 @@ used; if that pack has expired, the credit isn't returned, and the cancel dialog
 the lists afterwards say so). When **The gym cancelled** a lesson whose credit's pack has expired, the student gets one
 new credit of the same lesson type instead, usable for the pack's own expiry length counted from the day of the
 cancellation (or without expiry when the pack had none); a later refund of the old pack doesn't take it back. A
-student's erasure, which cancels their lessons as the gym, gives them no new credit. An unpaid
+student's erasure, which cancels their lessons as the gym, gives them no new credit. A lesson the gym cancelled
+while its pack stood refunded gets that new credit when the refund later fails, if the pack has expired by then
+(see **Refunds** above): its length then counts from the day the credit is given, and a later full refund takes
+this one back while it's unused. An unpaid
 invoice is voided; a paid invoice's card and bank payments are refunded in full,
 once, to the payments that paid them, and a refund that fails is tried again, up to 25 times over several days. After
 that the app gives up and **System health** counts a failed job, so check the lesson's invoice (a job that gave up is finished by the app once nothing is left to refund: a lost dispute took all of each payment, or staff refunded what the dispute and earlier refunds left, with no refund pending). When staff had

@@ -772,7 +772,8 @@ writes nothing), or, when the refund took nothing back, returns the credits of l
 cancelled while the invoice was refunded, then grants a pack whose credits were never
 granted (`createPrivatePackCredits().grant`, once). The private pack reversal sweep
 does all three within 15 minutes if the effect never runs. The email says how many private credits
-were taken back and whether they were put back, or that they had expired, only when
+were taken back and whether they were put back, or that they had expired (and how many new
+credits the member was given for lessons the gym cancelled meanwhile), only when
 this refund is the one that was reversed and, once they are back, the one they were
 put back for; another failed refund's email names none. A class pack paid
 after its member was erased grants no credits and queues a

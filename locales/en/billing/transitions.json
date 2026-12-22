@@ -64,6 +64,8 @@
   "privateCreditsReinstatedNote_other": "{credits} private lesson credits were taken back and have been put back on the member's pack, since the invoice is no longer refunded in full.",
   "privateCreditsExpiredNote_one": "The refund also took back {credits} unused private lesson credit from the member's pack. This credit had expired and can't be used.",
   "privateCreditsExpiredNote_other": "The refund also took back {credits} unused private lesson credits from the member's pack. These credits had expired and can't be used.",
+  "privateCreditsFreshNote_one": "The member was given {credits} new private lesson credit that can be used, for a lesson the gym cancelled.",
+  "privateCreditsFreshNote_other": "The member was given {credits} new private lesson credits that can be used, one for each lesson the gym cancelled.",
   "privateCreditsReversedNote_one": "The refund also took back {credits} unused private lesson credit from the member's pack. It wasn't put back: the invoice is still refunded in full, or the member's personal data has been erased.",
   "privateCreditsReversedNote_other": "The refund also took back {credits} unused private lesson credits from the member's pack. They weren't put back: the invoice is still refunded in full, or the member's personal data has been erased.",
   "privateCreditsNotGrantedSubject": "Private lesson credits not granted for invoice {number}",
