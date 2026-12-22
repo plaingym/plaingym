@@ -475,13 +475,15 @@ no adult class does; the mat seed creates it when the pack has no such tag). Mem
 the same in every flavour.
 
 A class belongs to its track's program unless its template names others (`programs`; the open session names none).
-In `bjj`, `judo`, `karate` and `muay-thai` the adult classes are in the pack's adult program and the kids classes in its
+In `bjj`, `judo`, `karate`, `taekwondo` and `muay-thai` the adult classes are in the pack's adult program and the kids classes in its
 kids program, and each class carries one level tag, **Fundamentals** or **All Levels**. The adult beginners' class
 is the **Fundamentals** class (in `functional-fitness`, **Foundations**, in the pack's own beginners' program). Sample
 members train by the class's track, and the one-click student, past the beginners' class, neither visits nor books it.
 
 `judo.ts` (Riverside Judo Club) and `karate.ts` (Riverside Karate Dojo) use their packs' kyu and dan ranks for adults
-and the pack's junior kyu ranks for the children, and the same members are ready for promotion as in `bjj`. Every flavour
+and the pack's junior kyu ranks for the children. `taekwondo.ts` (Riverside Taekwondo School) uses geup and dan for
+adults and geup and poom for the children, one of whom holds a first poom. In all three the same members are ready for
+promotion as in `bjj`. Every flavour
 creates its pack's timer presets by naming them (`presetTimers`, `seed/pack-timers.ts`; a flavour may give one its own
 name), so their settings stay the pack's. The tests of a flavour with ranks are `rankFlavourTests` (`flavours/rank-flavour.test-helper.ts`): a sandbox
 of the flavour, checked against its file and compared with the default academy.

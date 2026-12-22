@@ -143,9 +143,10 @@ The sample content comes in **flavours**, one per kind of gym: its content pack,
 schedule, ranks and promotion history, coaches' ranks and bios, website text, timers and display
 documents. Households, members, attendance patterns, billing and waivers are the same in every
 flavour. The default flavour is `bjj`, the jiu-jitsu academy described above. `judo` (a judo club)
-and `karate` (a karate dojo) use their packs' kyu and dan ranks. `muay-thai` (a Muay Thai gym) and
+and `karate` (a karate dojo) use their packs' kyu and dan ranks, and `taekwondo` (a taekwondo school)
+its pack's geup and dan ranks, with geup and poom ranks for the children. `muay-thai` (a Muay Thai gym) and
 `functional-fitness` (a strength and conditioning gym with a teen class in place of kids classes)
-are gyms without ranks. In the first four, the adult classes are in the pack's adult program and the kids
+are gyms without ranks. In all but `functional-fitness`, the adult classes are in the pack's adult program and the kids
 classes in its kids program (on its youth belts, where the pack has ranks), each tagged **Fundamentals** or
 **All Levels**; in `functional-fitness` the adult beginners' class is in the pack's beginners' program.
 

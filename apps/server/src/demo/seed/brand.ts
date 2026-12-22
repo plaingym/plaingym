@@ -27,6 +27,7 @@ export const demoLooks: Readonly<Record<string, Look>> = {
   judo: { accentColor: '#1d4ed8', headingFont: 'lora', bodyFont: 'inter', cornerRadius: 'small' },
   karate: { accentColor: '#b91c1c', headingFont: 'lora', bodyFont: 'atkinson', cornerRadius: 'square' },
   'muay-thai': { accentColor: '#a21caf', headingFont: 'oswald', bodyFont: 'inter', cornerRadius: 'square' },
+  taekwondo: { accentColor: '#0369a1', headingFont: 'oswald', bodyFont: 'atkinson', cornerRadius: 'small' },
   'functional-fitness': { accentColor: '#15803d', headingFont: 'oswald', bodyFont: 'atkinson', cornerRadius: 'large' },
 };
 

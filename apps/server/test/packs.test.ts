@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { contentPackSchema } from '@plaingym/shared';
 
 const directory = new URL('../../../packs/', import.meta.url);
-const packIds = ['bjj', 'judo', 'karate', 'muay-thai', 'functional-fitness'] as const;
+const packIds = ['bjj', 'judo', 'karate', 'muay-thai', 'functional-fitness', 'taekwondo'] as const;
 
 async function loadPack(id: typeof packIds[number]) {
   const input: unknown = JSON.parse(await readFile(new URL(id + '.json', directory), 'utf8'));
@@ -12,7 +12,7 @@ async function loadPack(id: typeof packIds[number]) {
 }
 
 describe('bundled discipline content packs', () => {
-  it('ships exactly the five discipline packs with unique IDs', async () => {
+  it('ships exactly the six discipline packs with unique IDs', async () => {
     const files = (await readdir(directory)).filter(file => file.endsWith('.json')).sort();
     expect(files).toEqual(packIds.map(id => id + '.json').sort());
     const packs = await Promise.all(packIds.map(loadPack));
@@ -67,6 +67,22 @@ describe('bundled discipline content packs', () => {
     expect(pack.rankSystems[1]!.ranks.map(rank => rank.id)).toEqual([
       ...kyu, ...Array.from({ length: youthDan }, (_, i) => 'dan-' + (i + 1)),
     ]);
+  });
+
+  it('grades taekwondo geup to dan for adults and geup to poom for juniors, each poom matched by a dan', async () => {
+    const pack = await loadPack('taekwondo');
+    const [adult, junior] = pack.rankSystems;
+    expect(pack.programs.map(program => program.rankSystemId)).toEqual([adult!.id, junior!.id]);
+    const geup = Array.from({ length: 10 }, (_, i) => 'geup-' + (10 - i));
+    expect(adult!.ranks.map(rank => rank.id)).toEqual([...geup, ...Array.from({ length: 9 }, (_, i) => 'dan-' + (i + 1))]);
+    expect(junior!.ranks.map(rank => rank.id)).toEqual([...geup, ...Array.from({ length: 4 }, (_, i) => 'poom-' + (i + 1))]);
+    // A poom is a junior black belt that becomes the dan of the same number: 1st to 3rd from age 15, 4th from 18.
+    // So the junior system's name gives no single age.
+    expect(junior!.name).toBe('Taekwondo (Kukkiwon junior geup and poom)');
+    for (const poom of junior!.ranks.filter(rank => rank.id.startsWith('poom-')))
+      expect(adult!.ranks.map(rank => rank.id)).toContain(poom.id.replace('poom-', 'dan-'));
+    expect(pack.classTags.map(tag => tag.name)).toEqual(['Fundamentals', 'All Levels', 'Poomsae', 'Sparring', 'Kicking Drills']);
+    expect(pack.timerPresets!.map(({ rounds, roundSeconds }) => [rounds, roundSeconds])).toEqual([[3, 120]]);
   });
 
   it.each(['muay-thai', 'functional-fitness'] as const)(

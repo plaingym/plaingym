@@ -27,7 +27,7 @@ afterEach(async () => {
 describe('content pack disk loader', () => {
   it('uses the bundled catalog when PACKS_DIR is empty', async () => {
     vi.stubEnv('PACKS_DIR', '');
-    expect((await loadContentPacks()).map(pack => pack.id).sort()).toEqual(['bjj', 'functional-fitness', 'judo', 'karate', 'muay-thai']);
+    expect((await loadContentPacks()).map(pack => pack.id).sort()).toEqual(['bjj', 'functional-fitness', 'judo', 'karate', 'muay-thai', 'taekwondo']);
   });
   it('loads shipped packs from the pnpm dev server directory without a PACKS_DIR override', async () => {
     const env = { ...process.env };
@@ -36,7 +36,7 @@ describe('content pack disk loader', () => {
       '--import', import.meta.resolve('tsx'), '--input-type=module', '--eval',
       `const { loadContentPacks } = await import(${JSON.stringify(new URL('./packs.loader.ts', import.meta.url).href)}); process.stdout.write(JSON.stringify((await loadContentPacks()).map(pack => pack.id)));`,
     ], { cwd: fileURLToPath(new URL('../../../', import.meta.url)), env, windowsHide: true });
-    expect(JSON.parse(stdout).sort()).toEqual(['bjj', 'functional-fitness', 'judo', 'karate', 'muay-thai']);
+    expect(JSON.parse(stdout).sort()).toEqual(['bjj', 'functional-fitness', 'judo', 'karate', 'muay-thai', 'taekwondo']);
   });
   it('honors PACKS_DIR and lets an explicit directory take precedence', async () => {
     vi.stubEnv('PACKS_DIR', await catalog({ 'env.json': { ...definition, id: 'configured' } }));
@@ -69,6 +69,7 @@ describe('content pack disk loader', () => {
       karate: [['Kumite', 3, 120, 30, 10, 15]],
       'muay-thai': [['Rounds', 5, 180, 120, 10, 10]],
       'functional-fitness': [['Tabata', 8, 20, 10, 10, 0], ['EMOM', 10, 60, 0, 10, 10], ['AMRAP 20', 1, 1200, 0, 10, 60]],
+      taekwondo: [['Sparring', 3, 120, 60, 10, 10]],
     });
   });
   it('ships each martial arts pack with an adult and a kids program, and Fundamentals and All Levels as class tags', async () => {
@@ -79,6 +80,7 @@ describe('content pack disk loader', () => {
       judo: [['Judo', 'judo-canada'], ['Kids Judo', 'judo-canada-junior']],
       karate: [['Karate', 'karate-north-american'], ['Kids Karate', 'karate-youth']],
       'muay-thai': [['Muay Thai', undefined], ['Kids Muay Thai', undefined]],
+      taekwondo: [['Taekwondo', 'taekwondo-kukkiwon'], ['Kids Taekwondo', 'taekwondo-kukkiwon-junior']],
     } as const;
     for (const [id, expected] of Object.entries(shipped)) {
       const pack = packs.get(id)!;

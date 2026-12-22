@@ -1,0 +1,270 @@
+{
+  "$comment": "SPDX-License-Identifier: AGPL-3.0-only",
+  "version": 1,
+  "id": "taekwondo",
+  "summary": "Geup and dan ranks, kids' geup and poom grades, an adult and a kids Taekwondo program, and class tags.",
+  "name": "Taekwondo",
+  "translations": {
+    "pt-BR": {
+      "name": "Taekwondo",
+      "summary": "Graduações gub e dan, graduações gub e poom infantis, um programa de taekwondo adulto e um infantil, e etiquetas de aula."
+    }
+  },
+  "rankSystems": [
+    {
+      "id": "taekwondo-kukkiwon",
+      "name": "Taekwondo (Kukkiwon geup and dan)",
+      "ranks": [
+        {
+          "id": "geup-10",
+          "name": "10 geup (white belt)",
+          "color": "#ffffff",
+          "subRanks": []
+        },
+        {
+          "id": "geup-9",
+          "name": "9 geup (white belt with yellow stripe)",
+          "color": "#ffffff",
+          "subRanks": []
+        },
+        {
+          "id": "geup-8",
+          "name": "8 geup (yellow belt)",
+          "color": "#ffff00",
+          "subRanks": []
+        },
+        {
+          "id": "geup-7",
+          "name": "7 geup (yellow belt with green stripe)",
+          "color": "#ffff00",
+          "subRanks": []
+        },
+        {
+          "id": "geup-6",
+          "name": "6 geup (green belt)",
+          "color": "#008000",
+          "subRanks": []
+        },
+        {
+          "id": "geup-5",
+          "name": "5 geup (green belt with blue stripe)",
+          "color": "#008000",
+          "subRanks": []
+        },
+        {
+          "id": "geup-4",
+          "name": "4 geup (blue belt)",
+          "color": "#0000ff",
+          "subRanks": []
+        },
+        {
+          "id": "geup-3",
+          "name": "3 geup (blue belt with red stripe)",
+          "color": "#0000ff",
+          "subRanks": []
+        },
+        {
+          "id": "geup-2",
+          "name": "2 geup (red belt)",
+          "color": "#ff0000",
+          "subRanks": []
+        },
+        {
+          "id": "geup-1",
+          "name": "1 geup (red belt with black stripe)",
+          "color": "#ff0000",
+          "subRanks": []
+        },
+        {
+          "id": "dan-1",
+          "name": "1 dan (black belt)",
+          "color": "#000000",
+          "subRanks": []
+        },
+        {
+          "id": "dan-2",
+          "name": "2 dan (black belt)",
+          "color": "#000000",
+          "subRanks": []
+        },
+        {
+          "id": "dan-3",
+          "name": "3 dan (black belt)",
+          "color": "#000000",
+          "subRanks": []
+        },
+        {
+          "id": "dan-4",
+          "name": "4 dan (black belt)",
+          "color": "#000000",
+          "subRanks": []
+        },
+        {
+          "id": "dan-5",
+          "name": "5 dan (black belt)",
+          "color": "#000000",
+          "subRanks": []
+        },
+        {
+          "id": "dan-6",
+          "name": "6 dan (black belt)",
+          "color": "#000000",
+          "subRanks": []
+        },
+        {
+          "id": "dan-7",
+          "name": "7 dan (black belt)",
+          "color": "#000000",
+          "subRanks": []
+        },
+        {
+          "id": "dan-8",
+          "name": "8 dan (black belt)",
+          "color": "#000000",
+          "subRanks": []
+        },
+        {
+          "id": "dan-9",
+          "name": "9 dan (black belt)",
+          "color": "#000000",
+          "subRanks": []
+        }
+      ]
+    },
+    {
+      "id": "taekwondo-kukkiwon-junior",
+      "name": "Taekwondo (Kukkiwon junior geup and poom)",
+      "ranks": [
+        {
+          "id": "geup-10",
+          "name": "10 geup (white belt)",
+          "color": "#ffffff",
+          "subRanks": []
+        },
+        {
+          "id": "geup-9",
+          "name": "9 geup (white belt with yellow stripe)",
+          "color": "#ffffff",
+          "subRanks": []
+        },
+        {
+          "id": "geup-8",
+          "name": "8 geup (yellow belt)",
+          "color": "#ffff00",
+          "subRanks": []
+        },
+        {
+          "id": "geup-7",
+          "name": "7 geup (yellow belt with green stripe)",
+          "color": "#ffff00",
+          "subRanks": []
+        },
+        {
+          "id": "geup-6",
+          "name": "6 geup (green belt)",
+          "color": "#008000",
+          "subRanks": []
+        },
+        {
+          "id": "geup-5",
+          "name": "5 geup (green belt with blue stripe)",
+          "color": "#008000",
+          "subRanks": []
+        },
+        {
+          "id": "geup-4",
+          "name": "4 geup (blue belt)",
+          "color": "#0000ff",
+          "subRanks": []
+        },
+        {
+          "id": "geup-3",
+          "name": "3 geup (blue belt with red stripe)",
+          "color": "#0000ff",
+          "subRanks": []
+        },
+        {
+          "id": "geup-2",
+          "name": "2 geup (red belt)",
+          "color": "#ff0000",
+          "subRanks": []
+        },
+        {
+          "id": "geup-1",
+          "name": "1 geup (red belt with black stripe)",
+          "color": "#ff0000",
+          "subRanks": []
+        },
+        {
+          "id": "poom-1",
+          "name": "1 poom (red-and-black belt)",
+          "color": "#800000",
+          "subRanks": []
+        },
+        {
+          "id": "poom-2",
+          "name": "2 poom (red-and-black belt)",
+          "color": "#800000",
+          "subRanks": []
+        },
+        {
+          "id": "poom-3",
+          "name": "3 poom (red-and-black belt)",
+          "color": "#800000",
+          "subRanks": []
+        },
+        {
+          "id": "poom-4",
+          "name": "4 poom (red-and-black belt)",
+          "color": "#800000",
+          "subRanks": []
+        }
+      ]
+    }
+  ],
+  "programs": [
+    {
+      "id": "taekwondo",
+      "name": "Taekwondo",
+      "rankSystemId": "taekwondo-kukkiwon"
+    },
+    {
+      "id": "taekwondo-kids",
+      "name": "Kids Taekwondo",
+      "rankSystemId": "taekwondo-kukkiwon-junior"
+    }
+  ],
+  "classTags": [
+    {
+      "id": "fundamentals",
+      "name": "Fundamentals"
+    },
+    {
+      "id": "all-levels",
+      "name": "All Levels"
+    },
+    {
+      "id": "poomsae",
+      "name": "Poomsae"
+    },
+    {
+      "id": "sparring",
+      "name": "Sparring"
+    },
+    {
+      "id": "kicking-drills",
+      "name": "Kicking Drills"
+    }
+  ],
+  "timerPresets": [
+    {
+      "id": "sparring",
+      "name": "Sparring",
+      "rounds": 3,
+      "roundSeconds": 120,
+      "restSeconds": 60,
+      "prepSeconds": 10,
+      "warningSeconds": 10
+    }
+  ]
+}

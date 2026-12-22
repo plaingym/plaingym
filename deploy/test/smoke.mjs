@@ -92,6 +92,7 @@ try {
     'test -s /app/packs/karate.json',
     'test -s /app/packs/muay-thai.json',
     'test -s /app/packs/functional-fitness.json',
+    'test -s /app/packs/taekwondo.json',
     'test -s /app/THIRD_PARTY_LICENSES',
     'test "$(command -v gym-app)" = /usr/local/bin/gym-app',
     'test -z "$(command -v docker)"',
@@ -182,7 +183,7 @@ try {
   const catalog = await get(https, httpsPort, ca, '/api/content-packs/catalog');
   assert.equal(catalog.status, 200);
   const packs = JSON.parse(catalog.body).data;
-  assert.deepEqual(packs.map((pack) => pack.id), ['bjj', 'functional-fitness', 'judo', 'karate', 'muay-thai']);
+  assert.deepEqual(packs.map((pack) => pack.id), ['bjj', 'functional-fitness', 'judo', 'karate', 'muay-thai', 'taekwondo']);
   for (const pack of packs) {
     assert.deepEqual(Object.keys(pack).sort(), ['id', 'name', 'summary', 'version']);
     assert.equal(pack.version, 1);

@@ -49,7 +49,7 @@ describe('first-boot application routing with no gym', () => {
     const response = await app.request('/api/content-packs/catalog');
     expect(response.status).toBe(200);
     const { data } = ranksContracts.catalog.response.parse(await response.json());
-    expect(data.map((pack) => pack.id)).toEqual(['bjj', 'functional-fitness', 'judo', 'karate', 'muay-thai']);
+    expect(data.map((pack) => pack.id)).toEqual(['bjj', 'functional-fitness', 'judo', 'karate', 'muay-thai', 'taekwondo']);
     for (const pack of data) {
       expect(Object.keys(pack).sort()).toEqual(['id', 'name', 'summary', 'version']);
       expect(pack.summary.length).toBeGreaterThan(pack.name.length);

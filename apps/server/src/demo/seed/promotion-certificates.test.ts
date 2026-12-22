@@ -18,7 +18,7 @@ import { uuidv7 } from '@plaingym/db';
 const db = useTestDatabase(), factory = createFactories(db);
 
 describe('demo promotion certificate number seed', { timeout: 60_000 }, () => {
-  it.each(['bjj', 'judo', 'karate'] as const)('sets a certificate number on the black belt promotion in %s and stays idempotent on rerun', async (id) => {
+  it.each(['bjj', 'judo', 'karate', 'taekwondo'] as const)('sets a certificate number on the black belt promotion in %s and stays idempotent on rerun', async (id) => {
     const clock = new TestClock('2026-10-26T12:00:00Z'), gymId = uuidv7();
     await factory('gyms', gymId, { timezone: 'America/New_York' });
     const context = { gymId, timezone: 'America/New_York', enabledModules: new Set<string>(), flavour: findFlavour(id) };

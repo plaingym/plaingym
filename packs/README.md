@@ -31,14 +31,15 @@ Ranks and sub-ranks appear in progression order. IDs are stable within each pack
 A rank's base grade means no stripe or degree; its sub-ranks represent subsequent
 stripes or degrees. Programs reference rank systems in the same pack.
 
-Each martial arts pack (BJJ, judo, karate and Muay Thai) ships two programs: an
-adult program and a kids program, each on its own rank system (Muay Thai has none).
+Each martial arts pack (BJJ, judo, karate, taekwondo and Muay Thai) ships two
+programs: an adult program and a kids program, each on its own rank system (Muay
+Thai has none).
 **Fundamentals** and **All Levels** are class tags in these packs, not programs: they
 describe a class's level, like **Gi** and **No-Gi**, so a member's belt is kept once,
 in their adult or kids program.
 
-A gym that applied one of these packs before keeps its programs, ranks, promotions
-and visits: applying the pack again adds only the records the gym lacks. The gym
+A gym that applied the BJJ, judo, karate or Muay Thai pack before keeps its
+programs, ranks, promotions and visits: applying the pack again adds only the records the gym lacks. The gym
 then sees the new adult and kids programs and the two new class tags next to the
 programs it already had (the former **Fundamentals** and **All Levels** programs,
 such as **Judo Fundamentals**), which stay as they were and can be deactivated or
@@ -81,6 +82,19 @@ v1 format stores one color per rank.
   publishes one junior ladder for North American schools (junior systems vary by
   association, many with extra half steps or stripes), so it stops at the kyu
   belts and gyms add their own junior black belt or intermediate steps.
+- **Taekwondo:** the Kukkiwon and World Taekwondo ladder. Ten geup grades, white
+  (10th) to red with a black stripe (1st), come before black belt; schools set their
+  own geup colors, so this is a common order to rename or recolor as needed.
+  **Taekwondo** continues to 1st through 9th dan. **Kids Taekwondo** continues to
+  1st through 4th poom, the junior black belt, shown as a red-and-black belt. The
+  pack's rule for moving from one to the other is Kukkiwon's: from age 15 a 1st,
+  2nd or 3rd poom holder becomes the dan of the same number, and a 4th poom holder
+  becomes 4th dan from age 18 (the grade periods and minimum ages are listed in
+  British Taekwondo's
+  [Kukkiwon grading guide](https://www.britishtaekwondo.org.uk/wp-content/uploads/2024/07/UK-Kukkiwon-Office-Dan-Grading-process-guide.pdf)).
+  Nothing moves on its own: once the certificate is issued, staff record that dan
+  for the member in the **Taekwondo** program. The sparring timer preset is three
+  2-minute rounds with a 1-minute rest.
 - **Muay Thai:** this starting point has no rank system, and ships **Muay Thai**
   and **Kids Muay Thai** programs.
   [Rajadamnern Stadium describes traditional and modern grading approaches](https://rajadamnern.com/blog/ranking-system-in-muay-thai/).

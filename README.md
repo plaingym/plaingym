@@ -243,8 +243,8 @@ turning billing, member emails and member texts off at start if they were alread
 </p>
 
 Nothing in the app assumes one martial art. [Content packs](packs/README.md) bring the
-rank systems for BJJ, judo and karate, and suggested programs, class tags and round
-timer presets for those and for Muay Thai and functional fitness.
+rank systems for BJJ, judo, karate and taekwondo, and suggested programs, class tags and
+round timer presets for those and for Muay Thai and functional fitness.
 
 ## Languages
 

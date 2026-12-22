@@ -83,7 +83,7 @@ describe('timer presets', () => {
   it('serves the shipped catalog, and a preset\'s settings make a timer as they are', async () => {
     const g = await gym(), app = server(g, staff(g, 'coach'), createTimerPresetService({ scope: db.forGym, load: () => loadContentPacks() }));
     const groups = await read(app);
-    expect(groups.map((group) => group.packId).sort()).toEqual(['bjj', 'functional-fitness', 'judo', 'karate', 'muay-thai']);
+    expect(groups.map((group) => group.packId).sort()).toEqual(['bjj', 'functional-fitness', 'judo', 'karate', 'muay-thai', 'taekwondo']);
     for (const { id, ...settings } of groups.flatMap((group) => group.presets)) {
       const created = await app.request('/api/timers', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(settings) });
       expect(created.status, id).toBe(201);
