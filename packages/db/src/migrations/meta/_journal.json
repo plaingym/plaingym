@@ -659,6 +659,13 @@
       "when": 1797916873996,
       "tag": "0094_billing_email_clear_customer",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1797924219624,
+      "tag": "0095_credential_record_import_run",
+      "breakpoints": true
     }
   ]
 }

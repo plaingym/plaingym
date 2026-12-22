@@ -484,8 +484,7 @@ export function createImportPipeline(options: PipelineOptions) {
       const document = await load(gymId, saved.input), mapper = mappers.get(saved.input.mapper);
       // `start` took the row count from the upload's metadata: never run chunks against a file with a different count.
       if (document.rows.length !== saved.totalRows) throw new Error('Upload does not match the run');
-      const context: MapperContext = { gymId, actor: saved.actor, clock, runId: id, timezone: saved.timezone, sourceRows: document.rows,
-        startedAt: saved.createdAt };
+      const context: MapperContext = { gymId, actor: saved.actor, clock, runId: id, timezone: saved.timezone, sourceRows: document.rows };
       const chunks = await scope(gymId, (tx) => tx.select().from(importChunks)
         .where(and(eq(importChunks.gymId, gymId), eq(importChunks.runId, id))).orderBy(asc(importChunks.position)));
       for (const chunk of chunks) {
@@ -629,8 +628,7 @@ export function createImportPipeline(options: PipelineOptions) {
       await store.putOnce(gymId, stateKey(gymId, id, 1), job);
       try {
         const document = await load(gymId, saved.input), mapper = mappers.get(saved.input.mapper);
-        const context: MapperContext = { gymId, actor: saved.actor, clock, runId: id, timezone: saved.timezone ?? 'UTC', sourceRows: document.rows,
-          startedAt: new Date(saved.job.createdAt) };
+        const context: MapperContext = { gymId, actor: saved.actor, clock, runId: id, timezone: saved.timezone ?? 'UTC', sourceRows: document.rows };
         for (let i = 0; i < document.rows.length; i += IMPORT_CHUNK_SIZE) {
           const source = document.rows.slice(i, i + IMPORT_CHUNK_SIZE);
           let result: ChunkResult;

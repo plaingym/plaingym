@@ -145,9 +145,8 @@ it, and none when either has no issue date, as approving a submission decides. T
 doesn't matter, also for a member's rows more than 100 rows apart: a submission an update
 verifies gives up its file only when a record this import saved renews it, or another
 submission it approved replaces it, as in one batch; a record the file merely matched or
-changed takes nothing, nor does one a colleague adds or approves by hand while the import runs, and
-records a system run saved are not counted. While your own import runs, don't add or approve credentials by
-hand for the members in the file: those count as the import's. A later row naming the same member, type
+changed takes nothing, nor does one that you or a colleague add or approve by hand while the import runs, and
+records a system run saved are not counted. A later row naming the same member, type
 and expiry date as an earlier row in the file is an error. Each imported record has an audit event naming the import, without its number.
 
 ## 2. Upload, match, check, commit

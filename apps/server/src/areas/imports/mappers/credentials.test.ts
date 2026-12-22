@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { asc, eq } from 'drizzle-orm';
-import { auditEvents, credentialRecords, credentialTypes, uuidv7 } from '@plaingym/db';
+import { auditEvents, credentialRecords, credentialTypes, importRuns, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import type { ImportPlanRequest, ImportTargetField } from '@plaingym/shared/contracts';
@@ -13,7 +13,8 @@ import { createImportPipeline } from '../pipeline.js';
 import { reviewNoticeJob, reviewNoticeKey } from '../../credentials/review.js';
 import { credentialsMapper } from './credentials.js';
 import { message } from './credentials.parse.js';
-import type { MapperContext } from './registry.js';
+import { ImportPreparationChanged, type MapperContext } from './registry.js';
+import { createImportRetention, RUN_RETENTION_MS } from '../retention.js';
 import type { MutationContext } from '../../../core/interfaces/common.js';
 
 const commit = credentialsMapper.commit;
@@ -46,10 +47,11 @@ async function analyzed(records: Cells[], duplicatePolicy: ImportPlanRequest['du
 }
 function services() {
   const storage = new Map<string, FakeUploads>(), jobs = new FakeJobs(clock);
-  const pipeline = createImportPipeline({ scope: database.forGym, clock, jobs, uploadsFor: async gym => {
+  const uploadsFor = async (gym: string) => {
     if (!storage.has(gym)) storage.set(gym, new FakeUploads(gym, clock));
     return storage.get(gym)!;
-  } });
+  };
+  const pipeline = createImportPipeline({ scope: database.forGym, clock, jobs, uploadsFor });
   async function load(records: Cells[], options: { policy?: ImportPlanRequest['duplicatePolicy']; gym?: string; userId?: string } = {}) {
     const gym = options.gym ?? gymId, text = csv(records);
     const actor: MutationContext = { gymId: gym, actor: options.userId ? { kind: 'user', userId: options.userId } : { kind: 'system' } };
@@ -57,6 +59,8 @@ function services() {
     const plan: ImportPlanRequest = { uploadId: upload.id, mapper: 'credentials', duplicatePolicy: options.policy ?? 'error',
       mapping: autoMatch(parseCsv(text).columns) };
     return { preview: () => pipeline.preview(actor, plan, { limit: 100, offset: 0 }, 'America/Vancouver'),
+      /** Starts the import and leaves it queued, for a test that delivers it itself. */
+      start: async () => (await pipeline.start(actor, { ...plan, dryRun: false }, 'America/Vancouver')).id,
       /** Starts and runs the import; `waiting` happens between the two, while the run is queued. */
       async run(dryRun = false, waiting?: () => Promise<void>) {
         const job = await pipeline.start(actor, { ...plan, dryRun }, 'America/Vancouver');
@@ -65,7 +69,7 @@ function services() {
         return { job: await pipeline.get(gym, job.id), errors: await pipeline.errors(gym, job.id, { limit: 100, offset: 0 }) };
       } };
   }
-  return { load, storage, jobs, pipeline };
+  return { load, storage, jobs, pipeline, uploadsFor };
 }
 /** A record holding a stored proof file, as staff attaching one leaves it, made before any run the test starts. */
 async function withProof(storage: Map<string, FakeUploads>, fields: Partial<typeof credentialRecords.$inferInsert>) {
@@ -289,6 +293,7 @@ describe('credential records from a CSV', () => {
       expect(job).toMatchObject({ totalRows: 101, committedRows: 2, errorCount: 99 });
       expect((await records()).find(item => item.id === pending.record.id)).toMatchObject({ status: 'current', proofKey: null });
       expect(await pending.deleted()).toBe(true);
+      expect((await records()).map(item => item.importRunId)).toEqual([job.id, job.id]);
     });
 
     it('keeps the file when the file\'s record in the earlier chunk expires before the verified one', async () => {
@@ -341,14 +346,34 @@ describe('credential records from a CSV', () => {
       expect(await earlier.deleted()).toBe(true);
     });
 
-    it('keeps the file when a colleague adds or approves a later record by hand while the run waits', async () => {
-      const f = await fixture(), source = services(), user = await factory('authUser', gymId), colleague = await factory('authUser', gymId);
-      const pending = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-06-30', status: 'pending' });
-      const loaded = await source.load([{ email: f.member.email!, credentialType: f.body.id, expiresOn: '2027-06-30' }],
-        { policy: 'update', userId: user.id });
-      const { job } = await loaded.run(false, async () => {
+    it('releases the file of the record they renew once, whatever order the file gives them', async () => {
+      const f = await fixture(), source = services();
+      const current = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2026-06-30' });
+      const row = (expiresOn: string) => ({ email: f.member.email!, credentialType: f.body.id, expiresOn });
+      await (await source.load([row('2028-06-30'), ...filler(99), row('2027-06-30')])).run();
+      expect((await records()).map(item => item.expiresOn).sort()).toEqual(['2026-06-30', '2027-06-30', '2028-06-30']);
+      expect(await current.deleted()).toBe(true);
+      expect(await audited('credential.proof.deleted')).toHaveLength(1);
+    });
+  });
+
+  describe('the records a run takes for its own', () => {
+    const rows = (f: Awaited<ReturnType<typeof fixture>>, ...dates: string[]) =>
+      dates.map(expiresOn => ({ email: f.member.email!, credentialType: f.body.id, expiresOn }));
+    const waiting = (source: ReturnType<typeof services>, f: Awaited<ReturnType<typeof fixture>>) =>
+      withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2027-06-30', status: 'pending' });
+    /** Rows of unknown members, so the row after them opens the run's second chunk. */
+    const filler: Cells[] = Array.from({ length: 99 }, (_, index) =>
+      ({ email: `nobody-${index}@example.test`, credentialType: 'Governing body membership', expiresOn: '2027-01-01' }));
+
+    it.each(['the importer', 'a colleague'])('keeps the file when %s adds or approves a later record by hand while the run waits', async who => {
+      const f = await fixture(), source = services(), user = await factory('authUser', gymId);
+      const other = who === 'the importer' ? user : await factory('authUser', gymId);
+      const pending = await waiting(source, f);
+      const { job } = await (await source.load(rows(f, '2027-06-30'), { policy: 'update', userId: user.id })).run(false, async () => {
         clock.advance(60_000);
-        const byHand = { typeId: f.body.id, memberId: f.member.id, verifiedBy: colleague.id, verifiedAt: clock.now() };
+        const byHand = { typeId: f.body.id, memberId: f.member.id, verifiedBy: other.id, verifiedAt: clock.now() };
+        // Added by hand (created and verified at once), and approved (sent in long before).
         await factory('credentialRecords', gymId, { ...byHand, expiresOn: '2028-06-30', createdAt: clock.now() });
         await factory('credentialRecords', gymId, { ...byHand, expiresOn: '2029-06-30', createdAt: new Date('2026-01-15T12:00:00Z') });
         clock.advance(60_000);
@@ -358,14 +383,77 @@ describe('credential records from a CSV', () => {
       expect(await pending.deleted()).toBe(false);
     });
 
-    it('releases the file of the record they renew once, whatever order the file gives them', async () => {
-      const f = await fixture(), source = services();
-      const current = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2026-06-30' });
-      const row = (expiresOn: string) => ({ email: f.member.email!, credentialType: f.body.id, expiresOn });
-      await (await source.load([row('2028-06-30'), ...filler(99), row('2027-06-30')])).run();
-      expect((await records()).map(item => item.expiresOn).sort()).toEqual(['2026-06-30', '2027-06-30', '2028-06-30']);
-      expect(await current.deleted()).toBe(true);
+    it('marks what it creates or verifies, not what it only updates, and renews a verified submission within one chunk', async () => {
+      const f = await fixture(), source = services(), user = await factory('authUser', gymId);
+      const touched = await withProof(source.storage, { typeId: f.body.id, memberId: f.member.id, expiresOn: '2029-06-30' });
+      const pending = await waiting(source, f);
+      const load = await source.load(rows(f, '2028-06-30', '2027-06-30', '2029-06-30').map(row => ({ ...row, credentialNumber: 'GB-9' })),
+        { policy: 'update', userId: user.id });
+      const { job } = await load.run();
+      expect(job).toMatchObject({ committedRows: 3, errorCount: 0 });
+      expect((await records()).map(item => [item.expiresOn, item.importRunId]).sort()).toEqual([
+        ['2027-06-30', job.id], ['2028-06-30', job.id], ['2029-06-30', null]]);
+      expect([await pending.deleted(), await touched.deleted()]).toEqual([true, false]);
+    });
+
+    it('does not take a record an earlier run wrote', async () => {
+      const f = await fixture(), source = services(), user = await factory('authUser', gymId);
+      await (await source.load(rows(f, '2028-06-30'), { userId: user.id })).run();
+      const pending = await waiting(source, f);
+      await (await source.load(rows(f, '2027-06-30'), { policy: 'update', userId: user.id })).run();
+      expect(await pending.deleted()).toBe(false);
+    });
+
+    it('takes nothing for a system run, which verifies nobody', async () => {
+      const f = await fixture(), source = services(), pending = await waiting(source, f);
+      const { job } = await (await source.load([...rows(f, '2028-06-30'), ...filler, ...rows(f, '2027-06-30')], { policy: 'update' })).run();
+      expect(job).toMatchObject({ committedRows: 2 });
+      expect(await pending.deleted()).toBe(false);
+    });
+
+    /** A two-chunk run whose second chunk rolls back once and is delivered again; `between` happens before it is. */
+    async function redelivered(source: ReturnType<typeof services>, f: Awaited<ReturnType<typeof fixture>>, between?: () => Promise<unknown>) {
+      const user = await factory('authUser', gymId), pending = await waiting(source, f);
+      const load = await source.load([...rows(f, '2028-06-30'), ...filler, ...rows(f, '2027-06-30')], { policy: 'update', userId: user.id });
+      const failing = vi.spyOn(credentialsMapper, 'commit').mockImplementationOnce(commit).mockImplementationOnce(async (tx, planned, context) => {
+        await commit(tx, planned, context);
+        throw new ImportPreparationChanged('delivered again');
+      });
+      const id = await load.start();
+      await expect(source.pipeline.run(gymId, id)).rejects.toThrow(ImportPreparationChanged);
+      expect((await records()).find(item => item.id === pending.record.id)).toMatchObject({ status: 'pending', importRunId: null });
+      await between?.();
+      await source.pipeline.run(gymId, id, 2);
+      failing.mockRestore();
+      expect(await source.pipeline.get(gymId, id)).toMatchObject({ committedRows: 2, errorCount: 99 });
+      return { id, pending };
+    }
+
+    it('gives the same result when its second chunk is delivered again', async () => {
+      const f = await fixture(), source = services(), { id, pending } = await redelivered(source, f);
+      expect((await records()).map(item => item.importRunId)).toEqual([id, id]);
+      expect(await pending.deleted()).toBe(true);
       expect(await audited('credential.proof.deleted')).toHaveLength(1);
+    });
+
+    it('keeps the file when the earlier chunk\'s records were written before runs were recorded', async () => {
+      const f = await fixture(), source = services();
+      // The upgrade adds the column empty, between the two chunks of a run under way.
+      const { pending } = await redelivered(source, f, () => database.forGym(gymId, tx => tx.update(credentialRecords).set({ importRunId: null })));
+      expect((await records()).find(item => item.id === pending.record.id)).toMatchObject({ status: 'current', proofKey: pending.key });
+      expect(await pending.deleted()).toBe(false);
+    });
+
+    it('lets a run be pruned, leaving its records as they were', async () => {
+      const f = await fixture(), source = services(), user = await factory('authUser', gymId);
+      const { job } = await (await source.load(rows(f, '2028-06-30'), { userId: user.id })).run();
+      clock.advance(RUN_RETENTION_MS + 60_000);
+      await createImportRetention({ uploadsFor: source.uploadsFor, clock, scope: database.forGym }).expire(gymId);
+      expect(await database.forGym(gymId, tx => tx.select().from(importRuns))).toEqual([]);
+      expect((await records()).map(item => item.importRunId)).toEqual([job.id]);
+      const pending = await waiting(source, f);
+      await (await source.load(rows(f, '2027-06-30'), { policy: 'update', userId: user.id })).run();
+      expect(await pending.deleted()).toBe(false);
     });
   });
 

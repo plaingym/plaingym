@@ -22,7 +22,9 @@ describe('export schema coverage and secret exclusions', () => {
       const rows = await exportCatalog[name].page(database.forGym, gymA, new Date('2099-01-01T00:00:00Z'));
       expect(rows).toContainEqual(expect.objectContaining({ id: own.id, gym_id: gymA }));
       expect(rows.some(row => row.id === foreign.id || row.gym_id !== gymA)).toBe(false);
-      expect(Object.keys(exportCatalog[name].columns).sort()).toEqual(Object.values(getTableColumns(exportCatalog[name].table)).map(c => c.name).sort());
+      // Every column but the import run that wrote a record, which stays on the server.
+      expect(Object.keys(exportCatalog[name].columns).sort()).toEqual(Object.values(getTableColumns(exportCatalog[name].table)).map(c => c.name)
+        .filter(column => column !== 'import_run_id').sort());
       expect(await exportCatalog[name].page(database.forGym, gymA, new Date(0))).toEqual([]);
     }
     const restricted = await factory('credentialTypes', gymA, { restricted: true });
@@ -240,6 +242,8 @@ describe('export schema coverage and secret exclusions', () => {
       sms_outbox: ['body'],
       // A client's send idempotency generation is install-local delivery state, not portable announcement history.
       announcements: ['send_generation'],
+      // The import run that wrote a record names install-local run state; runs aren't exported.
+      credential_records: ['import_run_id'],
     };
     for (const name of Object.keys(exportCatalog) as (keyof typeof exportCatalog)[]) {
       const dataset = exportCatalog[name], omitted = excluded[name] ?? [];

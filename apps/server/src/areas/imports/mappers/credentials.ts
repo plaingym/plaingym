@@ -136,17 +136,16 @@ function replacedByApproval(approved: CredentialRecord, held: CredentialRecord):
 /**
  * Whether a record this import wrote in an earlier chunk takes `verified`'s file, exactly as it would have within one chunk:
  * one the import created that renews it (`renewedBy` picks it among the records the new one could renew), or one the import
- * verified that approval replaces it with. Only records the importer verified since the run began count, so one a colleague
- * adds or approves meanwhile takes nothing. A system actor verifies nobody, so its runs, and a run with no start, keep the file.
+ * verified that approval replaces it with. Only records carrying the run's ID count, so one anyone adds or approves by hand
+ * meanwhile, the importer included, takes nothing. A system actor verifies nobody, so its runs, which pass no ID, keep the file.
  */
-function takenOver<T extends CredentialRecord & { holder: string }>(verified: T, records: readonly T[], importer: string | null,
-  startedAt: Date | undefined): boolean {
-  if (!importer || !startedAt) return false;
+function takenOver<T extends CredentialRecord & { holder: string }>(verified: T, records: readonly T[], runId: string | null): boolean {
+  if (!runId) return false;
   return records.some(held => {
     if (held.id === verified.id || held.holder !== verified.holder || held.typeId !== verified.typeId || held.status !== 'current'
-      || held.verifiedBy !== importer || !held.verifiedAt || held.verifiedAt < startedAt) return false;
+      || held.importRunId !== runId) return false;
     // A record the import creates is verified at the instant it is created; a submission was sent in before that.
-    return held.createdAt.getTime() === held.verifiedAt.getTime()
+    return held.createdAt.getTime() === held.verifiedAt?.getTime()
       ? renewedBy(records.filter(other => other.id !== held.id), held.holder, held.typeId, held)?.id === verified.id
       : replacedByApproval(held, verified);
   });
@@ -263,7 +262,7 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
       const renewed = renewedBy(records, item.memberId, item.typeId, item);
       const [row] = await tx.insert(credentialRecords).values({ id: uuidv7(now.getTime()), gymId, createdAt: now,
         typeId: item.typeId, memberId: item.memberId, staffProfileId: null, number: item.credentialNumber,
-        issuedOn: item.issuedOn, expiresOn: item.expiresOn, status: 'current', ...verified }).returning();
+        issuedOn: item.issuedOn, expiresOn: item.expiresOn, status: 'current', importRunId: context.runId, ...verified }).returning();
       seen.add(key);
       records.push({ ...row!, holder: item.memberId });
       await audit(renewed ? 'credential.record.renewed' : 'credential.record.added', row!, renewed ? { renews: renewed.id } : null);
@@ -277,7 +276,7 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
         const after = assertRevised(await tx.update(credentialRecords).set({
           ...(item.credentialNumber === null ? {} : { number: item.credentialNumber }),
           ...(item.issuedOn === null ? {} : { issuedOn: item.issuedOn }),
-          ...(pending ? { status: 'current', ...verified } : {}), revision: guard.next,
+          ...(pending ? { status: 'current', importRunId: context.runId, ...verified } : {}), revision: guard.next,
         }).where(and(eq(credentialRecords.gymId, gymId), eq(credentialRecords.id, record.id), guard.matches)).returning());
         Object.assign(record, after);
         await audit(pending ? 'credential.record.approved' : 'credential.record.updated', after, before);
@@ -288,7 +287,7 @@ async function commit(tx: Transaction, rows: readonly PlannedRow[], context: Map
           const type = types.find(row => row.id === record.typeId)!;
           cleared(record, await applyProofRetention(tx, { gymId, recordId: record.id, type, actorUserId, now }));
           // A record this import wrote in an earlier chunk may already have renewed it, as one in this chunk would after it.
-          if (record.proofKey && takenOver(record, records, actorUserId, context.startedAt)) await supersede(record);
+          if (record.proofKey && takenOver(record, records, actorUserId ? context.runId : null)) await supersede(record);
           // The holder is told, as when staff approve it: queued in this transaction, so it follows the commit and a rollback
           // drops it. The job key keeps it to one notice however often the chunk is delivered.
           if (actorUserId) await context.enqueue?.(reviewNoticeJob, { recordId: record.id },

@@ -81,6 +81,11 @@ export const credentialRecords = pgTable('credential_records', {
   verifiedBy: uuid('verified_by').references(() => authUser.id),
   verifiedAt: instant('verified_at'),
   rejectionReason: text('rejection_reason'),
+  /**
+   * The import run that created or verified the record, so that run can tell its own records from any other. No foreign
+   * key: runs are pruned and the ID stays. Never exported or sent to a client.
+   */
+  importRunId: uuid('import_run_id'),
   ...revision(),
 }, (t) => [
   ...scoped('credential_records', t),

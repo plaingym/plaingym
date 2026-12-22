@@ -50,11 +50,12 @@ import's ID and the same fields as a record changed by hand (`recordAudit`), nev
   finds itself done, so it goes once; a system actor verifies nobody, so it queues none. In a later chunk than a
   record the same import wrote, the verified submission also gives up its file when that record would have taken it
   within one chunk (`takenOver`): a record the import created that renews it, or one it verified that approval
-  replaces it with. The import's own records are those verified by the importer since the run's start
-  (`context.startedAt`); one it created has the same `createdAt` and `verifiedAt`. A record it only updated, one that
-  renewed another record, or one a colleague added or approved meanwhile takes nothing; a system actor verifies
-  nobody, so its runs take nothing either. A record the importer adds or approves by hand while their own run is
-  going can't be told apart and counts as the run's.
+  replaces it with. The import's own records are those carrying the run's ID (`import_run_id`, set on each record
+  the run creates or verifies; no foreign key, so runs are pruned as before, and it is never exported or sent to a
+  client); one it created has the same `createdAt` and `verifiedAt`. A record it only updated, one that renewed
+  another record, or one added or approved by hand meanwhile, by the importer or a colleague, takes nothing; a
+  system actor verifies nobody, so its runs take nothing either. Records with no run ID, such as those a run wrote
+  before the column existed, count as nobody's: their files are kept.
 * **A later record renews.** A new record renews the holder's latest current record of the type that expires
   before it (when the new one never does, of those issued on or before it; none when either has no issue date):
   audited `credential.record.renewed` with `renews`, and

@@ -708,6 +708,11 @@ Migration `0094_billing_email_clear_customer.sql` adds the nullable `stripe_cust
 ID) to `erasure_billing_email_clears`: the customer the clear was queued for. Clears queued before it, or by an earlier
 release, keep it null, and the daily erasure check drops it with the erased customer's ID.
 
+Migration `0095_credential_record_import_run.sql` adds the nullable `credential_records.import_run_id`: the import run
+that created or verified the record, so a credentials import can tell its own records from any other. It has no foreign
+key, so runs are pruned as before. Existing rows, and those an earlier release writes, keep null and count as no run's.
+It names this install's run, which isn't exported, so the gym export leaves it out.
+
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
 error as a cause. `isConnectionError(error)` says whether an error, or one of its causes, means the
 database itself is unusable: a lost, refused or timed-out connection (SQLSTATE class `08`, the
