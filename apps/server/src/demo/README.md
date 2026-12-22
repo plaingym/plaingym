@@ -121,7 +121,9 @@ row locks. Ready pool gyms go to the oldest live ticket before a new visitor
 (except while the default flavour changes, see **Flavours**).
 Position includes unready pool seeds ahead of the ticket; lapsed and expired tickets
 release their reservations without seeding them, and a lapsed ticket's gym that is
-already seeded goes to the pool without the ticket. Allocation first records a durable claim,
+already seeded goes to the pool without the ticket. If that leaves its flavour's
+pool over size (a claim turns the ticket's own unseeded gym into a pool gym), one
+pool gym whose seed hasn't started is retired. Allocation first records a durable claim,
 then commits the private transition and its audit in that gym's transaction. A
 request finishes its own claim first and still finishes the other committed claims
 if its own transition fails. Its own unfinished claim then goes back to the pool in

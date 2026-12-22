@@ -312,6 +312,123 @@ it('gives a ready gym back to the pool when the ticket that claimed it lapses be
   expect((await rows()).some(row => sandboxSettings(row.settings)?.ticketHash === ticketHashOf(pending.ticket))).toBe(false);
 });
 
+const demoOf = async (gymId: string) => sandboxSettings((await rows()).find(row => row.id === gymId)?.settings);
+/**
+ * A showcase, and a full pool of one: a ticket's claim takes the ready gym, which leaves the ticket's own unready
+ * reservation as the pool's gym.
+ */
+async function claimable(f: ReturnType<typeof fixture>) {
+  await f.pool.refill(); await create(f);
+  const pending = await f.pool.request({});
+  if (!('pending' in pending)) throw new Error('Expected ticket');
+  const own = (await rows()).find(row => sandboxSettings(row.settings)?.ticketHash === ticketHashOf(pending.ticket))!;
+  const ready = await f.service.reserve('pool'); await f.service.prepare(ready.gymId);
+  return { pending, ownId: own.id, readyId: ready.gymId };
+}
+/** A top-up that runs past the ticket's lapse, once, so the claim it belongs to can't finish. */
+function slowTopUp(f: ReturnType<typeof fixture>, during: () => Promise<void> = async () => {}) {
+  let slow = true;
+  return async () => { if (slow) { slow = false; f.clock.advance(300_000); await during(); } };
+}
+const poolIds = async () => (await rows()).filter(row => sandboxSettings(row.settings)?.kind === 'pool').map(row => row.id);
+const seeded = (f: ReturnType<typeof fixture>, gymId: string) => f.seed.mock.calls.some(([context]) => context.gymId === gymId);
+
+it('retires the unready pool gym when a lapsed claim gives its gym back to a full pool', async () => {
+  const f = fixture(), { ownId, readyId } = await claimable(f);
+  const pool = f.makePool({ topUp: slowTopUp(f) });
+  await pool.refill();
+  await expectUnticketedPool(readyId);
+  expect(await poolIds()).toEqual([readyId]);
+  expect((await rows()).some(row => row.id === ownId)).toBe(false);
+  expect(seeded(f, ownId)).toBe(false);
+  const settled = await orderedRows(), seeds = f.seed.mock.calls.length;
+  await pool.refill();
+  expect(await orderedRows()).toEqual(settled);
+  expect(f.seed.mock.calls).toHaveLength(seeds);
+});
+
+it('does the same for a claim that lapses while a refill finishes it', async () => {
+  const f = fixture(), { ownId, readyId } = await claimable(f);
+  const scope: typeof db.forGym = async (gymId, fn) => {
+    if (gymId === readyId) throw new Error('Allocation transaction unavailable');
+    return db.forGym(gymId, fn);
+  };
+  await f.makePool({ scope }).request({});
+  expect(await demoOf(readyId)).toMatchObject({ allocationPending: true });
+  await f.makePool({ topUp: slowTopUp(f) }).refill();
+  await expectUnticketedPool(readyId);
+  expect(await poolIds()).toEqual([readyId]);
+  expect(seeded(f, ownId)).toBe(false);
+});
+
+it('keeps an unready pool gym whose seed has started when a lapsed claim overfills the pool', async () => {
+  const f = fixture(), { ownId, readyId } = await claimable(f);
+  const pool = f.makePool({ topUp: slowTopUp(f, async () => {
+    const demo = await demoOf(ownId);
+    await db.forGym(ownId, tx => tx.update(gyms).set({ settings: { demo: { ...demo!, seedStartedAt: f.clock.now().toISOString() } } })
+      .where(eq(gyms.id, ownId)));
+  }) });
+  // The run ends where it would take up that seed, with the pool as the lapsed claim left it.
+  pool.setRecoveryCheckpoint(async () => { throw new Error('Seed under way'); });
+  await expect(pool.refill()).rejects.toThrow('Seed under way');
+  expect((await poolIds()).sort()).toEqual([ownId, readyId].sort());
+});
+
+it('keeps the unready pool gym when the pool has room for a lapsed claim\'s gym', async () => {
+  const f = fixture(), { ownId, readyId } = await claimable(f);
+  await f.makePool({ config: { ...f.config, poolSize: 2 }, topUp: slowTopUp(f) }).refill();
+  expect((await poolIds()).sort()).toEqual([ownId, readyId].sort());
+  expect(await demoOf(ownId)).toMatchObject({ ready: true });
+});
+
+it('retires only the unready pool gym of the lapsed claim\'s own flavour', async () => {
+  const f = fixture(), config = { ...f.config, flavours: ['bjj', 'judo'], flavourPoolSize: 1 };
+  const pool = f.makePool({ config, topUp: slowTopUp(f) });
+  const pending = await pool.request({ flavour: 'judo' });
+  if (!('pending' in pending)) throw new Error('Expected ticket');
+  const own = (await rows())[0]!;
+  const ready = await f.service.reserve('pool', undefined, 'judo'); await f.service.prepare(ready.gymId);
+  const other = await f.service.reserve('pool');
+  await pool.refill();
+  expect((await rows()).some(row => row.id === own.id)).toBe(false);
+  expect(seeded(f, own.id)).toBe(false);
+  expect((await demoOf(other.gymId))?.kind).not.toBe('retired');
+  expect(seeded(f, other.gymId)).toBe(true);
+});
+
+it('does not count an expired pool gym when a lapsed claim gives its gym back', async () => {
+  const f = fixture(), { ownId, readyId } = await claimable(f);
+  const spare = await f.service.reserve('pool'); await f.service.prepare(spare.gymId);
+  const demo = await demoOf(spare.gymId);
+  // Expires during the top-up, so it is still there when the lapsed claim's gym comes back.
+  const expiresAt = new Date(f.clock.now().getTime() + 60_000).toISOString();
+  await db.forGym(spare.gymId, tx => tx.update(gyms).set({ settings: { demo: { ...demo!, expiresAt } } }).where(eq(gyms.id, spare.gymId)));
+  await f.makePool({ config: { ...f.config, poolSize: 2 }, topUp: slowTopUp(f) }).refill();
+  expect((await poolIds()).sort()).toEqual([ownId, readyId].sort());
+});
+
+it('retires the unready pool gym when the returned gym is claimed again before the pool is counted', async () => {
+  const f = fixture(), { readyId } = await claimable(f);
+  let waitingId = '', claimedAgain = false;
+  const scope: typeof db.forGym = async (gymId, fn) => {
+    const result = await db.forGym(gymId, fn);
+    if (!claimedAgain && gymId === readyId && (await demoOf(readyId))?.kind === 'pool') {
+      claimedAgain = true; await f.pool.request({});
+    }
+    return result;
+  };
+  // A second ticket arrives while the claim is finishing, and its reservation waits for the returned gym.
+  await f.makePool({ scope, topUp: slowTopUp(f, async () => {
+    const pending = await f.pool.request({});
+    if (!('pending' in pending)) throw new Error('Expected ticket');
+    waitingId = (await rows()).find(row => sandboxSettings(row.settings)?.ticketHash === ticketHashOf(pending.ticket))!.id;
+  }) }).refill();
+  expect(await demoOf(readyId)).toMatchObject({ kind: 'private' });
+  expect(await poolIds()).toHaveLength(1);
+  expect((await rows()).some(row => row.id === waitingId)).toBe(false);
+  expect(seeded(f, waitingId)).toBe(false);
+});
+
 it('lets a ticket served just before its end open its copy for the handoff window', async () => {
   const f = fixture(); await f.pool.refill(); await create(f);
   const pending = await f.pool.request({});

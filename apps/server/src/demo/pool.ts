@@ -223,6 +223,24 @@ export function createDemoPool(options: {
   /** Looks again under the row lock, so a reservation that has a ticket by now is left alone. */
   const retireUnticketed = (gymId: string, now: Date) => update(gymId, demo => unticketed(demo)
     ? { ...demo, kind: 'retired', expiresAt: now.toISOString() } : demo);
+  /**
+   * A lapsed ticket's gym that comes back to a full pool leaves it one over: a claim turns the ticket's own unready
+   * reservation into a pool gym, and a refill may have reserved another meanwhile. Retire the newest of the flavour's
+   * unready pool gyms whose seed hasn't started, so it takes no seed and, once expired, no slot.
+   */
+  async function trimPool(returnedId: string, busy: ReadonlySet<string>, now: Date) {
+    const inventory = await all(), returned = inventory.find(gym => gym.id === returnedId);
+    if (!returned) return;
+    const flavour = flavourOf(returned);
+    // An expired gym the expiry pass hasn't reached yet doesn't fill the pool. The returned gym needn't still be in it:
+    // a ticket that claimed it again meanwhile left its own unready reservation there.
+    const pool = inventory.filter(gym => gym.status === 'active' && sandboxSettings(gym.settings)?.kind === 'pool'
+      && flavourOf(gym) === flavour && !outdated(gym) && Date.parse(sandboxSettings(gym.settings)!.expiresAt) > now.getTime());
+    if (pool.length <= flavourPoolSize(options.config, flavour)) return;
+    const unstarted = (demo: SandboxSettings) => demo.kind === 'pool' && !demo.ready && !demo.seedStartedAt;
+    const surplus = pool.findLast(gym => !busy.has(gym.id) && unstarted(sandboxSettings(gym.settings)!));
+    if (surplus) await update(surplus.id, demo => unstarted(demo) ? { ...demo, kind: 'retired', expiresAt: now.toISOString() } : demo);
+  }
   const gone = (error: unknown) => error instanceof AppError && error.code === 'not_found';
   const copyUnavailable = () => new AppError('unavailable', 'Demo copy unavailable');
   /**
@@ -515,7 +533,8 @@ export function createDemoPool(options: {
               return demo.ready ? unticketedPool(demo) : { ...demo, kind: 'retired', expiresAt: now.toISOString() };
             });
             // A lease that starts after the snapshot defers deletion after the `deleting` mark; leave it for the next run.
-            if (after.kind !== 'pool' && await options.service.expire(stale.id) === 'deferred') cleanupFailed.add(stale.id);
+            if (after.kind === 'pool') await trimPool(stale.id, busy, now);
+            else if (await options.service.expire(stale.id) === 'deferred') cleanupFailed.add(stale.id);
           }
           catch (error) { cleanupFailed.add(stale.id); logError('demo.cleanup_failed', { gymId: stale.id }, error); }
           continue;
@@ -557,8 +576,11 @@ export function createDemoPool(options: {
           // A claim whose finish fails stays committed: the next refill finishes it, and this run carries on.
           try { await finishAllocation(claimed); }
           catch (error) { cleanupFailed.add(claimed.id); logError('demo.allocation_failed', { gymId: claimed.id }, error); continue; }
-          // A claim that can't finish (its ticket expired and cleanup failed) must not take every later iteration.
-          if (sandboxSettings(claimed.settings)?.allocationPending) cleanupFailed.add(claimed.id);
+          // A claim that can't finish must not take every later iteration. One whose ticket lapsed just now is left to
+          // the expiry pass above, which gives its gym back before anything else is seeded.
+          const unfinished = sandboxSettings(claimed.settings);
+          if (unfinished?.allocationPending && Date.parse(unfinished.ticketExpiresAt ?? unfinished.expiresAt) > options.clock.now().getTime())
+            cleanupFailed.add(claimed.id);
           continue;
         }
         const showcaseHosts = () => hostnamesOf(inventory.filter(gym => sandboxSettings(gym.settings)?.kind === 'showcase').map(gym => gym.id));
