@@ -27,9 +27,10 @@ export async function chargedMembership(db: ReturnType<typeof useTestDatabase>, 
     return event;
   };
   /** Makes a refund in the Stripe Dashboard, or changes its status there, and reports it. */
-  const returned = async (id: string, amount: number, status: 'pending' | 'succeeded' | 'failed' = 'succeeded') => {
-    f.transport.objects.set(id, { id, object: 'refund', charge: paid.chargeId, amount, currency: 'usd', status, metadata: {}, created: f.transport.now });
-    await f.deliver(status === 'failed' ? 'refund.failed' : 'refund.updated', id); await f.drain();
+  const returned = async (id: string, amount: number, status: 'pending' | 'succeeded' | 'failed' = 'succeeded', payment: Payment = paid) => {
+    f.transport.objects.set(id, { id, object: 'refund', charge: payment.chargeId, amount, currency: 'usd', status, metadata: {}, created: f.transport.now });
+    const event = await f.deliver(status === 'failed' ? 'refund.failed' : 'refund.updated', id); await f.drain();
+    return event;
   };
   const invoice = async (id = bill.id) => (await f.read()).invoices.find(row => row.id === id)!;
   const detail = (id = bill.id) => f.service.getInvoice(f.gymId, id);

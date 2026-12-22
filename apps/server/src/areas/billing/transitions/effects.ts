@@ -16,6 +16,7 @@ import { withJobTransaction } from '../../../infra/jobs/index.js';
 import type { Payments, Refund } from '../../../infra/payments/index.js';
 import type { TransitionNotifications } from './notifications.js';
 import { retryAt } from '../runner/eligibility.js';
+import { overAsking } from '../collection.js';
 import { createPackCredits } from '../packs/credits.js';
 import { paidPack } from '../packs/lost-payment.js';
 import { returnedLessons, soldInvoiceId } from '../sale-invoices.js';
@@ -263,12 +264,20 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
         await markCompleted(tx, effectId, clock.now());
         return null;
       }
+      // The invoices collecting this sale's money again that still ask too much, read as the notice goes out: a refund that
+      // failed, a voided invoice or a switch to live since can leave nothing to tell.
+      const [original] = work.notice === 'collection_too_high' ? await tx.select().from(invoices).where(eq(invoices.id, soldId)) : [];
+      const asking = original && payment?.reference !== stripeTestPaymentReference ? await overAsking(tx, original) : [];
+      if (original && !asking.length) {
+        await markCompleted(tx, effectId, clock.now());
+        return null;
+      }
       // The pack the lost payment was for, also when it was one that collected an earlier loss again.
       const pack = lost ? await paidPack(tx, soldId, clock.now()) : undefined;
       const lessonCancelled = !!lost && (await returnedLessons(tx, soldId)).length > 0;
       const retryStopped = work.kind === 'retry' && invoice.retriesStoppedAt;
-      return { lost, pack, lessonCancelled, soldId, work, invoice, payment, refund, refunded, reversed, attempt, latestAttempt, lines, sale, reversedCredits, retryStopped,
-        missingRefundFound, foundRefundFailed, privateCredits, privateSale, refusedCheckout };
+      return { lost, pack, lessonCancelled, soldId, original, asking, work, invoice, payment, refund, refunded, reversed, attempt, latestAttempt,
+        lines, sale, reversedCredits, retryStopped, missingRefundFound, foundRefundFailed, privateCredits, privateSale, refusedCheckout };
     });
     if (!loaded) return;
     const { work, invoice, payment, refund, refunded, reversed, attempt, latestAttempt, lines, sale, reversedCredits, privateCredits } = loaded;
@@ -327,6 +336,9 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
         if (!loaded.lost?.reversedCents || !work.disputeId) throw new Error('Lost dispute notice has no dispute');
         await options.notifications.staffNotice({ ...data, reason: 'dispute_lost', disputeId: work.disputeId, reversedCents: loaded.lost.reversedCents,
           ...(loaded.pack ? { pack: loaded.pack } : {}), ...(loaded.lessonCancelled ? { lessonCancelled: true as const } : {}) });
+      } else if (work.notice === 'collection_too_high') {
+        if (!loaded.original) throw new Error('Collection notice has no invoice');
+        await options.notifications.staffNotice({ ...data, invoice: snapshot(loaded.original), reason: 'collection_too_high', asking: loaded.asking });
       } else if (work.notice === 'refund_canceled') {
         if (!refund) throw new Error('Canceled refund notice has no refund');
         await options.notifications.staffNotice({ ...data, reason: 'refund_canceled', refund });

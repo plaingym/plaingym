@@ -228,6 +228,14 @@ of it before, as with a returned bank debit:
   `../packs/lost-payment.ts`). With none left it only says so. Nothing takes those credits back by itself.
 * When it was for a cancelled private lesson whose payment comes back, the notice says there is nothing to collect again
   (`returnedLessons`, `../sale-invoices.ts`) instead of how to do so.
+* A refund that lowers a reversal after the money was collected again can leave the invoices made for it asking for more
+  than is still owed (`overAsking`, `../collection.ts`). Owners and admins get a `collection_too_high` notice naming each,
+  what it asks for and what of that is owed: void one that isn't paid, or refund the difference of one that is. Void
+  invoices don't count, and what staff refunded of a paid one counts as given back, as does what Stripe never took or already
+  returned of a payment staff recorded from a Checkout (`stripeAmounts`). One notice is queued for each lowering, in the
+  refund's transaction, so a repeated report queues none. It reads what is still too much as it goes out, and
+  completes unsent when nothing is: the refund failed, staff voided the invoice, or a switch to live marked the payment as a
+  test one. Billing changes no invoice itself, and the reversal keeps its amount and day.
 
 A dispute that was already lost when the app was upgraded is final, so it gets no reversal. Staff collect reversed money
 again with a new invoice (`../payments.README.md`, Collecting a reversed payment again).

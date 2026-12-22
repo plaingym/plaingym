@@ -13,6 +13,7 @@ import { clock as defaultClock } from '../../../core/clock.js';
 import { formatMoney } from '../../../core/money.js';
 import { createContextTranslator, currentLanguage, personLocale, withLocale, type GymLocale, type Locale } from '../../../core/language.js';
 import { readGymLocale } from '../../../core/tenancy-locale.js';
+import type { OverAsking } from '../collection.js';
 import { householdLocaleIn, type StaffRecipient } from '../recipient-locale.js';
 import type { PaidPack } from '../packs/lost-payment.js';
 import type { RefusedCheckout } from '../refused-checkout.js';
@@ -61,7 +62,9 @@ export type StaffNotice = TransitionNotice & ({ reason?: 'duplicate_payment' }
   /** A lost dispute took `reversedCents` of the payment back: nothing collects it again unless staff choose to. `pack`: what
    * the payment bought, whose credits nothing takes back either, so staff review it. `lessonCancelled`: it paid for a cancelled
    * private lesson whose payment comes back, which staff can't collect again. */
-  | { reason: 'dispute_lost'; disputeId: string; reversedCents: number; pack?: PaidPack; lessonCancelled?: true });
+  | { reason: 'dispute_lost'; disputeId: string; reversedCents: number; pack?: PaidPack; lessonCancelled?: true }
+  /** A late refund left invoices that collect a lost payment of `invoice` again asking for more than is still owed. */
+  | { reason: 'collection_too_high'; asking: readonly OverAsking[] });
 export interface TransitionNotifications {
   receipt(notice: TransitionNotice, options?: { emailOnly?: boolean }): Promise<void>;
   dunning(notice: TransitionNotice & { actionRequired: boolean }): Promise<void>;
@@ -105,15 +108,15 @@ export function createTransitionNotifications(options: {
   const deliveries = createEmailDeliveries({ scope, clock });
   async function deliver(notice: TransitionNotice, kind: 'receipt' | 'failed' | 'action' | 'duplicate' | 'duplicateReleased' | 'refundFailed' | 'refundReleased'
     | 'refundCanceled' | 'refundArrived' | 'refundReversed' | 'refundMissing' | 'refundFound' | 'refundFoundFailed' | 'creditsNotGranted'
-    | 'privateCreditsNotGranted' | 'checkoutRefused' | 'checkoutDisputed' | 'disputeLost',
+    | 'privateCreditsNotGranted' | 'checkoutRefused' | 'checkoutDisputed' | 'disputeLost' | 'collectionTooHigh',
     subject: { purpose: string; id: string }, amountCents?: number, credits?: number, privateCredits?: PrivateRefundNote, checkout?: RefusedCheckout,
-    pack?: PaidPack, lessonCancelled = false) {
+    pack?: PaidPack, lessonCancelled = false, asking: readonly OverAsking[] = []) {
     assertNoTransaction('invoice notification');
     const { gymId, invoice } = notice;
     const staff = kind === 'duplicate' || kind === 'duplicateReleased' || kind === 'refundFailed' || kind === 'refundReversed' || kind === 'refundReleased'
       || kind === 'refundMissing' || kind === 'refundFound' || kind === 'refundFoundFailed' || kind === 'creditsNotGranted' || kind === 'refundArrived'
       || kind === 'refundCanceled' || kind === 'privateCreditsNotGranted' || kind === 'checkoutRefused'
-      || kind === 'checkoutDisputed' || kind === 'disputeLost';
+      || kind === 'checkoutDisputed' || kind === 'disputeLost' || kind === 'collectionTooHigh';
     const listed = staff ? await options.staffRecipients(gymId) : await memberRecipients(gymId, invoice.householdId);
     // One message per address, in the language listed with its first appearance.
     const recipients = new Map<string, string | null | undefined>();
@@ -190,7 +193,11 @@ export function createTransitionNotifications(options: {
             // With no credits left there is nothing to review or remove, so the note only says so.
             const packNote = pack ? '\n\n' + t(`billing/transitions:disputeLost${pack.kind === 'class' ? 'Class' : 'Private'}Pack${pack.unused ? '' : 'Used'}Note`,
               { pack: pack.name, used: pack.used, unused: pack.unused }) : '';
-            const text = t(`billing/transitions:${lessonCancelled ? 'disputeLostLesson' : message}Body`, values) + creditsNote + privateNote + packNote;
+            const money = (cents: number) => formatMoney(cents, invoice.currency, recipientLocale.formattingLocale);
+            const askingNotes = asking.map(row => '\n\n' + t(`billing/transitions:collectionTooHigh.${row.state}`, { number: invoice.number,
+              collecting: row.number, asked: money(row.amountCents), owed: money(row.owedCents), difference: money(row.overCents) })).join('');
+            const text = t(`billing/transitions:${lessonCancelled ? 'disputeLostLesson' : message}Body`, values) + creditsNote + privateNote + packNote
+              + askingNotes;
             if (kind === 'receipt') {
               const gymName = prepared.gymName?.trim() || t('billing/transitions:receiptGymFallback');
               return { to, ...await renderReceipt({ gymName, number: values.number, amount: values.amount,
@@ -276,6 +283,10 @@ export function createTransitionNotifications(options: {
       else if (notice.reason === 'dispute_lost')
         await deliver({ ...notice, generation: notice.invoice.id }, 'disputeLost', { purpose: 'dispute_lost', id: notice.disputeId }, notice.reversedCents,
           undefined, undefined, undefined, notice.pack, notice.lessonCancelled);
+      // One per lowering of a reversal: each is its own effect, whose ID is in the key.
+      else if (notice.reason === 'collection_too_high')
+        await deliver(notice, 'collectionTooHigh', { purpose: 'collection_too_high', id: notice.invoice.id }, undefined, undefined, undefined,
+          undefined, undefined, undefined, notice.asking);
       else if (notice.reason === 'duplicate_released')
         await deliver(notice, 'duplicateReleased', { purpose: 'duplicate_released', id: notice.payment?.id ?? notice.invoice.id }, notice.unrefundedCents);
       else await deliver(notice, 'duplicate', { purpose: 'duplicate_payment', id: notice.payment?.id ?? notice.invoice.id });

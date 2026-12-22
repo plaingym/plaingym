@@ -6,8 +6,10 @@ import { refundReleased, stripeTestPaymentReference } from '@plaingym/shared/con
 import { minorUnitStep } from '@plaingym/shared/money';
 import type { MutationContext } from '../../../core/interfaces/common.js';
 import type { Dispute } from '../../../infra/payments/index.js';
+import { overAsking } from '../collection.js';
 import { invoiceDisputes, isTerminalDispute, lostDispute, takenByDisputes } from '../dispute-records.js';
 import { excessCents, recordedCheckouts, stripeAmounts } from '../refused-checkout.js';
+import { soldInvoiceId } from '../sale-invoices.js';
 import { stripeWriteCurrent } from '../stripe-writes.js';
 import { hasUncompleted } from './effect-rows.js';
 import { audit, effect, lockInvoice, type InvoiceRow, type TransitionEffect } from './store.js';
@@ -92,6 +94,9 @@ export async function attachDispute(tx: Transaction, context: MutationContext, c
  * money of the invoice, since nothing collects it again by itself. A refund can take all of a reversal before its notice
  * goes out, which then says nothing, so one that comes back queues another, unless an earlier one is still to be sent or
  * was dismissed. The delivery key is the dispute's, so nobody is told twice.
+ *
+ * A refund that lowers a reversal can leave an invoice that collects the money again asking for too much (`overAsking`):
+ * staff are told once for each lowering, and the notice reads what is still too much when it goes out.
  */
 export async function settleReversals(tx: Transaction, context: MutationContext, clock: Clock, invoiceId: string, paymentId: string) {
   const lost = await tx.select().from(invoiceDisputeRecords).where(and(eq(invoiceDisputeRecords.invoiceId, invoiceId),
@@ -102,12 +107,13 @@ export async function settleReversals(tx: Transaction, context: MutationContext,
   const amounts = (await stripeAmounts(tx, invoiceId))(payment), taken = takenByDisputes(amounts, lost.map(row => row.disputedAmountCents));
   const returned = (await tx.select({ amountCents: refunds.amountCents, status: refunds.status }).from(refunds).where(eq(refunds.paymentId, paymentId)))
     .filter(refund => !refundReleased(refund)).reduce((sum, refund) => sum + refund.amountCents, 0);
-  let left = Math.max(0, amounts.chargedCents - returned), changed = false;
+  let left = Math.max(0, amounts.chargedCents - returned), changed = false, lowered = false;
   for (const [index, row] of lost.entries()) {
     const amountCents = Math.min(left, taken[index]!);
     left -= amountCents;
     if (amountCents === row.reversedAmountCents) continue;
     changed = true;
+    lowered ||= amountCents < row.reversedAmountCents!;
     await tx.update(invoiceDisputeRecords).set({ reversedAmountCents: amountCents }).where(eq(invoiceDisputeRecords.id, row.id));
     await audit(tx, context, clock, disputeReversed, 'invoice', invoiceId,
       { disputeId: row.disputeId, paymentId, amountCents, currency: payment.currency }, { amountCents: row.reversedAmountCents });
@@ -120,4 +126,11 @@ export async function settleReversals(tx: Transaction, context: MutationContext,
     .innerJoin(payments, and(eq(payments.gymId, invoiceDisputeRecords.gymId), eq(payments.id, invoiceDisputeRecords.paymentId)))
     .where(and(eq(invoiceDisputeRecords.invoiceId, invoiceId), eq(payments.accepted, true)));
   await tx.update(invoices).set({ reversedCents: reversed.reduce((sum, row) => sum + (row.amountCents ?? 0), 0) }).where(eq(invoices.id, invoiceId));
+  if (!lowered || payment.reference === stripeTestPaymentReference) return;
+  // The sale's own invoice is read, not locked: its lock is taken before a collecting one's, which the caller may hold.
+  // Collecting again locks them all, so it either waits for this transaction or its new invoice is read here.
+  const [invoice] = await tx.select().from(invoices).where(eq(invoices.id, invoiceId));
+  const [original] = await tx.select().from(invoices).where(eq(invoices.id, soldInvoiceId(invoice!)));
+  if ((await overAsking(tx, original!)).length)
+    await effect(tx, context, clock, { kind: 'staff_notice', notice: 'collection_too_high', invoiceId, paymentId });
 }

@@ -235,8 +235,12 @@ invoice or one made for it:
 * A cancelled private lesson whose payment comes back (`returnedLessons`, `sale-invoices.ts`) has nothing left to collect:
   the detail's `leftCents` is 0, and the request is refused with `lesson_cancelled`, also once the lesson's refund has
   finished. A late cancellation that keeps the payment can still be collected again.
-* The body is the whole amount staff confirmed. Under the original invoice's lock it refuses `nothing_to_collect`, and
-  `collect_again_changed` for any other amount, so two requests make one invoice. Each is audited as
+* A refund reported late lowers a reversal, and can leave the invoices made to collect it asking for more than is still
+  owed. Billing changes none of them: owners and admins get a notice naming them ([invoice transitions](transitions/README.md),
+  Disputes; `collection.ts`).
+* The body is the whole amount staff confirmed. Under the lock of the original invoice, and then of those already made to
+  collect it, it refuses `nothing_to_collect`, and `collect_again_changed` for any other amount, so two requests make one
+  invoice, and a refund of any of them recorded meanwhile is counted. Each is audited as
   `billing.invoice.collect_again` on the original, beside the new invoice's own audit.
 * What the original sold is found through `collects_invoice_id` (`sale-invoices.ts`). A pack's unused credits are
   taken back once refunds on its invoices returned its whole price and the gym holds none of its money (`packs/README.md`). Cancelling a private
