@@ -104,6 +104,41 @@ async function walkSecrets(database: Connection['db'], visit: (row: SecretRow, f
   }
 }
 
+/**
+ * Turns a restored gym's billing, member emails and member texts off and records the restore, in the caller's
+ * transaction; returns the restore's ID, its `restore.completed` audit row's. `ownBackups` is for an install that takes
+ * its own backups: it also holds their pruning and drops the snapshot's manual backup request. The restore's
+ * `gym_restores` record has the audit row's ID too, unless the caller names its own `recordId`; `restore_audit_id` is
+ * what the billing restore check and the audit-based readers name a restore by.
+ */
+export async function recordGymRestore(tx: Transaction, gymId: string, clock: Clock,
+  { ownBackups, recordId }: { ownBackups: boolean; recordId?: string }): Promise<string> {
+  await tx.execute(sql`update gyms set billing_enabled = false, member_emails_enabled = false, member_sms_enabled = false,
+    ${ownBackups ? sql`settings = (settings - 'manualBackup') || '{"backupPruningHeld":true}'::jsonb,` : sql``}
+    revision = revision + 1, updated_at = ${clock.now().toISOString()} where id = ${gymId}::uuid`);
+  const audit = await writeAudit(tx, { gymId, actorKind: 'system', action: 'restore.completed', targetType: 'gym', targetId: gymId,
+    after: { billingEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false, ...(ownBackups ? { backupPruningHeld: true } : {}) },
+    occurredAt: clock.now() });
+  await tx.insert(gymRestores).values({ id: recordId ?? audit.id, gymId, restoreAuditId: audit.id, completedAt: audit.occurredAt });
+  return audit.id;
+}
+/** Open sessions of the `app` role in this database, apart from the one that asks. */
+export async function countAppSessions(query: Connection['sql']): Promise<number> {
+  const [row] = await query<{ count: number }[]>`select count(*)::int as count from pg_stat_activity
+    where datname = current_database() and usename = 'app' and pid <> pg_backend_pid()`;
+  return row?.count ?? 0;
+}
+/** Waits up to `drainMilliseconds` for the `app` sessions of stopped processes to end, without ending any; returns how many are left. */
+export async function drainAppSessions(count: () => Promise<number>, drainMilliseconds: number): Promise<number> {
+  const deadline = Date.now() + drainMilliseconds;
+  let sessions = await count();
+  while (sessions > 0 && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    sessions = await count();
+  }
+  return sessions;
+}
+
 export interface ToolCommand { command: string; args: string[]; env: NodeJS.ProcessEnv }
 export type ToolRunner = (tool: 'pg_dump' | 'pg_restore', options: { env: NodeJS.ProcessEnv }) => ToolCommand;
 const nativeTools: ToolRunner = (tool, { env }) => ({ command: tool, args: [], env });
@@ -246,16 +281,8 @@ export class PostgresMaintenance {
           }
           afterField?.(field.secretClass);
         }
-        const gyms = await tx.execute<{ id: string }>(sql`update gyms set billing_enabled = false, member_emails_enabled = false, member_sms_enabled = false,
-          settings = (settings - 'manualBackup') || '{"backupPruningHeld":true}'::jsonb,
-          revision = revision + 1, updated_at = ${clock.now().toISOString()} returning id`);
-        for (const gym of gyms) {
-          const audit = await writeAudit(tx, { gymId: gym.id, actorKind: 'system',
-            action: 'restore.completed', targetType: 'gym', targetId: gym.id,
-            after: { billingEnabled: false, memberEmailsEnabled: false, memberSmsEnabled: false, backupPruningHeld: true }, occurredAt: clock.now() });
-          // The restore's record keeps its audit row's ID, so the billing restore check and the audit-based readers name one restore.
-          await tx.insert(gymRestores).values({ id: audit.id, gymId: gym.id, restoreAuditId: audit.id, completedAt: audit.occurredAt });
-        }
+        const gyms = await tx.execute<{ id: string }>(sql`select id from gyms`);
+        for (const gym of gyms) await recordGymRestore(tx, gym.id, clock, { ownBackups: true });
       });
     } finally { await connection.close(); }
   }
@@ -337,12 +364,7 @@ export class PostgresMaintenance {
         const [fence] = await connection.sql<{ granted: boolean }[]>`select has_database_privilege('app', current_database(), 'CONNECT') as granted`;
         if (fence?.granted !== false) throw new KeyRotationFenceError();
         // The host already stopped the app. Allow shutdown connections time to drain; never kill one.
-        const deadline = Date.now() + drainMilliseconds;
-        let sessions = await this.appSessions(connection);
-        while (sessions > 0 && Date.now() < deadline) {
-          await new Promise((resolve) => setTimeout(resolve, 250));
-          sessions = await this.appSessions(connection);
-        }
+        const sessions = await drainAppSessions(() => this.appSessions(connection), drainMilliseconds);
         if (sessions > 0) throw new KeyRotationSessionsError(sessions);
         const unreadable: UnreadableSecret[] = [];
         let rotated = 0;
@@ -376,11 +398,7 @@ export class PostgresMaintenance {
   }
   /** Open sessions of the `app` role in this database: a key rotation needs every app process stopped. */
   async appSessions(connection?: Connection): Promise<number> {
-    return this.#on(connection, async ({ sql: query }) => {
-      const [row] = await query<{ count: number }[]>`select count(*)::int as count from pg_stat_activity
-        where datname = current_database() and usename = 'app'`;
-      return row?.count ?? 0;
-    });
+    return this.#on(connection, ({ sql: query }) => countAppSessions(query));
   }
   /** Restore receipt belongs to the external protocol, never to a table overwritten by pg_restore. */
   newId(): string { return uuidv7(); }

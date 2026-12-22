@@ -57,6 +57,12 @@ items, correct them and use **Check restored payments again**.
   checked mode keeps it on. Run **Check restored payments again** to compare with Stripe, then
   turn billing back on once it is clear.
 
+On a multi-gym install, whose database is restored outside the app, the operator runs
+`gyms restored` before starting the app: it turns billing, member emails and member texts
+off in every gym and queues each gym's check from the moment they give
+([operator-api.md](operator-api.md#after-restoring-the-database)). Each gym's Go live then
+works as above.
+
 ## Restore errors
 
 The restore command prints `Restore failed: ` and a reason. The reason names a configuration

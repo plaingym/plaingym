@@ -9,6 +9,11 @@ work (hourly snapshots; 24 hourly, 7 nightly and 4 weekly are kept; encrypted) i
 
 Plan on about an hour, mostly the install.
 
+This page is for an install that runs one gym. If you run several gyms on one install
+(`TENANCY=multi`) and restored its database with your own tools, **don't start the app yet**:
+it would charge members again for payments the database has forgotten. Follow
+[After restoring the database](operator-api.md#after-restoring-the-database) first.
+
 **Use a trusted snapshot and backup bucket.** A restore executes the snapshot's SQL
 as `maintenance`; successful decryption and integrity checks do not make that SQL
 safe. After loading and migrating the database, the catalog check refuses extra

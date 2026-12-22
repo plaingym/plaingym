@@ -1265,6 +1265,9 @@ it for `snapshot` and `snapshot-check`.
   `BACKUP_STAGING_DIR` (the Compose files leave it unset), so the setup
   wizard's restore answers that it isn't configured and no restore gate
   pauses requests, and the daily upload sweep runs without the backup lock.
+  After restoring such an install's database yourself, run `gym-app gyms restored`
+  before the app starts, or it charges members again for payments the database has
+  forgotten ([operator-api.md](../docs/operator-api.md#after-restoring-the-database)).
   The app and `gym-app` commands refuse to read a stored secret still in a `v1`
   envelope, and the `migrate` service, which holds `APP_ENCRYPTION_KEY`, doesn't
   rewrite one: after migrations it leaves each as it is, counts it as unreadable

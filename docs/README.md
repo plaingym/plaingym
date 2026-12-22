@@ -24,7 +24,7 @@
 | [going-live.md](going-live.md) | Gym owners | Turning on billing and member emails: readiness checklist, switching over, first billing cycle. |
 | [demo.md](demo.md) | Gym owners and evaluators | Running a sandbox demo on your computer or a server. |
 | [configuration.md](configuration.md) | Operators | Every environment variable, with its default and meaning. |
-| [operator-api.md](operator-api.md) | Operators of multi-gym installs | The operator API: turning it on, its token and failed-attempt limit, its OpenAPI document, gym statuses, and each action with its `gym-app gyms` command. |
+| [operator-api.md](operator-api.md) | Operators of multi-gym installs | The operator API: turning it on, its token and failed-attempt limit, its OpenAPI document, gym statuses, each action with its `gym-app gyms` command, and what to do after restoring the install's database. |
 | [development.md](development.md) | Contributors | Running PlainGym from a checkout, the sandbox demo over local HTTPS, builds, and the tests and checks a branch passes. |
 | [ui-guidelines.md](ui-guidelines.md) | Contributors and reviewers | How screens look, read and behave: page anatomy, actions, text density and help popovers, copy, states, forms, tables, dialogs, the three screen sizes, theme and color, and each surface. |
 | [architecture.md](architecture.md) | Contributors | How the server, web app, database and jobs fit together, and where each part lives. |

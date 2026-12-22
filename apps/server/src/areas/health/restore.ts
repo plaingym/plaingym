@@ -5,7 +5,7 @@ import { mkdtemp, readdir, rename, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { z } from 'zod';
 import { and, desc, eq, ne, sql } from 'drizzle-orm';
-import { auditEvents, backupRuns, gyms, uuidv7 } from '@plaingym/db';
+import { auditEvents, backupRuns, gyms, uuidv7, type Transaction } from '@plaingym/db';
 // Restore infrastructure uses its dedicated maintenance connection, including in the standalone CLI.
 // eslint-disable-next-line no-restricted-imports
 import { openConnection, scopedDatabase } from '@plaingym/db/client';
@@ -23,6 +23,7 @@ import { verifyFile } from './backups.js';
 import { RestoreGate, readRestoreJournal, unfinishedRestorePhases } from './restore.gate.js';
 import { manualBackupJob } from './restore.backup-control.js';
 import { PostgresJobs } from '../../infra/jobs/postgres.js';
+import type { JobTransaction } from '../../infra/jobs/index.js';
 import { SnapshotContentError } from './backups.content.js';
 import { decryptSnapshot, readSnapshotJson } from './restore.content.js';
 
@@ -65,18 +66,34 @@ export async function enqueueRestoreReconciliation(database: PostgresMaintenance
         if (!gym || !restore) throw new RestoreFailure('Restored gym receipt is missing');
         const [published] = await tx.select({ id: auditEvents.id }).from(auditEvents).where(and(
           eq(auditEvents.gymId, gymId), eq(auditEvents.action, 'billing.runner.restore_requested'), eq(auditEvents.targetId, restore.id))).limit(1);
-        // Names only the columns it sets, and reads nothing back, so a later audit column doesn't break a resume.
-        if (!published) await tx.execute(sql`insert into ${auditEvents}
-            (id, gym_id, actor_kind, action, target_type, target_id, after, occurred_at)
-          values (${uuidv7()}::uuid, ${gymId}::uuid, 'system', 'billing.runner.restore_requested', 'restore',
-            ${restore.id}::uuid, ${JSON.stringify({ snapshotAt })}::jsonb, ${clock.now().toISOString()}::timestamptz)`);
-        return { restoreId: restore.id, snapshotAt, timezone: gym.timezone };
+        if (!published) await recordRestoreCheckRequest(tx, gymId, restore.id, snapshotAt, clock);
+        return { restoreId: restore.id, timezone: gym.timezone };
       });
-      await queue.enqueue('billing.runner.restore', { restoreId: request.restoreId, snapshotAt }, {
-        gymId, timezone: request.timezone, idempotencyKey: `restore:${request.restoreId}`,
-      });
+      await queueRestoreCheck(queue, { gymId, snapshotAt, ...request });
     }
   } finally { await connection.close(); }
+}
+/**
+ * Records that a restore's payment check was asked for, and the moment it checks from, which go-live reads. Names only
+ * the columns it sets, and reads nothing back, so a later audit column doesn't break a resume.
+ */
+export async function recordRestoreCheckRequest(tx: Transaction, gymId: string, restoreId: string, snapshotAt: string, clock: Clock) {
+  await tx.execute(sql`insert into ${auditEvents}
+      (id, gym_id, actor_kind, action, target_type, target_id, after, occurred_at)
+    values (${uuidv7()}::uuid, ${gymId}::uuid, 'system', 'billing.runner.restore_requested', 'restore',
+      ${restoreId}::uuid, ${JSON.stringify({ snapshotAt })}::jsonb, ${clock.now().toISOString()}::timestamptz)`);
+}
+const restoreCheckJob = 'billing.runner.restore', restoreCheckKey = (restoreId: string) => `restore:${restoreId}`;
+/** Queues a restore's payment check, once for each restore; with `transaction` it commits with the caller's writes. */
+export async function queueRestoreCheck(queue: PostgresJobs, check: { gymId: string; restoreId: string; snapshotAt: string; timezone: string },
+  transaction?: JobTransaction) {
+  await queue.enqueue(restoreCheckJob, { restoreId: check.restoreId, snapshotAt: check.snapshotAt }, {
+    gymId: check.gymId, timezone: check.timezone, idempotencyKey: restoreCheckKey(check.restoreId),
+  }, transaction);
+}
+/** Whether a restore's queued payment check has yet to be taken up, even to defer it, so all of it is still ahead. */
+export async function restoreCheckUnstarted(queue: PostgresJobs, check: { gymId: string; restoreId: string }): Promise<boolean> {
+  return (await queue.unstartedJobs(restoreCheckJob, [restoreCheckKey(check.restoreId)], { gymId: check.gymId })).length > 0;
 }
 
 /**

@@ -362,6 +362,9 @@ Queue access stays inside infrastructure, and the method refuses transaction I/O
 `JobRecovery.unfinishedJobs(name, keys, { gymId })` returns, the same way, only the
 keys whose job is still pending or running; the daily erasure check uses it so it
 never queues a second customer redaction beside one that hasn't finished.
+`PostgresJobs.unstartedJobs`, with the same arguments, returns only the keys whose job
+no worker has taken up yet, not even to defer it; `gyms restored` uses it to tell a
+restore's payment check that is all still ahead from one that may already have reported.
 
 `JobRecovery.unfinishedPayloads(name, { gymId })` returns the gym's pending or
 running jobs of that name whatever their keys, each with its ID and payload, for a

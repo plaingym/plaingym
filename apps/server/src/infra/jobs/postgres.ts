@@ -701,6 +701,21 @@ export class PostgresJobs implements Jobs, JobRecovery {
         inArray(jobs.status, ['pending', 'running']))));
     return rows.map(row => keys.get(row.key)!);
   }
+  /**
+   * Caller keys of this gym's jobs with this name that no worker has taken up: pending with no attempt counted, never
+   * failed for good and queued again, and never deferred. Deferring takes the attempt back, so it is read from the payload.
+   */
+  async unstartedJobs(name: string, idempotencyKeys: readonly string[], options: { gymId: string }): Promise<string[]> {
+    assertNoTransaction('jobs.unstartedJobs');
+    idSchema.parse(options.gymId);
+    if (!idempotencyKeys.length) return [];
+    const keys = new Map(idempotencyKeys.map(key => [hashKey(name, key), key]));
+    const rows = await this.#database.forGym(options.gymId, tx => tx.select({ key: jobs.idempotencyKey }).from(jobs)
+      .where(and(eq(jobs.name, name), inArray(jobs.idempotencyKey, [...keys.keys()]),
+        eq(jobs.status, 'pending'), eq(jobs.attempts, 0), eq(jobs.failureCount, 0),
+        sql`coalesce((${jobs.payload}->>'deferrals')::int, 0) = 0`)));
+    return rows.map(row => keys.get(row.key)!);
+  }
   /** The gym's pending or running jobs of this name, with the payload each was queued with. */
   async unfinishedPayloads(name: string, options: { gymId: string }): Promise<{ jobId: string; payload: unknown }[]> {
     assertNoTransaction('jobs.unfinishedPayloads');

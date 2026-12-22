@@ -15,6 +15,49 @@ already clear for the saved Stripe mode. If a new check starts, billing stays of
 until its report.
 Billing remains paused until the go-live checklist permits the owner to enable it.
 
+## A multi-gym database restored outside the app
+
+The app's own restore runs only on single-gym installs. After an operator restores a
+multi-gym database, `gyms restored <moment> --confirm` (`cli/gyms-restored.ts`,
+[operator guide](../../../../../docs/operator-api.md#after-restoring-the-database)) gives
+every gym the same safeguards. `restore.gyms.ts` holds it, on the code the single-gym
+restore uses:
+
+* `recordGymRestore` (`backups.database.ts`) turns the switches off and writes the
+  `restore.completed` audit row and the `gym_restores` record. The app's own restore also
+  holds backup pruning (`ownBackups`), which a multi-gym install doesn't have.
+* `recordRestoreCheckRequest` and `queueRestoreCheck` (`restore.ts`) ask for the payment check.
+
+It connects as `app`, so row-level security holds each transaction to its gym, and closes
+the process's own pools first: every other `app` session is then another process, which
+it refuses. Each gym is one transaction, the queued check included, so an interrupted run
+leaves a gym as it was or finished.
+
+The gym's `gym_restores` record has an ID derived from the gym, the moment and how many
+records the gym had before it (`gymRestoreRecordId`), not its audit row's;
+`restore_audit_id` names the audit row, as for every restore. The ID so says which moment a
+record is of. A gym is done for a moment only when its **newest** record is of that moment:
+a repeat then leaves it alone, and another moment, or going back to an earlier one, is
+another restore and covers every gym again. A gym without any record is left alone too when
+it was created after the moment first covered a gym, counted since any gym's last restore
+to another moment (`firstCovered`).
+
+A record doesn't prove that the gym was covered since the last restore: a backup taken after
+a run holds that run's records, so a second loss restored to the same moment looks like a
+repeat. The command therefore vouches for a gym it leaves alone only while its switches are
+off and no worker has taken up its check (`waiting`), which is safe either way. A check put
+off while its gym was suspended doesn't count: staff may have checked again meanwhile, and
+Go live would show that older result. For any other gym it changes nothing, names the gym and exits 3, and the operator gives another moment if the
+database was restored again.
+
+`schemaDifference` compares the tables and columns with this release's, since `app` can't
+read the migrations' journal. Columns the migrations keep and the schema leaves out go in
+`undeclaredColumns`; `cli/gyms-restored.test.ts` fails on a migrated database while one is
+missing from it. `--status` reads a gym's check with go-live's own readers
+(`areas/settings/go-live.restore.ts`).
+
+## Startup and the activity monitor
+
 When no restore journal exists, startup only sweeps abandoned staging if it can
 take the backup lock immediately. A running backup therefore postpones cleanup
 without delaying startup. Unfinished restore journals retain their staged files

@@ -63,6 +63,22 @@ describe.each(['fake', 'postgres'] as const)('%s retained recovery keys', kind =
     }
     const keys = ['waiting', 'running', 'done', 'failed', 'other-name', 'other-gym', 'missing'];
     expect((await queue.unfinishedJobs('recovery.fixture', keys, { gymId })).sort()).toEqual(['running', 'waiting']);
+    if (queue instanceof PostgresJobs) {
+      const unstarted = () => queue.unstartedJobs('recovery.fixture', keys, { gymId });
+      const waiting = (values: Partial<typeof jobRows.$inferInsert>) => database.forGym(gymId, async tx => {
+        const [row] = (await tx.select().from(jobRows)).filter(job => (job.payload as { value: { outcome?: string } }).value.outcome === 'waiting');
+        await tx.update(jobRows).set(values).where(eq(jobRows.id, row!.id));
+      });
+      expect(await unstarted()).toEqual(['waiting']);
+      await waiting({ attempts: 1 });
+      expect(await unstarted()).toEqual([]);
+      await waiting({ attempts: 0, failureCount: 1 });
+      expect(await unstarted()).toEqual([]);
+      await waiting({ failureCount: 0, payload: { version: 1, timezone: 'UTC', value: { outcome: 'waiting' }, deferrals: 1 } });
+      expect(await unstarted()).toEqual([]);
+      expect(await queue.unstartedJobs('recovery.fixture', [], { gymId })).toEqual([]);
+      await runInTransaction(async () => { await expect(unstarted()).rejects.toThrow('transaction'); });
+    }
     expect(await queue.unfinishedJobs('recovery.fixture', [], { gymId })).toEqual([]);
     await runInTransaction(async () => {
       await expect(queue.unfinishedJobs('recovery.fixture', keys, { gymId })).rejects.toThrow('transaction');

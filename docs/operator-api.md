@@ -307,3 +307,114 @@ prints `{"gymId","checkinCodes","pinsCleared"}` (the number of codes changed and
 PINs cleared) and exits 0, or prints the error and exits 1 (2 for wrong
 arguments). It never prints the key. Without `--confirm` it changes nothing, says
 what would change and exits 2. It refuses a single-gym install.
+
+## After restoring the database
+
+A multi-gym install's database is backed up and restored with your own tools, outside
+the app. A database restored to an earlier moment has forgotten every payment made since,
+while Stripe has not: started as it is, the app charges those members again within
+minutes. Before you start it, turn billing, member emails and member texts off in every
+gym. There is no API action; from the command line:
+
+```
+gym-app gyms restored <moment> --confirm
+gym-app gyms restored --status
+```
+
+Keep this order:
+
+1. **Stop every app process.** The command refuses while one is connected.
+2. **Restore the database**, and note the moment it was restored to. For a dump, that is
+   when the dump **started**.
+3. **Run this release's migrate step** (`database.sh prepare`; [deploy/README.md](../deploy/README.md)).
+4. **Run the command** in a one-off container of the app service, with the app still
+   stopped: `docker compose run --rm app gym-app gyms restored 2026-12-21T09:30:00Z --confirm`.
+   Go on only when it exits 0.
+5. **Start the app.**
+
+Give the moment as a date and time with its time zone (`Z`, or an offset such as
+`-08:00`). **If you aren't sure of it, give an earlier one:** payments between the real
+moment and a later one you gave are never looked for. If you gave a wrong moment, run the
+command again with the right one; that counts as another restore and turns every gym off
+again, also when you go back to a moment you gave before it.
+
+**A moment you used for an earlier restore can't be used for a new one.** A backup taken
+after that earlier run holds its records, so the command can't tell your new restore from a
+repeat: it leaves the gyms as they are, billing included, and exits 3. Give a slightly
+earlier moment, a second is enough.
+
+In each gym, suspended and `deleting` ones included, one transaction turns the three
+switches off, writes the `restore.completed` audit row and the gym's record of the
+restore, and queues the same payment check the app's own restore makes. The checks run
+once the app does. Each gym's staff then turn its switches back on in **Settings → Go
+live**, and billing only once the gym's check is clear, as after any restore
+([payment reconciliation](restore-reference.md#payment-reconciliation)). Sign-in emails
+keep working meanwhile.
+
+It prints one JSON line for each gym, `{"gymId","slug","result"}`:
+
+| `result` | Meaning |
+| :--- | :--- |
+| `turned_off` | The switches are off and the check is queued. |
+| `already_done` | An earlier run with the same moment covered the gym, at `coveredAt`, and this one changed nothing: whatever staff turned back on since stays on. `waiting` is true while its switches are off and the app hasn't taken up its check, not even to put it off while the gym is suspended, so nothing is missed. |
+| `created_since` | The gym was created after an earlier run with the same moment first covered a gym, at `coveredAt`, and this one changed nothing. `waiting` is false: it has no check. |
+| `deleted` | The gym was deleted while the command ran. |
+| `failed` | Nothing changed in this gym; `reason` has the database's error code. The others go on. |
+
+**After anything but 0, don't start the app** until you have done what its exit code asks:
+
+* **0:** every gym is covered.
+* **1:** a gym failed, an app process connected while it ran, or it refused. Fix the cause
+  and run the same command again: it finishes the gyms that are left.
+* **3:** no gym failed, but it left gyms as they are, `already_done` or `created_since`
+  without `waiting`, and names each with its `coveredAt`. If you restored the database again
+  since then, those gyms may charge members twice: run the command with another moment,
+  slightly earlier. If you didn't, this was only a repeat and nothing is left to do.
+
+Without `--confirm` it prints each gym's switches and what it would do, changes nothing
+and exits 2, as it does for wrong arguments. It refuses a single-gym install (whose
+[own restore](restoring.md) does all this), a moment in the future or without a time
+zone, and a database whose tables or columns aren't this release's: run the migrate step
+first, or, if a newer release migrated it, use that release.
+
+`gyms restored --status` changes nothing and also works while the app runs. It prints a
+JSON line for each gym with its `status`, its three switches, `restoredTo` (the moment of
+its latest restore) and `check`:
+
+| `check` | Meaning |
+| :--- | :--- |
+| `waiting` | The check hasn't finished. A suspended gym's runs once it is resumed. |
+| `clear` | Every payment since the moment is accounted for. |
+| `needs_attention` | The check found payments to settle, couldn't read Stripe or the gym's key, or read another Stripe account mode than the one saved now. The gym's staff see it in Go live. |
+| `no_stripe_key` | The gym has no Stripe key and its records refer to no Stripe payment. |
+| `not_covered` | Other gyms were covered for the latest restore and this one wasn't: run the command again with that moment, with the app stopped. |
+| `not_restored` | No restore has reached this gym. |
+
+It exits 3 when a gym is `needs_attention` or `not_covered`, else 4 when an `active` gym
+is still `waiting`, else 0. A `deleting` gym never counts. It exits 1 when it can't tell.
+It reports the restores the command recorded, so it doesn't show that a database was
+restored again since: only the exit code of `gyms restored <moment> --confirm` says you can
+start the app.
+
+**What you repeat by hand.** The database has forgotten these too, and nothing in it says
+so. Compare it with your own records of what happened since the moment:
+
+* **Gyms created since** are gone from the database: create them again. Their uploads are
+  still under the old gym ID.
+* **Gyms deleted since** are back, without the uploads their deletion removed:
+  [delete them](#delete-a-gym) again.
+* **Gyms suspended or resumed since** have their old status: [suspend or
+  resume](#suspend-and-resume) them again, suspending before you start the app.
+* **Hostnames** added or removed since: [add or remove them](#hostnames) again.
+* **QR check-in keys replaced since** are the old ones again, so old codes work and
+  members' newer ones don't: [replace the key](#replace-a-gyms-qr-check-in-key) again
+  before you start the app.
+* **The encryption key, if you rotated it since:** the stored secrets are encrypted with
+  the old one again. Between steps 3 and 4, [rotate them](../deploy/README.md#rotating-the-encryption-key)
+  from the old key to the one the install uses now, `restore-connect` included.
+* **Access taken away since** is back: a removed staff member's role, a revoked kiosk
+  device, a replaced display link. Each gym's owner must take it away again.
+* **Members erased since** are back with their personal data. Each gym's staff must erase
+  them again.
+
+Only a gym's own people can do the last two, so tell every gym the moment you restored to.
