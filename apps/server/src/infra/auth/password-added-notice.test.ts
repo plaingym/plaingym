@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The address of a login that was verified before its invitation was accepted is told when the acceptance adds a first
-// password: real PostgreSQL, both kinds of invitation (printed and emailed), and Better Auth's own login link.
+// The address of a login that was verified before is told when an accepted invitation or a staff reset adds a first
+// password: real PostgreSQL and its jobs, both kinds of invitation (printed and emailed), and Better Auth's own login link.
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { auditEvents, authAccount, authUser, uuidv7 } from '@plaingym/db';
@@ -10,19 +10,19 @@ import { createFactories } from '@plaingym/db/testing/factories';
 import { createPortalInvitationService } from '../../areas/members/household-users.invitations.js';
 import { createStaffInvitationService } from '../../areas/staff/profiles.invitations.js';
 import { TestClock } from '../../core/clock.js';
-import { createContextTranslator } from '../../core/language.js';
 import { setLogSink } from '../../core/log.js';
-import { FakeEmail } from '../email/index.js';
+import { DeliveryError, FakeEmail } from '../email/index.js';
+import { createAccountService } from './accounts.js';
 import { authConfig } from './config.js';
-import { createPasswordAddedSender, createPasswordKeptSender } from './delivery.js';
 import { passwordAdapter } from './password.js';
-import type { PasswordAddedSender } from './password-added.js';
-import { createSignInRecipientReader } from './recipient-locale.js';
+import { createPasswordNoticeQueue, type PasswordNoticeQueue } from './password-notices.js';
+import { createNoticeRunner } from './password-notices.test-helper.js';
 import { createAuthService } from './service.js';
 
 const database = useTestDatabase(), factory = createFactories(database);
 const env = { AUTH_SECRET: 'password-added-test-secret-of-32-characters', NODE_ENV: 'production', AUTH_PASSWORD_LOGIN: 'on' };
 const config = authConfig(env, true), password = 'a-first-password-123', start = '2026-12-01T12:00:00Z';
+const runner = createNoticeRunner(database, start);
 beforeAll(async () => {
   await initializeDatabase(database.appUrl);
   for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
@@ -34,17 +34,18 @@ type Kind = 'staff' | 'portal';
 const newAddress = () => uuidv7() + '@example.test';
 const tokenOf = (url: string) => new URL(url).hash.slice(1);
 const emailedToken = (inbox: FakeEmail) => new URL(/https?:\/\/\S+#\S+/.exec(inbox.messages.at(-1)!.text)![0].replace(/[).,]+$/, '')).hash.slice(1);
+const addedSubject = 'A password was set for your account at Alder Gym';
 
-async function fixture(sender?: (notices: FakeEmail) => PasswordAddedSender) {
+async function fixture(options: { notices?: PasswordNoticeQueue; email?: boolean } = {}) {
   const gymId = uuidv7(), clock = new TestClock(start), origin = `https://${gymId}.example.test`;
   await factory('gyms', gymId, { name: 'Alder Gym' });
-  const notices = new FakeEmail(), inbox = new FakeEmail();
-  const mail = async () => ({ origin, email: notices, gymName: 'Alder Gym', t: createContextTranslator() });
-  const sendPasswordAdded = sender ? sender(notices) : createPasswordAddedSender(mail, createSignInRecipientReader(() => database.system.db));
+  const notices = runner.gym(gymId, { origin, name: 'Alder Gym', email: options.email ?? true }), inbox = new FakeEmail();
+  const passwordNotices = options.notices ?? runner.notices;
   const staff = createStaffInvitationService({ config, smtpConfigured: async () => true, mailer: async () => inbox, database: () => database.system.db,
-    scope: database.forGym, sendPasswordAdded });
+    scope: database.forGym, passwordNotices });
   const portal = createPortalInvitationService({ config, database: () => database.system.db, smtpConfigured: async () => true, mailer: async () => inbox,
-    scope: database.forGym, householdScope: database.forHousehold, loginLink: async () => undefined, sendPasswordAdded });
+    scope: database.forGym, householdScope: database.forHousehold, loginLink: async () => undefined, passwordNotices });
+  const accounts = createAccountService(config, () => database.system.db, passwordNotices);
   const actor = (await factory('staffRoles', gymId, { role: 'admin' })).userId;
   const login = async (email: string) => (await database.system.db.select().from(authUser).where(eq(authUser.email, email)))[0]!;
   const credential = async (userId: string) => (await database.system.db.select().from(authAccount)
@@ -67,7 +68,9 @@ async function fixture(sender?: (notices: FakeEmail) => PasswordAddedSender) {
     return () => portal.accept(gymId, { token, password }, clock);
   }
   const verify = async (email: string) => { await database.system.db.update(authUser).set({ emailVerified: true }).where(eq(authUser.email, email)); };
-  return { gymId, clock, origin, notices, invite, verify, login, credential, addedNotices, actor };
+  const reset = (userId: string, actorUserId: string | null = actor) =>
+    accounts.resetPassword({ gymId, userId, ...(actorUserId ? { actorUserId } : {}), newPassword: password, clock, authorize: async () => undefined });
+  return { gymId, clock, origin, notices, invite, verify, login, credential, addedNotices, actor, accounts, reset };
 }
 
 describe('a password added to a login that was already verified', () => {
@@ -77,13 +80,18 @@ describe('a password added to a login that was already verified', () => {
       await f.verify(email);
       f.clock.set('2026-12-01T15:00:00Z');
       await accept();
-      const user = await f.login(email), toThem = () => f.notices.messages.filter(message => message.to === email);
-      // The notice follows the answer, which doesn't wait for it, then its audit row.
-      await vi.waitFor(async () => { expect(toThem()).toHaveLength(1); expect(await f.addedNotices(user.id)).toHaveLength(1); });
-      expect(toThem()[0]!.subject).toBe('A password was set for your account at Alder Gym');
-      expect(toThem()[0]!.text).toContain('accepted an invitation');
-      expect(toThem()[0]!.text).toContain('ask Alder Gym to set a new password for you');
-      expect(toThem()[0]!.text).not.toContain(password);
+      const user = await f.login(email);
+      // The acceptance queued the notice with its password, without the address, and didn't wait for the mail.
+      const queued = await runner.queued(f.gymId);
+      expect(queued).toMatchObject([{ status: 'pending', payload: { value: { userId: user.id, outcome: 'added' } } }]);
+      expect(JSON.stringify(queued)).not.toContain(email);
+      expect(f.notices.messages).toEqual([]);
+      await runner.deliver();
+      expect(f.notices.messages).toMatchObject([{ to: email, subject: addedSubject }]);
+      const { text } = f.notices.messages[0]!;
+      expect(text).toContain('accepted an invitation');
+      expect(text).toContain('ask Alder Gym to set a new password for you');
+      expect(text).not.toContain(password);
       expect(await f.addedNotices(user.id)).toMatchObject([{ actorKind: 'system', actorUserId: null, targetType: 'user', targetId: user.id }]);
       // The password is set as the acceptance made it, and the login stays verified.
       const stored = await f.credential(user.id);
@@ -98,65 +106,160 @@ describe('a password added to a login that was already verified', () => {
       const user = await f.login(email);
       expect(user.emailVerified).toBe(false);
       expect((await f.credential(user.id))?.password).toBeTruthy();
-      // Give a notice time it would have needed; none is sent or recorded, since its first link will say so.
-      await new Promise(resolve => setTimeout(resolve, 150));
-      expect(f.notices.messages).toEqual([]);
-      expect(await f.addedNotices(user.id)).toEqual([]);
-    });
-
-    it(`accepts, logs without the address and records nothing when the notice can't be sent: ${kind} invitation, ${delivery}`, async () => {
-      const f = await fixture(() => async ({ email }) => { throw new Error('refused ' + email); }), email = newAddress(), accept = await f.invite(kind, email, delivery);
-      await f.verify(email);
-      const logs: string[] = [], previous = setLogSink(line => logs.push(line));
-      try {
-        await accept();
-        await vi.waitFor(() => expect(logs.filter(line => line.includes('auth.password_added_notice_failed'))).toHaveLength(1));
-      } finally { setLogSink(previous); }
-      const user = await f.login(email);
-      expect((await f.credential(user.id))?.password).toBeTruthy();
-      expect(await f.addedNotices(user.id)).toEqual([]);
-      expect(logs.join('\n')).not.toContain(email);
+      // None is queued, since its first link will say so.
+      expect(await runner.queued(f.gymId)).toEqual([]);
     });
   }
 
-  it('accepts without waiting for the notice', async () => {
-    const told: string[] = [];
-    const f = await fixture(() => ({ email }) => { told.push(email); return new Promise(() => undefined); }), email = newAddress(), accept = await f.invite('staff', email, 'print');
+  it.each(['staff', 'portal'] as const)('accepts, and logs without the address, when the notice can\'t be queued: %s invitation', async kind => {
+    const broken = createPasswordNoticeQueue({ enqueue: async (_name, _payload, options, transaction) => {
+      // A statement PostgreSQL refuses, which would poison the acceptance's own transaction outside a savepoint.
+      await transaction!.tx.insert(auditEvents).values({ gymId: options.gymId, actorKind: 'nobody' as never, action: 'x', targetType: 'x', targetId: 'x', occurredAt: new Date(start) });
+      return { jobId: uuidv7() };
+    } });
+    const f = await fixture({ notices: broken }), email = newAddress(), accept = await f.invite(kind, email, 'print');
     await f.verify(email);
-    await accept();
-    expect(told).toEqual([email]);
+    const logs: string[] = [], previous = setLogSink(line => logs.push(line));
+    try { await accept(); } finally { setLogSink(previous); }
     expect((await f.credential((await f.login(email)).id))?.password).toBeTruthy();
+    expect(logs.filter(line => line.includes('auth.password_notice_not_queued'))).toHaveLength(1);
+    expect(logs.join('\n')).not.toContain(email);
   });
 
   it('is not sent for a refused or repeated acceptance', async () => {
     const f = await fixture(), email = newAddress(), accept = await f.invite('staff', email, 'print');
     await f.verify(email);
     await accept();
-    await vi.waitFor(() => expect(f.notices.messages).toHaveLength(1));
-    // The invitation is used up: a second try fails and says nothing more.
+    // The invitation is used up: a second try fails and queues nothing more.
     await expect(accept()).rejects.toMatchObject({ code: 'not_found' });
-    await new Promise(resolve => setTimeout(resolve, 150));
-    expect(f.notices.messages).toHaveLength(1);
+    expect(await runner.queued(f.gymId)).toHaveLength(1);
   });
 
   it('is not sent when a later invitation is accepted with the password the login already has', async () => {
     const f = await fixture(), email = newAddress(), first = await f.invite('portal', email, 'print');
     await f.verify(email);
     await first();
-    await vi.waitFor(() => expect(f.notices.messages).toHaveLength(1));
     await (await f.invite('portal', email, 'print'))();
-    await new Promise(resolve => setTimeout(resolve, 150));
-    expect(f.notices.messages).toHaveLength(1);
-    expect(await f.addedNotices((await f.login(email)).id)).toHaveLength(1);
+    expect(await runner.queued(f.gymId)).toHaveLength(1);
+  });
+});
+
+describe('a password that staff set', () => {
+  async function member(f: Awaited<ReturnType<typeof fixture>>, login: { verified: boolean; password: boolean }) {
+    const email = newAddress();
+    const { id } = login.password ? { id: (await f.accounts.createPasswordUser(f.gymId, email, 'Member', 'an-earlier-password-1', f.clock)).userId }
+      : await f.accounts.provisionUser(f.gymId, email, 'Member', f.clock);
+    await factory('householdUsers', f.gymId, { userId: id });
+    if (login.verified) await f.verify(email);
+    return { email, id };
+  }
+
+  it('is told to the address of a verified login that had none', async () => {
+    const f = await fixture(), { email, id } = await member(f, { verified: true, password: false });
+    await f.reset(id);
+    await runner.deliver();
+    expect(f.notices.messages).toMatchObject([{ to: email, subject: addedSubject }]);
+    const { text } = f.notices.messages[0]!;
+    expect(text).toContain('Staff at Alder Gym set a password');
+    expect(text).not.toContain('invitation');
+    expect(text).not.toContain(password);
+    expect(await f.addedNotices(id)).toHaveLength(1);
+    // The login now has a password, so another reset is an ordinary one.
+    await f.reset(id);
+    expect(await runner.queued(f.gymId)).toHaveLength(1);
+  });
+
+  it.each([{ verified: true, password: true }, { verified: false, password: false }, { verified: false, password: true }])(
+    'is not told otherwise: %o', async login => {
+      const f = await fixture(), { id } = await member(f, login);
+      await f.reset(id);
+      expect((await f.credential(id))?.password).toBeTruthy();
+      expect(await runner.queued(f.gymId)).toEqual([]);
+    });
+
+  it('is not told when the server\'s own command set it', async () => {
+    const f = await fixture(), { id } = await member(f, { verified: true, password: false });
+    await f.reset(id, null);
+    expect(await runner.queued(f.gymId)).toEqual([]);
+  });
+
+  it('is told in the person\'s own language', async () => {
+    const f = await fixture(), email = newAddress(), { id } = await f.accounts.provisionUser(f.gymId, email, 'Coach', f.clock);
+    await factory('staffRoles', f.gymId, { userId: id, role: 'coach' });
+    await factory('staffProfiles', f.gymId, { userId: id, language: 'pt-BR' });
+    await f.verify(email);
+    await f.reset(id);
+    await runner.deliver();
+    expect(f.notices.messages[0]!.text).toContain('A equipe de Alder Gym definiu uma senha');
+  });
+});
+
+describe('sending a queued notice', () => {
+  async function queued(options: Parameters<typeof fixture>[0] = {}) {
+    const f = await fixture(options), email = newAddress(), accept = await f.invite('staff', email, 'print');
+    await f.verify(email);
+    await accept();
+    return { ...f, email, userId: (await f.login(email)).id };
+  }
+  it('isn\'t sent again when the mail server\'s answer was lost', async () => {
+    const f = await queued();
+    f.notices.respondNext(new DeliveryError('unknown', 'reply lost'));
+    await runner.deliver();
+    runner.restart();
+    runner.clock.advance(3_600_000);
+    await runner.deliver();
+    expect(f.notices.messages).toEqual([]);
+    expect(await f.addedNotices(f.userId)).toEqual([]);
+    expect((await runner.queued(f.gymId))[0]!.status).not.toBe('pending');
+  });
+
+  it('is tried again after a failure and a restart, and sends one email', async () => {
+    const f = await queued();
+    f.notices.respondNext(new DeliveryError('not_accepted', 'connection refused'));
+    await runner.deliver();
+    expect(f.notices.messages).toEqual([]);
+    expect(await runner.queued(f.gymId)).toMatchObject([{ status: 'pending', attempts: 1 }]);
+    runner.restart();
+    runner.clock.advance(3_600_000);
+    await runner.deliver();
+    await runner.deliver();
+    expect(f.notices.messages).toMatchObject([{ to: f.email }]);
+    expect(await f.addedNotices(f.userId)).toHaveLength(1);
+    expect(await runner.queued(f.gymId)).toMatchObject([{ status: 'succeeded' }]);
+  });
+
+  it('ends without email, and isn\'t sent once the gym has some', async () => {
+    const f = await queued({ email: false }), logs: string[] = [], previous = setLogSink(line => logs.push(line));
+    try { await runner.deliver(); } finally { setLogSink(previous); }
+    expect(logs.filter(line => line.includes('auth.password_notice_skipped') && line.includes('no_email'))).toHaveLength(1);
+    expect(await runner.queued(f.gymId)).toMatchObject([{ status: 'succeeded' }]);
+    const later = runner.gym(f.gymId, { origin: f.origin, name: 'Alder Gym' });
+    await runner.deliver();
+    expect([...f.notices.messages, ...later.messages]).toEqual([]);
+    expect(await f.addedNotices(f.userId)).toEqual([]);
+  });
+
+  it('ends for a login that was erased since', async () => {
+    const f = await queued();
+    await database.system.db.update(authUser).set({ email: f.userId + '@erased-login.invalid' }).where(eq(authUser.id, f.userId));
+    await runner.deliver();
+    expect(f.notices.messages).toEqual([]);
+    expect(await runner.queued(f.gymId)).toMatchObject([{ status: 'succeeded' }]);
+  });
+
+  it('goes to the address the login has when it is sent', async () => {
+    const f = await queued(), changed = newAddress();
+    await database.system.db.update(authUser).set({ email: changed }).where(eq(authUser.id, f.userId));
+    await runner.deliver();
+    expect(f.notices.messages).toMatchObject([{ to: changed }]);
   });
 });
 
 describe('one notice whichever comes first, the link or the acceptance', () => {
-  async function authFor(f: Awaited<ReturnType<typeof fixture>>) {
-    const links: string[] = [], mail = async () => ({ origin: f.origin, email: f.notices, gymName: 'Alder Gym', t: createContextTranslator() });
-    const recipients = createSignInRecipientReader(() => database.system.db);
+  function authFor(f: Awaited<ReturnType<typeof fixture>>) {
+    const links: string[] = [];
     const service = createAuthService({ config, database: () => database.system.db, sendMagicLink: async ({ url }) => { links.push(url); },
-      sendPasswordKept: createPasswordKeptSender(mail, recipients) });
+      passwordNotices: runner.notices });
     const auth = service.bind({ gymId: f.gymId, origin: f.origin, clientIp: '192.0.2.77' });
     return async (email: string) => {
       const post = await auth.handler(new Request(f.origin + '/api/auth/sign-in/magic-link', { method: 'POST', body: JSON.stringify({ email }),
@@ -167,29 +270,42 @@ describe('one notice whichever comes first, the link or the acceptance', () => {
   }
 
   it('a link opened before the acceptance verifies the login with no password; the acceptance then tells its address', async () => {
-    const f = await fixture(), email = newAddress(), accept = await f.invite('staff', email, 'print'), open = await authFor(f);
+    const f = await fixture(), email = newAddress(), accept = await f.invite('staff', email, 'print'), open = authFor(f);
     expect((await open(email)).status).toBe(302);
     expect((await f.login(email)).emailVerified).toBe(true);
     // The link found no password, so it had nothing to say.
-    await new Promise(resolve => setTimeout(resolve, 150));
-    expect(f.notices.messages).toEqual([]);
+    expect(await runner.queued(f.gymId)).toEqual([]);
     await accept();
-    await vi.waitFor(() => expect(f.notices.messages).toHaveLength(1));
-    expect(f.notices.messages[0]!.subject).toBe('A password was set for your account at Alder Gym');
+    await runner.deliver();
+    expect(f.notices.messages).toMatchObject([{ subject: addedSubject }]);
     // Later links find a verified login and add nothing.
     expect((await open(email)).status).toBe(302);
-    await new Promise(resolve => setTimeout(resolve, 150));
-    expect(f.notices.messages).toHaveLength(1);
+    expect(await runner.queued(f.gymId)).toHaveLength(1);
   });
 
   it('a link opened after the acceptance says the login already has a password, and the acceptance said nothing', async () => {
-    const f = await fixture(), email = newAddress(), accept = await f.invite('staff', email, 'print'), open = await authFor(f);
+    const f = await fixture(), email = newAddress(), accept = await f.invite('staff', email, 'print'), open = authFor(f);
     f.clock.set('2026-12-01T15:00:00Z');
     await accept();
-    expect(f.notices.messages).toEqual([]);
+    expect(await runner.queued(f.gymId)).toEqual([]);
     expect((await open(email)).status).toBe(302);
-    await vi.waitFor(() => expect(f.notices.messages).toHaveLength(1));
-    expect(f.notices.messages[0]!.subject).toBe('Your account at Alder Gym has a password');
+    await runner.deliver();
+    expect(f.notices.messages).toMatchObject([{ subject: 'Your account at Alder Gym has a password' }]);
     expect(await f.addedNotices((await f.login(email)).id)).toEqual([]);
+  });
+
+  it('a link signs in, and settles the login, when its notice can\'t be queued', async () => {
+    const f = await fixture(), email = newAddress(), accept = await f.invite('staff', email, 'print'), links: string[] = [];
+    f.clock.set('2026-12-01T15:00:00Z');
+    await accept();
+    const service = createAuthService({ config, database: () => database.system.db, sendMagicLink: async ({ url }) => { links.push(url); },
+      passwordNotices: createPasswordNoticeQueue({ enqueue: async () => { throw new Error('no queue'); } }) });
+    const auth = service.bind({ gymId: f.gymId, origin: f.origin, clientIp: '192.0.2.78' });
+    await auth.sendLoginLink(email);
+    const logs: string[] = [], previous = setLogSink(line => logs.push(line));
+    try { expect((await auth.handler(new Request(links[0]!, { headers: { origin: f.origin } }))).headers.get('location')).toBe(f.origin + '/admin'); }
+    finally { setLogSink(previous); }
+    expect((await f.login(email)).emailVerified).toBe(true);
+    expect(logs.filter(line => line.includes('auth.password_notice_not_queued'))).toHaveLength(1);
   });
 });

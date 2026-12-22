@@ -8,6 +8,9 @@ import { passwordAdapter } from './password.js';
 import { releaseAccountAttempt, reserveAccountAttempt, signInLimits } from './account-limit.js';
 import type { AuthConfig } from './config.js';
 import { isOtherSandboxLogin } from './demo-cleanup.js';
+import { isErasedAddress } from './erased-login.js';
+import type { PasswordNoticeQueue } from './password-notices.js';
+import { withJobTransaction } from '../jobs/index.js';
 
 export interface PasswordReset {
   readonly gymId: string;
@@ -80,9 +83,10 @@ const madeTogether = (a: Date, b: Date) => Math.abs(a.getTime() - b.getTime()) <
  */
 export async function settleUnverifiedLogin(tx: Transaction, input: { gymId: string; userId: string; clock: Clock }): Promise<'removed' | 'kept' | 'unchanged'> {
   // Two links opened at once take turns: the second finds a verified login and leaves it alone.
-  const [user] = await tx.select({ verified: authUser.emailVerified, createdAt: authUser.createdAt }).from(authUser)
+  const [user] = await tx.select({ email: authUser.email, verified: authUser.emailVerified, createdAt: authUser.createdAt }).from(authUser)
     .where(eq(authUser.id, input.userId)).for('update');
-  if (!user || user.verified) return 'unchanged';
+  // A cleanup that erased the login since the link was read (`erased-login-cleanup.ts`) leaves nothing to verify.
+  if (!user || user.verified || isErasedAddress(user.email)) return 'unchanged';
   const linked = await tx.select({ providerId: authAccount.providerId, createdAt: authAccount.createdAt }).from(authAccount)
     .where(eq(authAccount.userId, input.userId));
   const credential = linked.find((account) => account.providerId === 'credential');
@@ -100,39 +104,26 @@ export async function settleUnverifiedLogin(tx: Transaction, input: { gymId: str
   await tx.update(authUser).set({ emailVerified: true, updatedAt: input.clock.now() }).where(eq(authUser.id, input.userId));
   return outcome;
 }
-/** Records, as the system, that a login's address was told its password was kept (`settleUnverifiedLogin`'s `kept`). Nothing reads it back. */
-export async function recordPasswordKeptNotice(tx: Transaction, input: { gymId: string; userId: string; clock: Clock }): Promise<void> {
-  await writeAudit(tx, { gymId: input.gymId, actorKind: 'system', action: 'auth.password_kept_notice_sent', targetType: 'user', targetId: input.userId,
-    occurredAt: input.clock.now() });
-}
 /**
- * A login a first password was just added to, whose address a login link had already proved: the address's owner may not be
- * the person who accepted the invitation (a printed one proves who held the paper, not whose address it names), and no later
- * link will say so. Read in the accepting transaction, with the login locked, so it takes turns with a link's verify: whichever
- * commits first decides whether the link (`settleUnverifiedLogin`) or this tells the address, never both. A login with an
- * owner role in the gym is never told, as there.
+ * Whether the address of a login that just got its first password must be told: a login link had already proved it, so its
+ * owner may not be the person who accepted the invitation (a printed one proves who held the paper, not whose address it
+ * names) or asked staff for a password, and no later link will say so. Read in the transaction that adds the password, with
+ * the login locked, so it takes turns with a link's verify: whichever commits first decides whether the link
+ * (`settleUnverifiedLogin`) or this tells the address, never both. A login with an owner role in the gym is never told, as there.
  */
-export interface PasswordAdded {
-  readonly userId: string;
-  readonly email: string;
-}
-export async function readPasswordAdded(tx: Transaction, input: { gymId: string; userId: string }): Promise<PasswordAdded | null> {
-  const [user] = await tx.select({ email: authUser.email, verified: authUser.emailVerified }).from(authUser).where(eq(authUser.id, input.userId));
-  if (!user?.verified) return null;
+export async function firstPasswordNeedsNotice(tx: Transaction, input: { gymId: string; userId: string }): Promise<boolean> {
+  const [user] = await tx.select({ verified: authUser.emailVerified }).from(authUser).where(eq(authUser.id, input.userId));
+  if (!user?.verified) return false;
   const [owner] = await tx.select({ id: staffRoles.id }).from(staffRoles)
     .where(and(eq(staffRoles.gymId, input.gymId), eq(staffRoles.userId, input.userId), eq(staffRoles.role, 'owner')));
-  return owner ? null : { userId: input.userId, email: user.email };
-}
-/** Records, as the system, that a login's address was told a password was added after it was verified. Nothing reads it back. */
-export async function recordPasswordAddedNotice(tx: Transaction, input: { gymId: string; userId: string; clock: Clock }): Promise<void> {
-  await writeAudit(tx, { gymId: input.gymId, actorKind: 'system', action: 'auth.password_added_notice_sent', targetType: 'user', targetId: input.userId,
-    occurredAt: input.clock.now() });
+  return !owner;
 }
 /** Runs with the identity write in its gym-scoped transaction. No delivery here. */
 export type ProvisionAccount = (tx: Transaction, userId: string) => Promise<void>;
 /** Who provisions a login without a signed-in user: the system, or the install's operator (creating a gym). */
 export type ProvisionActor = { kind: 'system' } | { kind: 'operator' };
-export function createAccountService(config: AuthConfig, database = systemDatabase) {
+/** `notices` queues the notice of a first password that staff set (`password-notices.ts`); without it, as in the CLI, nobody is told. */
+export function createAccountService(config: AuthConfig, database = systemDatabase, notices?: PasswordNoticeQueue) {
   const forGym = <T>(gymId: string, fn: (tx: Transaction) => Promise<T>) => scopedDatabase(database()).forGym(gymId, fn);
   return {
     /** The gym's transaction on the authentication connection, the one gym scope that also sees logins' passwords. */
@@ -202,16 +193,22 @@ export function createAccountService(config: AuthConfig, database = systemDataba
       if (!config.passwordEnabled || config.tenancy !== 'single') throw new AppError('forbidden', 'Password reset is disabled');
       if (input.newPassword.length < 12 || input.newPassword.length > 128) throw new AppError('invalid_request', 'Password must contain 12 to 128 characters');
       const hash = await passwordAdapter.hash(input.newPassword);
-      await forGym(input.gymId, async (tx) => {
+      await withJobTransaction(forGym, input.gymId, async (transaction) => {
+        const { tx } = transaction;
         // Lock identity first so concurrent resets serialize. Business authorization is reloaded below.
         const [user] = await tx.select({ id: authUser.id }).from(authUser).where(eq(authUser.id, input.userId)).for('update');
         if (!user) throw new AppError('not_found', 'Account not found');
         await input.authorize(tx);
+        const [before] = await tx.select({ password: authAccount.password }).from(authAccount)
+          .where(and(eq(authAccount.userId, user.id), eq(authAccount.providerId, 'credential')));
         await tx.insert(authAccount).values({ userId: user.id, accountId: user.id, providerId: 'credential', password: hash, createdAt: input.clock.now(), updatedAt: input.clock.now() })
           .onConflictDoUpdate({ target: [authAccount.providerId, authAccount.accountId], set: { password: hash, updatedAt: input.clock.now() } });
         await tx.delete(authSession).where(and(eq(authSession.gymId, input.gymId), eq(authSession.userId, user.id)));
         await writeAudit(tx, { gymId: input.gymId, actorKind: input.actorUserId ? 'user' : 'system', actorUserId: input.actorUserId,
           action: 'auth.password_reset', targetType: 'user', targetId: user.id, occurredAt: input.clock.now() });
+        // A reset by staff only: whoever recovers the owner on the server isn't told about it.
+        if (notices && input.actorUserId && !before?.password && await firstPasswordNeedsNotice(tx, { gymId: input.gymId, userId: user.id }))
+          await notices(transaction, { userId: user.id, outcome: 'set_by_staff' });
       });
     },
     /**

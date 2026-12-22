@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 // eslint-disable-next-line database/system-tables -- The race tests read pg_stat_activity to prove each overlap waited on a row lock.
 import { eq, like, sql } from 'drizzle-orm';
 import { authAccount, authSession, authUser, authVerification, householdUsers, uuidv7, writeAudit } from '@plaingym/db';
+// eslint-disable-next-line database/system-tables -- The gym deletion tests read the gym's revision and the install jobs it queued.
+import { gyms, jobs as jobRows } from '@plaingym/db';
 import { closeDatabase, initializeDatabase, systemDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
@@ -10,6 +12,7 @@ import { createPortalInvitationService } from '../../areas/members/household-use
 import { createHouseholdUsersService } from '../../areas/members/household-users.js';
 import { createErasureJobs } from '../../areas/members/members.routes.js';
 import { createMembersService, removeErasedLoginsJob } from '../../areas/members/members.js';
+import { createGymDeleteService } from '../../areas/settings/gym-delete.js';
 import { createOwnerService } from '../../areas/staff/auth.owner.js';
 import { createStaffInvitationService } from '../../areas/staff/profiles.invitations.js';
 import { TestClock } from '../../core/clock.js';
@@ -17,8 +20,9 @@ import { PostgresJobs } from '../jobs/postgres.js';
 import { FakeEmail } from '../email/index.js';
 import { createAccountService } from './accounts.js';
 import { authConfig } from './config.js';
-import { createErasedLoginCleanup, type ErasedLoginCleanup } from './erased-login-cleanup.js';
+import { createErasedLoginCleanup, orphanedLoginsJob, registerOrphanedLoginCleanup, type ErasedLoginCleanup } from './erased-login-cleanup.js';
 import { erasedLogin } from './erased-login.js';
+import { createGoogleAuthExtension, googleCallbackPath } from './google.js';
 import { createAuthService } from './service.js';
 
 const db = useTestDatabase(), factory = createFactories(db), clock = new TestClock('2026-10-30T12:00:00Z');
@@ -269,6 +273,71 @@ async function lockWait() {
   }
   throw new Error('No transaction waited on a lock');
 }
+/** The gym's own cleanup jobs go with the gym, so the install's job must finish what they had left. */
+describe('a cleanup whose gym is deleted before it finished', () => {
+  const day = 24 * 60 * 60_000, origin = 'https://gym.example.test';
+  async function setup() {
+    const tick = new TestClock(clock.now()), jobs = queueWith(undefined, tick);
+    registerOrphanedLoginCleanup(jobs);
+    const deletion = createGymDeleteService({ clock: tick, scope: db.forGym, system: db.forSystem, removeUploads: async () => undefined });
+    const deleteGym = async (gymId: string) => {
+      const [row] = await db.forGym(gymId, tx => tx.select().from(gyms).where(eq(gyms.id, gymId)));
+      expect(await deletion.remove(gymId, row!.revision)).toBe('removed');
+    };
+    const installJobs = () => db.system.db.select().from(jobRows).where(eq(jobRows.name, orphanedLoginsJob));
+    return { tick, jobs, deleteGym, installJobs };
+  }
+  it('is taken over by the install while still queued: the login goes, and one another gym links stays', async () => {
+    const f = await setup(), g = await gym(), other = await gym(), p = await person(g), shared = await person(g), target = await home(other);
+    await db.forGym(other.gymId, tx => tx.insert(householdUsers).values({ gymId: other.gymId, householdId: target.household.id, userId: shared.userId, scope: 'payer', memberId: null }));
+    await remove(g, p, 'erase', f.jobs); await remove(g, shared, 'erase', f.jobs);
+    await f.deleteGym(g.gymId);
+    expect(await login(p.userId)).toBeDefined();
+    const queued = await f.installJobs();
+    expect(queued.filter(row => row.status === 'pending').map(row => row.gymId)).toEqual([null, null]);
+    expect(JSON.stringify(queued)).not.toContain(p.email);
+    await drain(f.jobs);
+    expect(await login(p.userId)).toBeUndefined();
+    expect(await holding(p.email)).toEqual([]);
+    expect(await login(shared.userId)).toMatchObject({ email: shared.email });
+    expect(await credentials(shared.userId)).toHaveLength(1);
+  });
+  it('still waits for another gym\'s invitation, and removes the login once that expired', async () => {
+    const f = await setup(), g = await gym(), other = await gym(), p = await person(g), target = (await home(other)).household;
+    await invitations.invite({ ...other.actor, clock: f.tick }, target.id, { email: p.email, scope: 'payer', delivery: 'print' }, origin);
+    // The gym's own run found the invitation and queued the next one for when it expires.
+    await drain(await remove(g, p, 'erase', f.jobs));
+    await f.deleteGym(g.gymId);
+    await drain(f.jobs);
+    expect(await login(p.userId)).toMatchObject({ email: p.email });
+    f.tick.advance(7.1 * day);
+    await drain(f.jobs);
+    expect(await login(p.userId)).toBeUndefined();
+    expect(await holding(p.email)).toEqual([]);
+  });
+  it('blanks a login that only the erased household\'s invitation named, when another gym\'s history points at it', async () => {
+    const f = await setup(), g = await gym(), other = await gym(), { member, household } = await home(g), email = `ivy_${uuidv7()}@example.test`;
+    const { userId } = (await invitations.invite(g.actor, household.id, { email, scope: 'payer', delivery: 'print' }, origin)).data.invitation;
+    await db.forGym(other.gymId, tx => writeAudit(tx, { gymId: other.gymId, actorKind: 'user', actorUserId: userId, action: 'test.acted', targetType: 'user', targetId: userId, occurredAt: clock.now() }));
+    await remove(g, { member }, 'erase', f.jobs);
+    await f.deleteGym(g.gymId);
+    await drain(f.jobs);
+    expect(await login(userId)).toMatchObject(erasedLogin(userId));
+    expect(await holding(email)).toEqual([]);
+  });
+  it('queues nothing for the install when the deletion doesn\'t commit, or nothing was left', async () => {
+    const f = await setup(), g = await gym(), p = await person(g), before = (await f.installJobs()).length;
+    await remove(g, p, 'erase', f.jobs);
+    const system: typeof db.forSystem = fn => db.forSystem(async tx => { await fn(tx); throw new Error('stopped'); });
+    const failing = createGymDeleteService({ clock: f.tick, scope: db.forGym, system, removeUploads: async () => undefined });
+    await expect(failing.remove(g.gymId, 1)).rejects.toThrow('stopped');
+    expect(await f.installJobs()).toHaveLength(before);
+    const empty = await gym();
+    await f.deleteGym(empty.gymId);
+    expect(await f.installJobs()).toHaveLength(before);
+  });
+});
+
 const gate = () => { let open!: () => void; const opened = new Promise<void>(resolve => { open = resolve; }); return { open, opened }; };
 
 describe('a login linked while the cleanup runs', () => {
@@ -335,18 +404,57 @@ describe('a login linked while the cleanup runs', () => {
     return { held: held.opened, release: release.open, done };
   }
 
-  it('loses the session and the Google account that a sign-in under way left on its blanked row', async () => {
-    const g = await gym(), p = await unlinked(g), origin = 'https://gym.example.test';
-    await db.system.db.delete(authSession).where(eq(authSession.userId, p.userId));
-    const auth = createAuthService({ config, database: systemDatabase }).bind({ gymId: g.gymId, origin, clientIp: '192.0.2.9' });
-    const cleanup = removing(p.userId);
+  const origin = 'https://gym.example.test';
+  /** Runs a sign-in that found the login before a cleanup blanked it, and gives its answer. */
+  async function overlapping(userId: string, signIn: () => Promise<Response>) {
+    const cleanup = removing(userId);
     await cleanup.held;
-    const signIn = auth.handler(new Request(`${origin}/api/auth/sign-in/email`, { method: 'POST',
-      headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ email: p.email, password }) }));
+    const answer = signIn();
     await lockWait();
     cleanup.release();
     await cleanup.done;
-    await signIn;
+    return answer;
+  }
+  it('refuses a password sign-in under way, as with a wrong password, and leaves no session on the blanked row', async () => {
+    const g = await gym(), p = await unlinked(g);
+    await db.system.db.delete(authSession).where(eq(authSession.userId, p.userId));
+    const auth = createAuthService({ config, database: systemDatabase }).bind({ gymId: g.gymId, origin, clientIp: '192.0.2.9' });
+    const answer = await overlapping(p.userId, () => auth.handler(new Request(`${origin}/api/auth/sign-in/email`, { method: 'POST',
+      headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ email: p.email, password }) })));
+    expect(answer.status).toBe(401);
+    expect(await answer.json()).toMatchObject({ code: 'INVALID_EMAIL_OR_PASSWORD' });
+    expect(answer.headers.getSetCookie()).toEqual([]);
+    expect(await sessions(p.userId)).toEqual([]);
+    expect(await login(p.userId)).toMatchObject(erasedLogin(p.userId));
+  });
+  it.each(['a login that has its Google account', 'a login Google would be added to'])('refuses a Google sign-in under way to %s, and leaves nothing on the blanked row', async which => {
+    const g = await gym(), p = await unlinked(g), linked = which === 'a login that has its Google account', sub = uuidv7(), encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    await db.system.db.delete(authSession).where(eq(authSession.userId, p.userId));
+    await db.system.db.update(authUser).set({ emailVerified: true }).where(eq(authUser.id, p.userId));
+    if (linked) await db.system.db.insert(authAccount).values({ userId: p.userId, providerId: 'google', accountId: sub });
+    const credential = { clientId: 'client.apps.googleusercontent.com', clientSecret: 'client-secret' }, passthrough = globalThis.fetch;
+    const exchange = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (new URL(input instanceof Request ? input.url : input).origin !== 'https://oauth2.googleapis.com') return passthrough(input, init);
+      const claims = { iss: 'https://accounts.google.com', aud: credential.clientId, iat: 1, exp: 4102444800, sub, email: p.email, email_verified: true, name: 'Erin' };
+      return Response.json({ access_token: 'access', id_token: [encode({ alg: 'RS256', typ: 'JWT' }), encode(claims), 'signature'].join('.'), token_type: 'Bearer', expires_in: 3599, scope: 'openid email profile' });
+    });
+    try {
+      const auth = createAuthService({ config, database: systemDatabase, google: createGoogleAuthExtension({ credentials: credential, database: systemDatabase }) })
+        .bind({ gymId: g.gymId, origin, clientIp: '192.0.2.10' });
+      const started = await auth.handler(new Request(`${origin}/api/auth/sign-in/social`, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ provider: 'google' }) }));
+      const state = new URL((await started.json() as { url: string }).url).searchParams.get('state')!, cookie = started.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
+      const answer = await overlapping(p.userId, () => auth.handler(new Request(`${origin}${googleCallbackPath}?code=consent&state=${state}`, { headers: { cookie } })));
+      expect(answer.status).toBe(302);
+      expect(answer.headers.get('location')).toBe(`${origin}/login?error=failed_to_create_session`);
+      expect(answer.headers.getSetCookie().filter(value => value.includes('session_token') && !value.includes('Max-Age=0'))).toEqual([]);
+    } finally { exchange.mockRestore(); }
+    expect(await sessions(p.userId)).toEqual([]);
+    expect((await credentials(p.userId)).map(row => row.providerId).sort()).toEqual(linked ? ['credential', 'google'] : ['credential']);
+    expect(await login(p.userId)).toMatchObject(erasedLogin(p.userId));
+  });
+  it('loses a session and an account that a process stopped in the middle of a sign-in left on its blanked row', async () => {
+    const g = await gym(), p = await unlinked(g);
+    await db.system.db.update(authUser).set({ ...erasedLogin(p.userId), updatedAt: clock.now() }).where(eq(authUser.id, p.userId));
     await systemDatabase().insert(authAccount).values({ userId: p.userId, providerId: 'google', accountId: uuidv7() });
     expect(await sessions(p.userId)).toHaveLength(1);
     expect(await credentials(p.userId)).toHaveLength(2);

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { sql } from 'drizzle-orm';
 import type { forGym, Transaction } from '@plaingym/db';
 import { isInTransaction } from '@plaingym/shared/transaction';
 
@@ -24,6 +25,30 @@ export async function withJobTransaction<T>(scope: typeof forGym, gymId: string,
     for (const commit of state.committed) commit();
     return result;
   } finally { state.active = false; settle(); }
+}
+/**
+ * Queues work inside a savepoint of the caller's transaction, so a job that can't be queued takes only itself back: the
+ * error reaches the caller, who may catch it and still commit the rest. The savepoint keeps the gym's scope but not system
+ * context, which a transaction on the authentication pool also has and the queue refuses; the caller's context is back
+ * once it ends, either way. Jobs queued in it are published, like the caller's own, when the caller's transaction commits.
+ */
+export async function withJobSavepoint<T>(transaction: JobTransaction, fn: (transaction: JobTransaction) => Promise<T>): Promise<T> {
+  assertJobTransaction(transaction, transaction.gymId);
+  const outer = jobTransactionStates.get(transaction)!;
+  const state = { active: true, committed: [] as (() => void)[], settled: outer.settled };
+  try {
+    const result = await transaction.tx.transaction(async tx => {
+      const [context] = await tx.execute<{ system: string | null }>(sql`select current_setting('app.system', true) as system`);
+      await tx.execute(sql`select set_config('app.system', '', true)`);
+      const nested = Object.freeze({ tx, gymId: transaction.gymId });
+      jobTransactionStates.set(nested, state);
+      const queued = await fn(nested);
+      await tx.execute(sql`select set_config('app.system', ${context?.system ?? ''}, true)`);
+      return queued;
+    });
+    outer.committed.push(...state.committed);
+    return result;
+  } finally { state.active = false; }
 }
 /** Rejects missing, expired or foreign-gym caller scopes before accessing the queue. */
 export function assertJobTransaction(transaction: JobTransaction, gymId: string): void {

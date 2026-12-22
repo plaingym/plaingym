@@ -9,7 +9,7 @@ import { acceptStaffInvitationRequestSchema, staffRoleSchema, type AcceptStaffIn
 import { createAccountService, hasCredential, removeUnprovenPassword } from '../../infra/auth/accounts.js';
 import { assertLoginKept } from '../../infra/auth/erased-login.js';
 import { createInvitationStore } from '../../infra/auth/invitations.js';
-import { tellPasswordAdded, type PasswordAddedSender } from '../../infra/auth/password-added.js';
+import type { PasswordNoticeQueue } from '../../infra/auth/password-notices.js';
 import { passwordLogin, type AuthConfig } from '../../infra/auth/config.js';
 import { commandDigest, createEmailDeliveries, recipientDigest, SmtpEmail, type Email, type EmailReservation } from '../../infra/email/index.js';
 import { readGymSettings } from '../settings/settings.js';
@@ -26,8 +26,8 @@ export interface StaffInvitationOptions {
   mailer(gymId: string): Email | null | Promise<Email | null>;
   readonly database?: Parameters<typeof createAccountService>[1];
   readonly scope?: typeof forGym;
-  /** Tells an address that an accepted invitation added a password to its already verified login (`createPasswordAddedSender`). */
-  readonly sendPasswordAdded?: PasswordAddedSender;
+  /** Tells an address that an accepted invitation added a password to its already verified login. */
+  readonly passwordNotices?: PasswordNoticeQueue;
 }
 /** Sends through the gym's SMTP settings, falling back to the install's. */
 export function smtpMailer(smtp: SmtpResolver) {
@@ -40,7 +40,7 @@ export function smtpMailer(smtp: SmtpResolver) {
 const leftoverPasswordsChecked = 'auth.leftover_staff_passwords_checked' as const;
 const checked = async (tx: Transaction, gymId: string) => (await readGymMarker(tx, leftoverPasswordsChecked, gymId)) !== undefined;
 export function createStaffInvitationService(options: StaffInvitationOptions) {
-  const accounts = createAccountService(options.config, options.database), store = createInvitationStore(options.database);
+  const accounts = createAccountService(options.config, options.database), store = createInvitationStore(options.database, options.passwordNotices);
   const scope = options.scope ?? forGym, deliveries = createEmailDeliveries({ scope });
   const t = createContextTranslator();
   async function passwordRequired(gymId: string) {
@@ -152,7 +152,7 @@ export function createStaffInvitationService(options: StaffInvitationOptions) {
     },
     async acceptInvitation(gymId: string, raw: AcceptStaffInvitationRequest, clock: Clock) {
       const input = acceptStaffInvitationRequestSchema.parse(raw);
-      const { passwordAdded } = await store.accept({ gymId, token: input.token, password: input.password, passwordMode: await passwordRequired(gymId), clock }, async (tx, binding) => {
+      await store.accept({ gymId, token: input.token, password: input.password, passwordMode: await passwordRequired(gymId), clock }, async (tx, binding) => {
         const [role] = await tx.select().from(staffRoles).where(eq(staffRoles.id, binding.staffRoleId)).for('update');
         if (!role || role.userId !== binding.userId || role.role !== binding.role || role.revision !== binding.revision)
           throw new AppError('not_found', 'Invitation is invalid or expired');
@@ -160,7 +160,6 @@ export function createStaffInvitationService(options: StaffInvitationOptions) {
         await tx.insert(staffProfiles).values({ gymId, userId: binding.userId, displayName: input.name, createdAt: clock.now() }).onConflictDoNothing();
         await writeAudit(tx, { gymId, actorKind: 'user', actorUserId: binding.userId, action: 'staff.invitation_accepted', targetType: 'staff_role', targetId: role.id, occurredAt: clock.now() });
       });
-      tellPasswordAdded({ gymId, added: passwordAdded, send: options.sendPasswordAdded, clock, scope });
       return { data: null };
     },
   };

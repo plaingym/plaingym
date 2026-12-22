@@ -21,7 +21,9 @@ import { createAuthService } from '../infra/auth/service.js';
 import { configureCookies } from './cookies.js';
 import { createContextTranslator, createLanguageMiddleware } from './language.js';
 import { createGoogleAuthExtension, googleFromEnvironment } from '../infra/auth/google.js';
-import { createAuthEmailSender, createPasswordAddedSender, createPasswordKeptSender, createPasswordRemovedSender } from '../infra/auth/delivery.js';
+import { createAuthEmailSender } from '../infra/auth/delivery.js';
+import { registerOrphanedLoginCleanup } from '../infra/auth/erased-login-cleanup.js';
+import { createPasswordNoticeJobs, createPasswordNoticeQueue, createPasswordNotices } from '../infra/auth/password-notices.js';
 import { sessionMiddleware } from '../infra/auth/middleware.js';
 import { createEmailDeliveryJobs, SmtpEmail } from '../infra/email/index.js';
 import { PostgresJobs, startJobsWorker } from '../infra/jobs/postgres.js';
@@ -287,9 +289,6 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   const smtpConfigured = (gymId: string) => demo ? Promise.resolve(true) : smtp!.configured(gymId);
   // The install's GOOGLE_* variables win; otherwise a single-gym owner's stored client. Each Google request and the login methods look it up.
   const googleClients = createGoogleClientResolver({ key, env, tenancy: mode });
-  const auth = createAuthService({ config, sendMagicLink: demo?.sendMagicLink ?? createAuthEmailSender((gymId) => smtp!.config(gymId)),
-    google: createGoogleAuthExtension({ credentials: googleClients.credentials }), sendPasswordRemoved: createPasswordRemovedSender(gymMail),
-    sendPasswordKept: createPasswordKeptSender(gymMail) });
   configureLoginMethods(async (gymId) => {
     const configured = await smtpConfigured(gymId);
     return { password: passwordLogin(config, configured), magicLink: configured, ...(await googleClients.credentials(gymId) ? { google: true } : {}) };
@@ -318,6 +317,12 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
     retention: { keep: [sendAlertJob, sendCardSmsJob] } });
   // Expired magic links and staff invitations are swept by one install job an hour, in either tenancy mode.
   const verificationSweep = registerVerificationSweep(queue, clock);
+  // The login removals a deleted gym's erasures left unfinished.
+  registerOrphanedLoginCleanup(queue);
+  // A one-time notice about a login's password is queued with the change it is about (`auth.password_notice`, below).
+  const passwordNotices = createPasswordNoticeQueue(queue);
+  const auth = createAuthService({ config, sendMagicLink: demo?.sendMagicLink ?? createAuthEmailSender((gymId) => smtp!.config(gymId)),
+    google: createGoogleAuthExtension({ credentials: googleClients.credentials }), passwordNotices });
   // The public forms' named limits are counted in the database, so every process shares one window; each process remembers
   // the budgets it saw refused, and one job an hour removes expired counters.
   const intakeLimits = registerIntakeRateLimits(queue, clock);
@@ -335,7 +340,7 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   configureBookingJobs(bookingDelivery);
   configureBookingRoutes(bookingDelivery);
   configurePortalBookingRoutes(bookingDelivery);
-  const accounts = createAccountService(config);
+  const accounts = createAccountService(config, undefined, passwordNotices);
   // The operator API exists only in a multi-gym install with `OPERATOR_API_TOKEN` set; a token it refuses stops the
   // start. A gym it creates sends its first owner's sign-in link as `gym-app gyms create` does.
   const createOwner = createOwnerService({ accounts, clock, async sendMagicLink({ gymId, email, origin }) {
@@ -361,10 +366,10 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
   configurePortalProgress({ ranks, attendance });
   // Staff invitations use the gym's SMTP (or the demo outbox); photos use the gym's file storage.
   configureStaffProfiles({ tenancy: mode, invitations: createStaffInvitationService({ config, smtpConfigured,
-    mailer: demo ? demo.emailFor : smtpMailer(smtp!), sendPasswordAdded: createPasswordAddedSender(gymMail) }), uploadsFor: uploads.forGym, origin: originFor });
+    mailer: demo ? demo.emailFor : smtpMailer(smtp!), passwordNotices }), uploadsFor: uploads.forGym, origin: originFor });
   // Passwordless claims prove the address with a login link that returns to the portal claim page.
   const portalInvitations = createPortalInvitationService({ config, smtpConfigured,
-    mailer: demo ? demo.emailFor : smtpMailer(smtp!), sendPasswordAdded: createPasswordAddedSender(gymMail),
+    mailer: demo ? demo.emailFor : smtpMailer(smtp!), passwordNotices,
     loginLink: async ({ gymId, email, claim }) =>
       auth.bind({ gymId, origin: await gymOrigin(gymId), clientIp: '127.0.0.1', smtpConfigured: true }).sendLoginLink(email, claim) });
   configurePortalAccess({ service: portalInvitations, origin: originFor });
@@ -599,6 +604,9 @@ export async function startRuntime(env: NodeJS.ProcessEnv = process.env, composi
       createUploadDownloadRoute({ uploadsFor: uploads.forGym, origin: originFor })],
     jobs: [...(areaContributions.jobs ?? []).filter(job => job.id !== restoreJob.id), restoreJob,
       ...createPipelineJobs(importPipeline), ...createExportJobs(exportService), ...createMemberPhotoJobs(uploads.forGym),
+      // Staff can set a new password only where the gym has password sign-in, which the notices say.
+      ...createPasswordNoticeJobs(createPasswordNotices({ mail: gymMail, smtpConfigured,
+        passwordLogin: async (gymId) => config.tenancy === 'single' && passwordLogin(config, await smtpConfigured(gymId)) })),
       ...createPortalInvitationExpiryJobs(), ...createEmailDeliveryJobs(), ...createAnnouncementRecoveryJobs({ jobs: queue, clock }),
       // Default lane: the per-gym cap of 1 keeps this sweep apart from the duplicate-refund workers.
       ...createLapsedRefundJobs({ clock, transitions: billing.transitions, payments: requirePayments }),

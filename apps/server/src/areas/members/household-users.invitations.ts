@@ -7,7 +7,7 @@ import { portalClaimCompletionRequestSchema, portalClaimRequestSchema, portalInv
 import type { z } from 'zod';
 import { createAccountService, existingAccountRefusal } from '../../infra/auth/accounts.js';
 import { assertLoginKept } from '../../infra/auth/erased-login.js';
-import { tellPasswordAdded, type PasswordAddedSender } from '../../infra/auth/password-added.js';
+import type { PasswordNoticeQueue } from '../../infra/auth/password-notices.js';
 import { createPortalClaimCodes, createPortalInvitationStore, type PortalInvitationBinding, type PortalInvitationStore } from '../../infra/auth/portal-invitations.js';
 import { passwordLogin, type AuthConfig } from '../../infra/auth/config.js';
 import { createEmailDeliveries, createKeyedCommandDigest, normalizeAddress, portalInvitationKeyPrefix, type Email, type EmailReservation } from '../../infra/email/index.js';
@@ -48,8 +48,8 @@ export interface PortalInvitationOptions {
   database?: Parameters<typeof createAccountService>[1];
   householdScope?: typeof forHousehold;
   scope?: typeof forGym;
-  /** Tells an address that an accepted invitation added a password to its already verified login (`createPasswordAddedSender`). */
-  sendPasswordAdded?: PasswordAddedSender;
+  /** Tells an address that an accepted invitation or a staff reset added a password to its already verified login. */
+  passwordNotices?: PasswordNoticeQueue;
 }
 /** A claim code outlives the login link it rides on, but never the onboarding link or invitation it names. */
 const claimLifetime = 60 * 60 * 1000;
@@ -76,7 +76,8 @@ async function lockOnboardingLink(tx: Transaction, linkId: string, clock: Clock)
   return link;
 }
 export function createPortalInvitationService(options: PortalInvitationOptions) {
-  const accounts = createAccountService(options.config, options.database), store = createPortalInvitationStore(options.database);
+  const accounts = createAccountService(options.config, options.database, options.passwordNotices);
+  const store = createPortalInvitationStore(options.database, options.passwordNotices);
   const codes = createPortalClaimCodes(options.config.secret), scope = options.scope ?? forGym;
   const deliveries = createEmailDeliveries({ scope });
   // The request names the invitee's address, so its digest is keyed: the table and its backups can't confirm an address.
@@ -184,8 +185,7 @@ export function createPortalInvitationService(options: PortalInvitationOptions) 
         await writeAudit(tx, { gymId, actorKind: 'user', actorUserId: binding.userId, action: 'household_user.claimed', targetType: 'household_user', targetId: login.id, occurredAt: clock.now() });
       };
       if (passwordMode) {
-        const { passwordAdded } = await store.accept({ gymId, token: input.token, password: input.password, passwordMode, clock }, consume);
-        tellPasswordAdded({ gymId, added: passwordAdded, send: options.sendPasswordAdded, clock, scope });
+        await store.accept({ gymId, token: input.token, password: input.password, passwordMode, clock }, consume);
         return { data: { status: 'claimed' as const } };
       }
       if (input.password !== undefined) throw new AppError('forbidden', 'Password login is disabled');

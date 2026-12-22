@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { and, asc, eq, inArray, isNull, lt, notInArray, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
-import { advisoryLockNamespace, advisoryLocks, forGym, forSystem, isConnectionError, jobs, jobScheduleCursors, uuidv7, withStatementTimeout } from '@plaingym/db';
+import { and, asc, eq, inArray, isNull, lt, ne, notInArray, or, sql, type SQL, type SQLWrapper } from 'drizzle-orm';
+import { advisoryLockNamespace, advisoryLocks, forGym, forSystem, isConnectionError, jobs, jobScheduleCursors, uuidv7, withStatementTimeout, type Transaction } from '@plaingym/db';
 import { AppError, type Clock } from '@plaingym/shared';
-import { assertNoTransaction } from '@plaingym/shared/transaction';
+import { assertNoTransaction, isInTransaction } from '@plaingym/shared/transaction';
 import type { JobStatsQuery, JobStats } from '../../core/interfaces/job-stats.js';
 import type { Id } from '@plaingym/shared/contracts';
 import { instantSchema, idSchema } from '@plaingym/shared/contracts';
@@ -262,10 +262,17 @@ export class PostgresJobs implements Jobs, JobRecovery {
     idSchema.parse(options.gymId);
     return this.#enqueue(name, payload, options, options.gymId, undefined, transaction?.tx);
   }
-  /** Install jobs have an explicit null gym context and a separate handler registry. */
-  async enqueueSystem(name: string, payload: unknown, options: SystemJobOptions): Promise<{ jobId: string }> {
-    assertNoTransaction('jobs.enqueue');
-    return this.#enqueue(name, payload, options, null);
+  /**
+   * Install jobs have an explicit null gym context and a separate handler registry. With `transaction`, a caller's
+   * `forSystem` transaction, the job commits with that transaction's writes.
+   */
+  async enqueueSystem(name: string, payload: unknown, options: SystemJobOptions, transaction?: Transaction): Promise<{ jobId: string }> {
+    if (transaction) {
+      const [context] = await transaction.execute<{ gymId: string | null; system: string | null }>(sql`
+        select current_setting('app.gym_id', true) as "gymId", current_setting('app.system', true) as system`);
+      if (!isInTransaction() || context?.gymId || context?.system !== 'on') throw new Error('Install job transaction has the wrong database scope');
+    } else assertNoTransaction('jobs.enqueue');
+    return this.#enqueue(name, payload, options, null, undefined, transaction);
   }
   /** Internal install orchestration can recover progress while its tenant reservation is being replaced. */
   async pendingSystemPayloads(name: string): Promise<readonly unknown[]> {
@@ -982,6 +989,20 @@ export async function waitForGymJobs(gymId: string, options: {
     try { await sleep(Math.max(1, Math.min(1000, remaining)), signal); }
     catch { throw new AppError('unavailable', 'Gym jobs are still running; retry deletion'); }
   }
+}
+
+/**
+ * A gym's jobs with this name that haven't succeeded: pending, running, or failed for good. For the `forSystem`
+ * transaction that deletes the gym, whose cascade takes the jobs, so their work can be carried over. A row this release
+ * can't read is left out and logged, since it must not keep the gym from being deleted.
+ */
+export async function unfinishedGymJobs(tx: Transaction, gymId: string, name: string): Promise<{ id: string; payload: unknown }[]> {
+  const rows = await tx.select({ id: jobs.id, payload: jobs.payload }).from(jobs)
+    .where(and(eq(jobs.gymId, gymId), eq(jobs.name, name), ne(jobs.status, 'succeeded'))).orderBy(asc(jobs.id));
+  return rows.flatMap(row => {
+    try { return [{ id: row.id, payload: envelope(row.payload).value }]; }
+    catch (error) { logError('jobs.payload_unreadable', { gymId, jobId: row.id }, error); return []; }
+  });
 }
 
 /** Gym IDs with a claimed job whose lease is still live. Expiry cleanup skips them and retries on its next run. */

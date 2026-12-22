@@ -4,8 +4,10 @@ import { auditActor, forGym, forSystem, gyms, setGymMarkerLatest, writeAudit, re
 import { AppError, type Clock } from '@plaingym/shared';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
 import { deleteDemoIdentities } from '../../infra/auth/demo-cleanup.js';
+import { queueOrphanedLogins, unfinishedLoginCleanups } from '../../infra/auth/erased-login-cleanup.js';
 import { removeGymInvitees } from '../../infra/auth/portal-invitations.js';
-import { earliestLiveGymJobLease, waitForGymJobs } from '../../infra/jobs/postgres.js';
+import { earliestLiveGymJobLease, PostgresJobs, unfinishedGymJobs, waitForGymJobs } from '../../infra/jobs/postgres.js';
+import { removeErasedLoginsJob } from '../members/members.js';
 import { sandboxSettings } from '../../demo/config.js';
 import { logInfo } from '../../core/log.js';
 
@@ -50,8 +52,17 @@ export function createGymDeleteService(options: {
     } else await waitForGymJobs(gymId, { clock: options.clock, scope });
     await options.removeUploads(gymId);
     const keptLogins = await system(async (tx) => {
+      // The gym's erasures may still have logins to remove, and the cascade takes their jobs: the install's own job takes them
+      // over. Read before the invitations go, since those name some of the logins.
+      const unfinished = await unfinishedGymJobs(tx, gymId, removeErasedLoginsJob), known = new Set(unfinished.map(job => job.id));
+      const cleanups = await unfinishedLoginCleanups(tx, gymId, unfinished.map(job => job.payload));
       // Before the gym row, whose cascade would take its invitation rows without removing the identities they provisioned.
       await removeGymInvitees(tx, gymId);
+      // An erasure still under way commits its job before this lock or can't commit it at all, so none is missed.
+      await tx.select({ id: gyms.id }).from(gyms).where(eq(gyms.id, gymId)).for('update');
+      const since = (await unfinishedGymJobs(tx, gymId, removeErasedLoginsJob)).filter(job => !known.has(job.id));
+      cleanups.push(...await unfinishedLoginCleanups(tx, gymId, since.map(job => job.payload)));
+      await queueOrphanedLogins(new PostgresJobs({ clock: options.clock }), tx, cleanups);
       const removed = await tx.delete(gyms).where(and(eq(gyms.id, gymId), eq(gyms.revision, deletingRevision.revision), eq(gyms.status, 'deleting'))).returning({ id: gyms.id });
       if (removed.length !== 1) throw new RevisionConflictError();
       if (!deletingRevision.sandbox) return null;

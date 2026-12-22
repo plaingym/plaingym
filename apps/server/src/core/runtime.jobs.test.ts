@@ -142,6 +142,13 @@ it('registers the install\'s verification sweep, which leaves portal invitations
     expect(left.map(row => row.id).sort()).toEqual([live.id, invitation.id, hold.id].sort());
   } finally { await database.forSystem(tx => tx.delete(authVerification).where(inArray(authVerification.id, ids))); }
 });
+it('registers the password notice of each gym, and the install\'s cleanup of logins a deleted gym left', async () => {
+  // Neither finds the login the payload names, so each ends without doing anything.
+  await expect(app.handlers.get('auth.password_notice')!({ userId: uuidv7(), outcome: 'added' },
+    { gymId: app.sandbox.gymId, timezone: 'UTC', clock, jobId: uuidv7(), attempt: 1 })).resolves.toBeUndefined();
+  await expect(app.systemHandlers.get('auth.erased_logins.remove')!({ userIds: [uuidv7()] },
+    { gymId: null, timezone: 'UTC', clock, jobId: uuidv7(), attempt: 1 })).resolves.toBeUndefined();
+});
 it('schedules one verification sweep an hour for the install, however many runtimes start', async () => {
   const sweeps = () => database.forSystem(tx => tx.select({ gymId: jobs.gymId, runAt: jobs.runAt }).from(jobs)
     .where(eq(jobs.name, 'auth.verifications.sweep')));

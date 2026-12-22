@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { and, eq } from 'drizzle-orm';
 import { auditEvents, authAccount, authSession, authUser, staffProfiles, staffRoles, uuidv7 } from '@plaingym/db';
-import { closeDatabase, initializeDatabase } from '@plaingym/db/client';
+import { closeDatabase, initializeDatabase, scopedDatabase, systemDatabase } from '@plaingym/db/client';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { createPortalInvitationService } from '../../areas/members/household-users.invitations.js';
@@ -12,14 +12,11 @@ import { createOwnerService } from '../../areas/staff/auth.owner.js';
 import { createStaffInvitationService } from '../../areas/staff/profiles.invitations.js';
 import { createAuthCommands } from '../../cli/auth.js';
 import { TestClock } from '../../core/clock.js';
-import { createContextTranslator } from '../../core/language.js';
-import { setLogSink } from '../../core/log.js';
 import { FakeEmail } from '../email/index.js';
-import { createAccountService } from './accounts.js';
+import { createAccountService, removeUnprovenPassword } from './accounts.js';
 import { authConfig } from './config.js';
-import { createPasswordKeptSender, createPasswordRemovedSender } from './delivery.js';
 import { passwordAdapter } from './password.js';
-import { createSignInRecipientReader } from './recipient-locale.js';
+import { createNoticeRunner } from './password-notices.test-helper.js';
 import { createAuthService, type AuthServiceOptions } from './service.js';
 
 const database = useTestDatabase(), factory = createFactories(database);
@@ -28,6 +25,7 @@ const env = { AUTH_SECRET: 'login-link-password-test-secret-of-32-characters', N
 const config = authConfig(env, true);
 const accounts = createAccountService(config, () => database.system.db);
 const password = 'a-first-password-123', start = '2026-12-01T12:00:00Z';
+const runner = createNoticeRunner(database, start);
 let hash: string, address = 1;
 beforeAll(async () => {
   await initializeDatabase(database.appUrl);
@@ -37,14 +35,13 @@ beforeAll(async () => {
 });
 afterAll(async () => { await closeDatabase(); vi.unstubAllEnvs(); });
 
-async function fixture(overrides: Partial<Pick<AuthServiceOptions, 'config' | 'sendPasswordRemoved' | 'sendPasswordKept'>> = {}) {
+async function fixture(overrides: Partial<Pick<AuthServiceOptions, 'config'>> = {}) {
   const gymId = uuidv7(), otherGymId = uuidv7(), clock = new TestClock(start);
   await factory('gyms', gymId, { name: 'Alder Gym' }); await factory('gyms', otherGymId);
-  const origin = `https://${gymId}.example.test`, links: string[] = [], notices = new FakeEmail();
-  const mail = async () => ({ origin, email: notices, gymName: 'Alder Gym', t: createContextTranslator() });
-  const recipients = createSignInRecipientReader(() => database.system.db);
+  const origin = `https://${gymId}.example.test`, links: string[] = [];
+  const notices = runner.gym(gymId, { origin, name: 'Alder Gym', passwordLogin: (overrides.config ?? config).passwordEnabled });
   const service = createAuthService({ config, database: () => database.system.db, sendMagicLink: async ({ url }) => { links.push(url); },
-    sendPasswordRemoved: createPasswordRemovedSender(mail, recipients), sendPasswordKept: createPasswordKeptSender(mail, recipients), ...overrides });
+    passwordNotices: runner.notices, ...overrides });
   const auth = service.bind({ gymId, origin, clientIp: `192.0.2.${address++}` });
   const call = (url: string, body?: unknown, cookie?: string) => auth.handler(new Request(new URL(url, origin), {
     method: body === undefined ? 'GET' : 'POST', ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -88,13 +85,12 @@ async function expectKept(f: Fixture, email: string, told: boolean, secret = pas
   expect((await f.signIn(email, secret)).status).toBe(200);
   expect(await f.removals()).toEqual([]);
   const toThem = () => f.notices.messages.filter(message => message.to === email), audited = () => f.keptNotices(user.id);
-  if (!told) {
-    expect(toThem()).toEqual([]);
-    expect(await audited()).toEqual([]);
-    return;
-  }
-  // The notice follows the answer, which doesn't wait for it, then its audit row.
-  await vi.waitFor(async () => { expect(toThem()).toHaveLength(1); expect(await audited()).toHaveLength(1); });
+  // The link's answer didn't wait for the notice, which its own job sends.
+  expect(toThem()).toEqual([]);
+  await runner.deliver();
+  expect(toThem()).toHaveLength(told ? 1 : 0);
+  expect(await audited()).toHaveLength(told ? 1 : 0);
+  if (!told) return;
   expect(toThem()[0]!.subject).toBe('Your account at Alder Gym has a password');
   expect(toThem()[0]!.text).toContain('already had a password');
   expect(toThem()[0]!.text).toContain('ask Alder Gym to set a new password for you');
@@ -103,6 +99,7 @@ async function expectKept(f: Fixture, email: string, told: boolean, secret = pas
   // A second link finds a verified login: nothing more to say or record, and nothing changes.
   expect((await f.call(await f.link(email))).status).toBe(302);
   expect((await f.signIn(email, secret)).status).toBe(200);
+  await runner.deliver();
   expect(toThem()).toHaveLength(1);
   expect(await audited()).toHaveLength(1);
 }
@@ -122,10 +119,11 @@ async function expectRemoved(f: Fixture, email: string, secret = password) {
   expect((await f.signIn(email, secret)).status).toBe(401);
   expect(await f.login(email)).toMatchObject({ emailVerified: true });
   expect(await f.removals()).toMatchObject([{ actorKind: 'system', actorUserId: null, targetType: 'user', targetId: user.id }]);
-  // The notice follows the answer, which doesn't wait for it.
-  await vi.waitFor(() => expect(f.notices.messages).toMatchObject([{ to: email, subject: 'Your password for Alder Gym was removed' }]));
+  await runner.deliver();
+  expect(f.notices.messages).toMatchObject([{ to: email, subject: 'Your password for Alder Gym was removed' }]);
   // A second link finds a verified login: nothing more to remove, record or say.
   expect((await f.call(await f.link(email))).status).toBe(302);
+  await runner.deliver();
   expect(await f.removals()).toHaveLength(1);
   expect(f.notices.messages).toHaveLength(1);
   // Today's notice only: a removed password isn't also reported as kept.
@@ -232,7 +230,7 @@ describe('a login the gym stood behind keeps its password at its first login lin
     expect(await f.login(email)).toMatchObject({ emailVerified: true });
     expect((await f.sessions(user.id)).map(row => row.gymId).sort()).toEqual([f.gymId, f.otherGymId].sort());
     expect(await f.removals()).toEqual([]);
-    expect(f.notices.messages).toEqual([]);
+    expect(await runner.queued(f.gymId)).toEqual([]);
   });
 });
 
@@ -251,7 +249,8 @@ describe('a password someone else may have set is removed at the first login lin
     const f = await fixture({ config: authConfig({ ...env, AUTH_PASSWORD_LOGIN: 'auto' }, true) }), email = newAddress();
     await joinClaim(f, email);
     expect((await f.call(await f.link(email))).status).toBe(302);
-    await vi.waitFor(() => expect(f.notices.messages).toHaveLength(1));
+    await runner.deliver();
+    expect(f.notices.messages).toHaveLength(1);
     expect(f.notices.messages[0]!.text).toMatch(/You can keep signing in with links sent to this address\.$/);
     expect(f.notices.messages[0]!.html).not.toContain('If you want a password');
     expect(await f.providers((await f.login(email)).id)).toEqual([]);
@@ -289,32 +288,24 @@ describe('a password someone else may have set is removed at the first login lin
     await factory('staffRoles', f.gymId, { userId: (await f.login(email)).id, role: 'coach', createdAt: new Date('2026-12-05T12:00:00Z') });
     await factory('staffProfiles', f.gymId, { userId: (await f.login(email)).id, language: 'pt-BR' });
     expect((await f.call(await f.link(email))).status).toBe(302);
-    await vi.waitFor(() => expect(f.notices.messages).toMatchObject([{ to: email, subject: 'Sua senha em Alder Gym foi removida' }]));
+    await runner.deliver();
+    expect(f.notices.messages).toMatchObject([{ to: email, subject: 'Sua senha em Alder Gym foi removida' }]);
     expect(f.notices.messages[0]!.text).toContain('Se quiser uma senha, peça para Alder Gym definir uma nova.');
   });
 
-  it.each(['opening the link', 'switching to it'])('%s signs in without waiting for the notice', async way => {
-    const told: string[] = [];
-    const f = await fixture({ sendPasswordRemoved: ({ email }) => { told.push(email); return new Promise(() => undefined); } });
-    const email = newAddress(), owner = newAddress();
+  it.each(['opening the link', 'switching to it'])('%s queues the notice with the removal, and the job holds no address', async way => {
+    const f = await fixture(), email = newAddress(), owner = newAddress();
     await joinClaim(f, email); await setupOwner(f, owner);
     const url = await f.link(email);
     const answer = way === 'opening the link' ? await f.call(url) : await f.switchTo(url, cookies(await f.signIn(owner)));
     expect(answer.headers.get('location')).toBe(f.origin + '/admin');
-    expect(await f.sessionOf(answer)).toEqual({ userId: (await f.login(email)).id });
-    expect(told).toEqual([email]);
-  });
-
-  it('signs in and logs without the address when the notice can\'t be sent', async () => {
-    const f = await fixture({ sendPasswordRemoved: async ({ email }) => { throw new Error('refused ' + email); } }), email = newAddress();
-    await joinClaim(f, email);
-    const url = await f.link(email), logs: string[] = [], previous = setLogSink(line => logs.push(line));
-    try {
-      expect((await f.call(url)).status).toBe(302);
-      await vi.waitFor(() => expect(logs.filter(line => line.includes('auth.password_removed_notice_failed'))).toHaveLength(1));
-    } finally { setLogSink(previous); }
-    expect(await f.removals()).toHaveLength(1);
-    expect(logs.join('\n')).not.toContain(email);
+    const { id } = await f.login(email);
+    expect(await f.sessionOf(answer)).toEqual({ userId: id });
+    const queued = await runner.queued(f.gymId);
+    expect(queued).toMatchObject([{ status: 'pending', payload: { value: { userId: id, outcome: 'removed' } } }]);
+    expect(JSON.stringify(queued)).not.toContain(email);
+    await runner.deliver();
+    expect(f.notices.messages).toMatchObject([{ to: email }]);
   });
 
   it('is audited and told once when two links are opened together', async () => {
@@ -331,7 +322,8 @@ describe('a password someone else may have set is removed at the first login lin
     expect(await f.sessions(user.id)).toHaveLength(2);
     for (const answer of answers) expect(await f.sessionOf(answer)).toEqual({ userId: user.id });
     expect(await f.removals()).toHaveLength(1);
-    await vi.waitFor(() => expect(f.notices.messages).toHaveLength(1));
+    await runner.deliver();
+    expect(f.notices.messages).toHaveLength(1);
   });
 
   it('refuses a sign-in that had checked the password before two links removed it', async () => {
@@ -353,8 +345,74 @@ describe('a password someone else may have set is removed at the first login lin
       expect(refused.headers.getSetCookie()).toEqual([]);
       expect(await f.sessions(user.id)).toHaveLength(2);
       for (const answer of answers) expect(await f.sessionOf(answer)).toEqual({ userId: user.id });
-      await vi.waitFor(() => expect(f.notices.messages).toHaveLength(1));
+      await runner.deliver();
+      expect(f.notices.messages).toHaveLength(1);
     } finally { resume(); spy.mockRestore(); }
+  });
+});
+
+describe('a password sign-in under way while the password changes', () => {
+  /** Holds the next password check at its answer, so a change commits between it and the sign-in's session. */
+  async function heldSignIn(change: (f: Fixture, userId: string) => Promise<unknown>) {
+    const check = passwordAdapter.verify;
+    let passed = () => undefined as void, resume = () => undefined as void, held = false;
+    const checked = new Promise<void>(resolve => { passed = resolve; }), gate = new Promise<void>(resolve => { resume = resolve; });
+    const spy = vi.spyOn(passwordAdapter, 'verify').mockImplementation(async input => {
+      const right = await check(input);
+      if (!held) { held = true; passed(); await gate; }
+      return right;
+    });
+    try {
+      const f = await fixture(), email = newAddress(), made = await accounts.createPasswordUser(f.gymId, email, 'Casey Coach', password, f.clock);
+      await factory('staffRoles', f.gymId, { userId: made.userId, role: 'coach' });
+      const underWay = f.signIn(email);
+      await checked;
+      await change(f, made.userId);
+      resume();
+      return { f, email, userId: made.userId, answer: await underWay };
+    } finally { resume(); spy.mockRestore(); }
+  }
+  const changes = {
+    'a staff reset': async (f: Fixture, userId: string) => accounts.resetPassword({ gymId: f.gymId, userId, actorUserId: await actorOf(f),
+      newPassword: 'another-password-456', clock: f.clock, authorize: async () => undefined }),
+    'the login\'s own change': (f: Fixture, userId: string) => accounts.changeOwnPassword({ gymId: f.gymId, userId, currentPassword: password,
+      newPassword: 'another-password-456', keepSessionId: null, clock: f.clock }),
+  };
+  it.each(Object.keys(changes) as (keyof typeof changes)[])('is refused after %s, as with a wrong password', async change => {
+    const { f, email, userId, answer } = await heldSignIn(changes[change]);
+    expect(answer.status).toBe(401);
+    expect(await answer.json()).toMatchObject({ code: 'INVALID_EMAIL_OR_PASSWORD' });
+    expect(answer.headers.getSetCookie()).toEqual([]);
+    expect(await f.sessions(userId)).toEqual([]);
+    expect((await f.signIn(email)).status).toBe(401);
+    expect((await f.signIn(email, 'another-password-456')).status).toBe(200);
+  });
+  it('is refused when a removal that doesn\'t lock the login, as a role grant\'s, commits only after the session exists', async () => {
+    let removal: Promise<unknown> = Promise.resolve();
+    const { f, userId, answer } = await heldSignIn(async (f, userId) => {
+      // On the app's own authentication pool: the fixture's has one connection, which the sign-in needs.
+      const sessions = () => systemDatabase().select({ id: authSession.id }).from(authSession).where(eq(authSession.userId, userId));
+      await new Promise<void>((removed, failed) => {
+        removal = scopedDatabase(systemDatabase()).forGym(f.gymId, async tx => {
+          await removeUnprovenPassword(tx, { gymId: f.gymId, userId, actorUserId: null, clock: f.clock });
+          removed();
+          await vi.waitFor(async () => { expect(await sessions()).toHaveLength(1); }, { timeout: 5_000 });
+          // Long enough for a sign-in that doesn't wait for this removal to answer.
+          await new Promise(resolve => setTimeout(resolve, 300));
+        });
+        removal.catch(failed);
+      });
+    });
+    await removal;
+    expect(answer.status).toBe(401);
+    expect(await answer.json()).toMatchObject({ code: 'INVALID_EMAIL_OR_PASSWORD' });
+    expect(answer.headers.getSetCookie()).toEqual([]);
+    expect(await f.sessions(userId)).toEqual([]);
+  });
+  it('goes on when nothing changed the password meanwhile', async () => {
+    const { f, userId, answer } = await heldSignIn(async () => undefined);
+    expect(answer.status).toBe(200);
+    expect(await f.sessionOf(answer)).toEqual({ userId });
   });
 });
 
@@ -367,40 +425,13 @@ describe('the address of a kept password is told once', () => {
     await staff.acceptInvitation(f.gymId, { token: tokenOf(invited.data.invitationUrl), name: 'Casey Coach', password }, f.clock);
   }
 
-  it('signs in, logs without the address and records nothing when the notice can\'t be sent', async () => {
-    const f = await fixture({ sendPasswordKept: async ({ email }) => { throw new Error('refused ' + email); } }), email = newAddress();
-    await invitedCoach(f, email);
-    const url = await f.link(email), logs: string[] = [], previous = setLogSink(line => logs.push(line));
-    try {
-      const opened = await f.call(url);
-      expect(opened.status).toBe(302);
-      expect(await f.sessionOf(opened)).toEqual({ userId: (await f.login(email)).id });
-      await vi.waitFor(() => expect(logs.filter(line => line.includes('auth.password_kept_notice_failed'))).toHaveLength(1));
-    } finally { setLogSink(previous); }
-    const user = await f.login(email);
-    expect(user.emailVerified).toBe(true);
-    expect(await f.providers(user.id)).toEqual(['credential']);
-    expect((await f.signIn(email)).status).toBe(200);
-    expect(await f.keptNotices(user.id)).toEqual([]);
-    expect(logs.join('\n')).not.toContain(email);
-  });
-
-  it('signs in without waiting for the notice', async () => {
-    const told: string[] = [];
-    const f = await fixture({ sendPasswordKept: ({ email }) => { told.push(email); return new Promise(() => undefined); } }), email = newAddress();
-    await invitedCoach(f, email);
-    const opened = await f.call(await f.link(email));
-    expect(opened.headers.get('location')).toBe(f.origin + '/admin');
-    expect(await f.sessionOf(opened)).toEqual({ userId: (await f.login(email)).id });
-    expect(told).toEqual([email]);
-  });
-
   it('offers no new password where the gym has no password sign-in', async () => {
     // `auto` turns password sign-in off once email is set up.
     const f = await fixture({ config: authConfig({ ...env, AUTH_PASSWORD_LOGIN: 'auto' }, true) }), email = newAddress();
     await invitedCoach(f, email);
     expect((await f.call(await f.link(email))).status).toBe(302);
-    await vi.waitFor(() => expect(f.notices.messages).toHaveLength(1));
+    await runner.deliver();
+    expect(f.notices.messages).toHaveLength(1);
     expect(f.notices.messages[0]!.text).toContain('Password sign-in is turned off at Alder Gym');
     expect(f.notices.messages[0]!.text).not.toContain('set a new password');
     // The password can't sign in here, so the notice doesn't say it works, and says what helps instead.
@@ -416,7 +447,9 @@ describe('the address of a kept password is told once', () => {
     const links = [await f.link(email), await f.link(email)];
     const answers = await Promise.all(links.map(url => f.call(url)));
     expect(answers.map(answer => answer.status)).toEqual([302, 302]);
-    await vi.waitFor(async () => { expect(f.notices.messages).toHaveLength(1); expect(await f.keptNotices((await f.login(email)).id)).toHaveLength(1); });
+    await runner.deliver();
+    expect(f.notices.messages).toHaveLength(1);
+    expect(await f.keptNotices(user.id)).toHaveLength(1);
     expect(f.notices.messages[0]!.subject).toBe('Sua conta em Alder Gym tem uma senha');
     expect((await f.signIn(email)).status).toBe(200);
   });
@@ -431,7 +464,7 @@ describe('nothing changes before a link really signs in', () => {
       expect(await f.login(email)).toMatchObject({ emailVerified: false });
       expect(await f.providers(user.id)).toEqual(['credential']);
       expect(await f.removals()).toEqual([]);
-      expect(f.notices.messages).toEqual([]);
+      expect(await runner.queued(f.gymId)).toEqual([]);
     };
     const unknown = new URL(url), foreign = new URL(url);
     unknown.searchParams.set('token', `${f.gymId}.unknown`);
@@ -447,7 +480,8 @@ describe('nothing changes before a link really signs in', () => {
     expect((await f.switchTo(url.href, cookie)).headers.get('location')).toBe(f.origin + '/admin');
     expect(await f.providers(user.id)).toEqual([]);
     expect(await f.removals()).toHaveLength(1);
-    await vi.waitFor(() => expect(f.notices.messages).toHaveLength(1));
+    await runner.deliver();
+    expect(f.notices.messages).toHaveLength(1);
     const [kept] = await database.system.db.select().from(authAccount).where(and(eq(authAccount.userId, (await f.login(owner)).id), eq(authAccount.providerId, 'credential')));
     expect(kept).toBeDefined();
   });

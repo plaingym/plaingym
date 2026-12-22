@@ -5,13 +5,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, expect, it, vi } from 'vitest';
 import '@hono/zod-openapi';
-import { and, eq } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 // eslint-disable-next-line database/system-tables -- Composition test sets the gym's encrypted SMTP and verifies a login in real PostgreSQL.
 import { auditEvents, authUser, gyms, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { createPortalInvitationService } from '../areas/members/household-users.invitations.js';
 import { createStaffInvitationService } from '../areas/staff/profiles.invitations.js';
+import { createAccountService } from '../infra/auth/accounts.js';
 import { authConfig } from '../infra/auth/config.js';
 import { FakeEmail, SmtpEmail } from '../infra/email/index.js';
 import { PostgresJobs } from '../infra/jobs/postgres.js';
@@ -29,11 +30,11 @@ afterAll(async () => {
 });
 
 it('mails the notice through the gym\'s own SMTP when an accepted invitation adds a password to a verified login', async () => {
-  vi.spyOn(PostgresJobs.prototype, 'start').mockReturnValue({ async stop() {} });
+  const started = vi.spyOn(PostgresJobs.prototype, 'start').mockReturnValue({ async stop() {} });
   const sent: { to: string; subject: string; text: string }[] = [];
   vi.spyOn(SmtpEmail.prototype, 'sendEmail').mockImplementation(async message => {
     sent.push({ to: message.to, subject: message.subject, text: message.text });
-    return { messageId: 'test' } as never;
+    return { status: 'sent', messageId: 'test' };
   });
   directory = await mkdtemp(join(tmpdir(), 'plaingym-password-added-'));
   const env = { DATABASE_URL: db.appUrl, APP_ENCRYPTION_KEY: 'ab'.repeat(32),
@@ -67,10 +68,22 @@ it('mails the notice through the gym\'s own SMTP when an accepted invitation add
   const portalAccepted = await runtime.app.request(env.PUBLIC_ORIGIN + '/api/portal/invitations/accept', { method: 'POST', headers,
     body: JSON.stringify({ token: tokenOf(portalInvite.data.invitationUrl), password }) });
   expect(portalAccepted.status).toBe(200);
+  // A first password that staff set in the runtime's own reset is told too.
+  const ownerAddress = uuidv7() + '@example.test', coachAddress = uuidv7() + '@example.test';
+  const owner = await createAccountService(config, () => db.system.db).createPasswordUser(gymId, ownerAddress, 'Olive Owner', password, clock);
+  await factory('staffRoles', gymId, { userId: owner.userId, role: 'owner' });
+  const coach = await factory('authUser', gymId, { email: coachAddress, emailVerified: true });
+  await factory('staffRoles', gymId, { userId: coach.id, role: 'coach' });
+  const session = await runtime.app.request(env.PUBLIC_ORIGIN + '/api/auth/sign-in/email', { method: 'POST', headers, body: JSON.stringify({ email: ownerAddress, password }) });
+  expect(session.status).toBe(200);
+  const cookie = session.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
+  const reset = await runtime.app.request(`${env.PUBLIC_ORIGIN}/api/staff/users/${coach.id}/reset-password`, { method: 'POST', headers: { ...headers, cookie },
+    body: JSON.stringify({ newPassword: password }) });
+  expect(reset.status).toBe(200);
+  const queue = started.mock.contexts[0] as PostgresJobs;
+  while (await queue.runNext()) { /* drain */ }
   const subject = 'A password was set for your account at Alder Gym';
-  await vi.waitFor(() => expect(sent.filter(message => message.subject === subject).map(message => message.to).sort())
-    .toEqual([portalAddress, staffAddress].sort()));
-  await vi.waitFor(async () => expect(await db.forGym(gymId, tx => tx.select().from(auditEvents)
-    .where(and(eq(auditEvents.action, 'auth.password_added_notice_sent'))))).toHaveLength(2));
+  expect(sent.filter(message => message.subject === subject).map(message => message.to).sort()).toEqual([portalAddress, staffAddress, coachAddress].sort());
+  expect(await db.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'auth.password_added_notice_sent')))).toHaveLength(3);
   expect(sent.some(message => message.text.includes(password))).toBe(false);
 });

@@ -41,6 +41,7 @@ const boundaries = {
   'infra/email/smtp.ts': 'administrative SMTP test, delivery transport guarded by its member callers',
   'infra/auth/delivery.ts': 'security: requested login links are exempt',
   'infra/auth/email-change.ts': 'security: a login asked for its own sign-in email change link and notice; exempt',
+  'infra/auth/password-notices.ts': 'security: a login is told once what happened to its password, in the gym\'s mail and under the job\'s own delivery key; exempt',
   'areas/staff/profiles.invitations.ts': 'staff invitations are exempt',
   'areas/members/household-users.invitations.ts': 'staff-initiated portal invitations use the gym SMTP mailer outside the transaction',
   'areas/privates/booking.notices.ts': 'booker confirmations and late-refund notices go through MemberEmail, which reloads memberEmailsEnabled and the member opt-out before gym SMTP; the instructor notice is a staff notice to their login and exempt',

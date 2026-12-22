@@ -572,7 +572,8 @@ pool: it revokes the member's pending portal invitations, or with the last membe
 hold the household had at the erasure, then removes each unlinked or invited login that no gym uses any more
 (`docs/security-model.md`, Erasure). The job queues itself again (`remove-logins-after:<job ID>`) when the cleanup
 answers with logins to look at next: at once to name the invited ones, or later for a login an invitation still keeps
-or one it just blanked. Until it runs an invitation for a deleted
+or one it just blanked. If the gym is deleted first, the deletion hands what is left to the install's
+`auth.erased_logins.remove` job (`infra/auth/README.md`). Until it runs an invitation for a deleted
 or erased member, or for a deleted household, is refused when accepted. A payer
 target also requires at least one member without `anonymizedAt`, checked with an
 indexed existence query while holding the household lock. A payer invitation for

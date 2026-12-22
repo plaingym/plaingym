@@ -9,7 +9,7 @@ import { assertStoredTimezone } from './timezone.js';
 import { JobDeferred } from './deferred.js';
 
 export { JobDeferred } from './deferred.js';
-export { assertJobTransaction, withJobTransaction, type JobTransaction } from './transaction.js';
+export { assertJobTransaction, withJobSavepoint, withJobTransaction, type JobTransaction } from './transaction.js';
 export { resetFailedJobs } from './recovery.js';
 export interface JobOptions {
   readonly gymId: string;

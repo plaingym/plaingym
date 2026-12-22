@@ -28,11 +28,11 @@ afterAll(async () => {
 });
 
 it('mails the notice through the gym\'s own SMTP when a first login link removes an unproven password', async () => {
-  vi.spyOn(PostgresJobs.prototype, 'start').mockReturnValue({ async stop() {} });
+  const started = vi.spyOn(PostgresJobs.prototype, 'start').mockReturnValue({ async stop() {} });
   const sent: { to: string; subject: string; text: string }[] = [];
   vi.spyOn(SmtpEmail.prototype, 'sendEmail').mockImplementation(async message => {
     sent.push({ to: message.to, subject: message.subject, text: message.text });
-    return { messageId: 'test' } as never;
+    return { status: 'sent', messageId: 'test' };
   });
   directory = await mkdtemp(join(tmpdir(), 'plaingym-password-removed-'));
   const env = { DATABASE_URL: db.appUrl, APP_ENCRYPTION_KEY: 'ab'.repeat(32),
@@ -54,6 +54,8 @@ it('mails the notice through the gym\'s own SMTP when a first login link removes
   expect(link).toBeDefined();
   const opened = await runtime.app.request(link!, { headers: { host: 'gym.example.test' } });
   expect(opened.status).toBe(302);
-  await vi.waitFor(() => expect(sent.filter(message => message.subject === 'Your password for Alder Gym was removed')).toMatchObject([{ to: 'member@example.test' }]));
+  const queue = started.mock.contexts[0] as PostgresJobs;
+  while (await queue.runNext()) { /* drain */ }
+  expect(sent.filter(message => message.subject === 'Your password for Alder Gym was removed')).toMatchObject([{ to: 'member@example.test' }]);
   expect(await db.forGym(gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, 'auth.password_removed')))).toHaveLength(1);
 });

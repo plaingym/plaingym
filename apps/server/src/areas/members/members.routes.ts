@@ -19,7 +19,7 @@ import { promoteWaitlist, type PromotionNoticeOptions } from '../bookings/bookin
 import { PaymentMethodCustomerDeleted, PaymentObjectUntagged, type DetachOptions } from '../../infra/payments/index.js';
 import { releaseFiles } from '../../infra/storage/release.js';
 import { clearBillingEmailJob, clearErasedBillingEmail, type ClearBillingEmail, queueEarlierRedactions, redactCustomerJob, redactEarlierJob, releaseErasedFiles, releaseErasedFilesJob } from './erasure-redaction.js';
-import { createErasedLoginCleanup, type ErasedLoginCleanup } from '../../infra/auth/erased-login-cleanup.js';
+import { createErasedLoginCleanup, removeLoginsPayload, type ErasedLoginCleanup } from '../../infra/auth/erased-login-cleanup.js';
 import { recordErasureDetach } from '../billing/payments.mutations.js';
 import type { PrivateCancellation } from '../privates/cancel.js';
 import { cancelForErasedMember } from '../privates/erasure.js';
@@ -76,7 +76,6 @@ export { redactCustomerJob, releaseErasedFilesJob };
 const redactPayload = z.object({ customerId: z.string().regex(/^cus_[A-Za-z0-9_]+$/), erasure: c.idSchema.optional(), marker: c.idSchema.optional() });
 /** `erasedAt` is absent on a job queued before payloads carried it: that job only has its attempts. */
 const releaseCheckoutPayload = z.object({ invoiceId: c.idSchema, sessionId: z.string().min(1), erasedAt: c.instantSchema.optional() });
-const removeLoginsPayload = z.object({ householdId: c.idSchema, memberId: c.idSchema, household: z.boolean(), erasedAt: c.instantSchema, userIds: z.array(c.idSchema) });
 /** A Checkout session is payable for a day at most, so a failed release waits this long after the erasure before it uses attempts. */
 const releaseCheckoutWindowMs = 24 * 60 * 60_000;
 /** StripePayments' refusal for a customer or method with no gym tag (a deleted customer is not untagged): a people CSV linked it untagged, and the detach job adopts it. */

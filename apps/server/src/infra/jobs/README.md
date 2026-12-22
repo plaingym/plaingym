@@ -15,10 +15,16 @@ caller's transaction. Use `withJobTransaction(forGym, gymId, async transaction =
 transaction as enqueue's fourth argument. Both the insert and idempotency lookup
 use that handle, without opening another scope. The handle must be active and
 belong to the job's gym; PostgreSQL also checks the database gym context. Ordinary
-enqueue inside a transaction remains rejected, and install-level enqueue has no
-transaction argument. The helper notifies the in-memory fake after the caller's
+enqueue inside a transaction remains rejected. The helper notifies the in-memory fake after the caller's
 scope commits, so fake jobs and their keys are discarded on rollback and cannot
 run before commit. Existing callers outside transactions are unchanged.
+
+`withJobSavepoint(transaction, nested => queue.enqueue(..., nested))` queues in a
+savepoint of that transaction, for a job the caller's writes must not depend on: if
+queueing fails, only the savepoint is undone, and the caller may catch the error and
+commit. It also lets a gym transaction on the authentication pool queue a job: those
+connections carry system context, which `enqueue` refuses, and the savepoint sets it
+aside and restores it.
 
 Register handlers, then call `startJobsWorker(queue, options)`. Await
 `worker.stop()` before closing the database: it stops new claims and waits for
@@ -178,6 +184,11 @@ Install-level work uses `enqueueSystem` and `handleSystem`, with `gymId: null` i
 the handler context. These separate methods keep the gym-required `Jobs` contract
 intact. Install jobs share their own concurrency bucket and never appear in gym
 statistics. Database statuses are `pending`, `running`, `succeeded`, and `failed`.
+`enqueueSystem(name, payload, options, tx?)` can insert on a caller's `forSystem`
+transaction, so the job commits with that transaction's writes; it refuses a gym's
+transaction. A gym's deletion uses it to carry work over that the gym's own jobs
+haven't finished, which `unfinishedGymJobs(tx, gymId, name)` reads before the cascade
+takes them.
 `pendingSystemPayloads(name)` reads only pending/running install payloads for an
 exact job name. Internal orchestration uses it to retain polling progress while
 a failed demo seed's tenant reservation is being replaced; gym jobs are excluded.
@@ -286,7 +297,8 @@ notices that must reach members before a class: the staff booking cancellation
 notice (`bookings.cancel_notice`), the class cancellation and restore notices
 (`announcements.cancellation`, `announcements.restore_notice`), the private lesson
 cancellation notices (`privates.booking.cancel_notice`) and the class cover emails to
-staff (`schedule.cover.notice`). A notice held by a
+staff (`schedule.cover.notice`). It also holds the one-time security notice about a
+login's password (`auth.password_notice`). A notice held by a
 slow mail server then holds only its own lane: the gym's waitlist promotions and
 other default-lane jobs, and its batch work, are claimed alongside it, and the
 gym's long batch job never holds its notices' lane. A gym runs one notice at a

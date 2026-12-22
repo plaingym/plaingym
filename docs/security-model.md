@@ -613,8 +613,7 @@ the person's own.
   accepted an invitation with it, been reset or become staff. Its sessions end in
   every gym in the same transaction, a password sign-in under way at that moment is
   refused, and the gym's audit log records `auth.password_removed` by the system.
-  The link still signs in, without waiting for the notice the address then gets
-  (a failed one is only logged). A password that stays because the gym added it
+  The link still signs in, and the address gets a notice. A password that stays because the gym added it
   later (an accepted invitation, printed or emailed, or a reset) may still have been set
   for an address that isn't the invitee's: a printed invitation proves who held the
   paper, not whose address it names. So the address is told once, at that first link,
@@ -622,21 +621,34 @@ the person's own.
   reader didn't set it (ask the gym for a new one, where the gym has password
   sign-in, which replaces it and signs out every device that used it; elsewhere,
   contact the gym, whose staff can remove the login's access); the gym's audit log records `auth.password_kept_notice_sent`, which nothing reads back. Nothing
-  about the password, account or sessions changes, a failed notice never stops the
-  sign-in, and the owner role's logins are never told. The rule reads when the login,
+  about the password, account or sessions changes, and the owner role's logins are
+  never told. The rule reads when the login,
   its password and its owner role were made, so logins from before an upgrade are
-  judged alike. The other order is told too: when an acceptance (staff or
-  household, printed or emailed) commits a login's first password and the login's
-  address was already verified by an earlier link, the acceptance sends the
-  address one email that a password was set for its account, never what it is, with
-  the same advice (ask the gym for a new one, which replaces it and signs out every
-  device that used it). The acceptance never waits for it or fails for it, the gym's
-  audit log records `auth.password_added_notice_sent`, which nothing reads back, and
-  an unverified login is left to its first link's notice, so an address never gets
-  both. Neither notice is tried again: one that can't be sent, as while the gym has
-  no email set up, is only logged. A first password that staff set by a reset on an
-  already verified login sends none. Nothing about the password, account or sessions
-  changes, and the owner role's logins are never told.
+  judged alike.
+* **A first password on an address that was already proved is told to it.** When an
+  accepted invitation (staff or household, printed or emailed) or a staff reset gives
+  a login its first password and an earlier link had verified its address, the address
+  gets one email that a password was set for its account, by whom (someone accepting
+  an invitation, or the gym's staff) and what to do if that wasn't expected: ask the
+  gym for a new one, which replaces it and signs out every device that used it. The
+  gym's audit log records `auth.password_added_notice_sent`, which nothing reads back.
+  An unverified login is left to its first link's notice, so an address never gets
+  both, and the owner role's logins and a reset made on the server are never told.
+* **These password notices are sent at most once, and hold nothing up.** Each is queued
+  in the transaction that makes the change, with the login's ID and no address, and
+  sent by a job, so a restart doesn't lose it and a failing mail server is tried again
+  for about half an hour. It goes to the address the login has when it is sent, so
+  after a sign-in email change in between, the new address gets it; the old one gets
+  only the change's own notices, each tried once. A sign-in, acceptance or reset never
+  waits for a notice and never fails because one can't be queued or sent. One whose sending has an unknown outcome
+  isn't repeated. **A gym without email can't tell anyone:** the notice ends unsent, is
+  only logged, and isn't sent once email is set up. That is also where
+  `AUTH_PASSWORD_LOGIN=auto` takes passwords.
+* **A password sign-in counts only while its password stands.** The password is checked
+  before the session exists, so a reset, a removal or the login's own change can commit
+  in between. The stored password is read again once the session exists: if it isn't
+  the one that was checked, the session ends and the sign-in is refused as one with a
+  wrong password.
 * **The page a session ended on** is offered after the next sign-in in that tab, or
   by the email link requested there, for up to 15 minutes once Google or an email
   link is used, and only to the same login; anyone else lands on their own start
@@ -1288,9 +1300,10 @@ or signed copies.
   row. Where history still references the row (an audit event, say), the row stays
   with its ID only, its email and name overwritten by the placeholders
   `<id>@erased-login.invalid` and `Erased login`. Either way the address is free to
-  sign up again, as a new login. A sign-in under way at that moment can still add a
-  session or a Google account to a row that stays. They open nothing, since the row has no
-  role or household, and the job runs once more 15 minutes later to remove them. An email
+  sign up again, as a new login. A password, Google or login-link sign-in under way
+  at that moment is refused, and leaves no session or Google account on a row that stays.
+  The job runs once more 15 minutes later, for one whose process stopped before it could
+  refuse. Such a leftover opens nothing, since the row has no role or household. An email
   change under way is refused with a conflict.
 
   **A login still in use is kept, with its email, name, accounts and sessions.** It is in
@@ -1308,8 +1321,9 @@ or signed copies.
   scope, and holds no lock meanwhile. A new link, role, invitation or claim hold leaves a
   mark the removal looks for under a lock on the login, so one made at the same moment
   either keeps the login or is refused with a conflict. A late or repeated run changes
-  nothing more. The checks belong to the gym that erased the member: deleting that gym ends
-  them, so a login that only another gym's invitation kept can then stay.
+  nothing more. The job belongs to the gym that erased the member. Deleting that gym hands
+  its unfinished checks to a job of the install (`auth.erased_logins.remove`, login IDs
+  only) in the same transaction, which applies the same rule to the gyms that remain.
   Logins left by erasures made before the job existed aren't swept.
 
   Erasing a household's last member also

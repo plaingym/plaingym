@@ -3,10 +3,13 @@ import { and, desc, eq, ilike, inArray, like, lte, or } from 'drizzle-orm';
 import { authAccount, authSession, authUser, authVerification, databaseCode, householdUsers, staffProfiles, staffRoles, type Transaction } from '@plaingym/db';
 import { scopedDatabase, systemDatabase } from '@plaingym/db/client';
 import type { Clock } from '@plaingym/shared';
-import { idSchema } from '@plaingym/shared/contracts';
+import { idSchema, instantSchema } from '@plaingym/shared/contracts';
 import { assertNoTransaction } from '@plaingym/shared/transaction';
+import { z } from 'zod';
+import { logWarn } from '../../core/log.js';
 import { visitOtherGyms, type GymScopes } from '../../core/tenancy-scan.js';
 import { escapeLike } from '../../lib/escape-like.js';
+import type { PostgresJobs } from '../jobs/postgres.js';
 import { erasedLogin, isErasedAddress, loginCheckIdentifier } from './erased-login.js';
 import { erasedInvitees, revokeErasedInvitations } from './portal-invitations.js';
 
@@ -65,7 +68,7 @@ type First = { readonly kind: 'settled' } | { readonly kind: 'until'; readonly a
  * share on it, so each either committed before or waits and then finds the login gone. A login that something references
  * gets a check row, and the lock ends with this transaction, so sign-ins don't wait for the scan of the other gyms.
  */
-async function removeUnreferenced(tx: Transaction, userId: string, clock: Clock): Promise<First> {
+async function removeUnreferenced(tx: Transaction, userId: string, clock: Clock, inGym: boolean): Promise<First> {
   const now = clock.now(), settled = { kind: 'settled' } as const;
   // An expired invitation or hold keeps nothing. Verification rows first, then the login, as everywhere.
   await tx.delete(authVerification).where(and(eq(authVerification.userId, userId), lte(authVerification.expiresAt, now)));
@@ -76,7 +79,7 @@ async function removeUnreferenced(tx: Transaction, userId: string, clock: Clock)
     const last = new Date(user.updatedAt.getTime() + lateSignInMs);
     return last > now ? { kind: 'until', at: last } : settled;
   }
-  if ((await usedHere(tx, [user.id])).length) return settled;
+  if (inGym && (await usedHere(tx, [user.id])).length) return settled;
   const [pending] = await tx.select({ expiresAt: authVerification.expiresAt }).from(authVerification).where(eq(authVerification.userId, user.id))
     .orderBy(desc(authVerification.expiresAt)).limit(1);
   if (pending) return { kind: 'until', at: new Date(pending.expiresAt.getTime() + expiryMarginMs) };
@@ -117,7 +120,8 @@ async function eraseUnused(tx: Transaction, userId: string, checkId: string, use
  * - at once, when there are invitations to revoke whose logins the input doesn't name. Nothing is revoked before the
  *   queued run names them, since a run that failed after revoking would no longer find them;
  * - once the invitation or claim hold that alone keeps a login has expired;
- * - a little after a login was blanked, for a session or account that a sign-in under way still added to its row.
+ * - a little after a login was blanked, for a session or account that a sign-in under way still added to its row. Such a
+ *   sign-in is refused and removes its own (`service.ts`); this run covers one whose process stopped in between.
  *
  * Running again, or late, does nothing more: a login linked or invited since is kept, and an invitation issued to the
  * household since stays. Nothing is audited beyond the erasure itself, since a missing row would tell the gym that the
@@ -132,29 +136,75 @@ export function createErasedLoginCleanup(database = systemDatabase, scopes?: Gym
     const all = [...new Set([...named, ...await inGym(tx => erasedInvitees(tx, erased))])];
     if (all.length > new Set(named).size) return { userIds: all };
     await inGym(tx => revokeErasedInvitations(tx, erased));
-
-    const later = new Map<string, Date>();
-    let open = all;
-    for (let round = 0; open.length; round++) {
-      if (round === rounds) throw new Error('Logins kept changing during their cleanup');
-      const checks = new Map<string, string>(), used = new Set<string>();
-      for (const userId of open) {
-        const first = await inGym(tx => removeUnreferenced(tx, userId, clock));
-        if (first.kind === 'until') later.set(userId, first.at);
-        else if (first.kind === 'check') checks.set(userId, first.id);
-      }
-      if (checks.size) await visitOtherGyms(gymId, async tx => {
-        for (const userId of await usedHere(tx, [...checks.keys()].filter(id => !used.has(id)))) used.add(userId);
-        return used.size === checks.size;
-      }, scopes);
-      open = [];
-      for (const [userId, checkId] of checks) {
-        const at = await inGym(tx => eraseUnused(tx, userId, checkId, used.has(userId), clock));
-        if (at) later.set(userId, at);
-        else if (at === undefined) open.push(userId);
-      }
-    }
-    if (!later.size) return null;
-    return { userIds: [...later.keys()], runAt: new Date(Math.min(...[...later.values()].map(at => at.getTime()))) };
+    return removeUnusedLogins(gymId, inGym, all, clock, scopes);
   };
+}
+/** The same removal for logins whose erasure's gym was deleted since: every gym left is another one. */
+export type OrphanedLoginCleanup = (userIds: readonly string[], clock: Clock) => Promise<NextLoginCleanup | null>;
+export function createOrphanedLoginCleanup(database = systemDatabase, scopes?: GymScopes): OrphanedLoginCleanup {
+  return async (userIds, clock) => {
+    assertNoTransaction('auth.removeErasedLogins');
+    const logins = [...new Set(userIds.map(id => idSchema.parse(id).toLowerCase()))];
+    return removeUnusedLogins(null, fn => scopedDatabase(database()).forSystem(fn), logins, clock, scopes);
+  };
+}
+/** Removes each login that nothing uses, in `inScope` transactions: those of the erasure's gym, or of the install when it is gone (`null`). */
+async function removeUnusedLogins(gymId: string | null, inScope: <T>(fn: (tx: Transaction) => Promise<T>) => Promise<T>,
+  userIds: readonly string[], clock: Clock, scopes?: GymScopes): Promise<NextLoginCleanup | null> {
+  const later = new Map<string, Date>();
+  let open = userIds;
+  for (let round = 0; open.length; round++) {
+    if (round === rounds) throw new Error('Logins kept changing during their cleanup');
+    const checks = new Map<string, string>(), used = new Set<string>();
+    for (const userId of open) {
+      const first = await inScope(tx => removeUnreferenced(tx, userId, clock, gymId !== null));
+      if (first.kind === 'until') later.set(userId, first.at);
+      else if (first.kind === 'check') checks.set(userId, first.id);
+    }
+    if (checks.size) await visitOtherGyms(gymId, async tx => {
+      for (const userId of await usedHere(tx, [...checks.keys()].filter(id => !used.has(id)))) used.add(userId);
+      return used.size === checks.size;
+    }, scopes);
+    const changed: string[] = [];
+    for (const [userId, checkId] of checks) {
+      const at = await inScope(tx => eraseUnused(tx, userId, checkId, used.has(userId), clock));
+      if (at) later.set(userId, at);
+      else if (at === undefined) changed.push(userId);
+    }
+    open = changed;
+  }
+  if (!later.size) return null;
+  return { userIds: [...later.keys()], runAt: new Date(Math.min(...[...later.values()].map(at => at.getTime()))) };
+}
+
+/** The payload of the erasure's own job (`members.erasure.remove_logins`): login IDs only, no address. */
+export const removeLoginsPayload = z.object({ householdId: idSchema, memberId: idSchema, household: z.boolean(), erasedAt: instantSchema, userIds: z.array(idSchema) });
+/** Install-level: the cleanup of a gym that was deleted before its erasures' own jobs had finished. */
+export const orphanedLoginsJob = 'auth.erased_logins.remove';
+const orphanedLoginsPayload = z.object({ userIds: z.array(idSchema) });
+/** An erasure's unfinished cleanup, read while its gym still exists: every login it has to check, the invited ones included. */
+export async function unfinishedLoginCleanups(tx: Transaction, gymId: string, payloads: readonly unknown[]): Promise<string[][]> {
+  const cleanups: string[][] = [];
+  for (const payload of payloads) {
+    const parsed = removeLoginsPayload.safeParse(payload);
+    // A payload no release can run must not keep the gym from being deleted.
+    if (!parsed.success) { logWarn('auth.erased_logins_payload_invalid', { gymId }); continue; }
+    const { userIds, erasedAt, ...erased } = parsed.data;
+    const invited = await erasedInvitees(tx, { ...erased, gymId, erasedAt: new Date(erasedAt) });
+    cleanups.push([...new Set([...userIds, ...invited].map(id => id.toLowerCase()))]);
+  }
+  return cleanups;
+}
+/** Queues those logins for the install in the `forSystem` transaction that deletes their gym, so neither commits alone. */
+export async function queueOrphanedLogins(queue: Pick<PostgresJobs, 'enqueueSystem'>, tx: Transaction, cleanups: readonly (readonly string[])[]): Promise<void> {
+  for (const userIds of cleanups) if (userIds.length) await queue.enqueueSystem(orphanedLoginsJob, { userIds }, { timezone: 'UTC', maxAttempts: 12 }, tx);
+}
+/** The runtime registers it with the queue, in every tenancy mode. It queues itself again while the cleanup names logins to look at later. */
+export function registerOrphanedLoginCleanup(queue: Pick<PostgresJobs, 'handleSystem' | 'enqueueSystem'>, cleanup: OrphanedLoginCleanup = createOrphanedLoginCleanup()): void {
+  queue.handleSystem(orphanedLoginsJob, async (payload, context) => {
+    const next = await cleanup(orphanedLoginsPayload.parse(payload).userIds, context.clock);
+    // One follow-up per run: a retry of this job finds the one it queued before.
+    if (next) await queue.enqueueSystem(orphanedLoginsJob, { userIds: next.userIds }, { timezone: 'UTC', maxAttempts: 12,
+      idempotencyKey: `after:${context.jobId}`, ...(next.runAt ? { runAt: next.runAt } : {}) });
+  });
 }

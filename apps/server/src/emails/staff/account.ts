@@ -63,6 +63,16 @@ export function renderPasswordAddedNotice(gymName: string, t: Translator): Rende
   const help = t('auth/account:passwordAddedHelp', { gym: gymName });
   return { subject, html: fragment(`<p>${escape(description)}</p><p>${escape(help)}</p>`), text: `${description}\n\n${help}` };
 }
+/**
+ * Sent to a login's address when a staff reset gave the login its first password after its address was proved. As
+ * `renderPasswordAddedNotice`, but staff set the password, so nobody accepted anything.
+ */
+export function renderPasswordSetByStaffNotice(gymName: string, t: Translator): RenderedEmail {
+  const subject = t('auth/account:passwordAddedSubject', { gym: gymName });
+  const description = t('auth/account:passwordSetByStaffDescription', { gym: gymName });
+  const help = t('auth/account:passwordSetByStaffHelp', { gym: gymName });
+  return { subject, html: fragment(`<p>${escape(description)}</p><p>${escape(help)}</p>`), text: `${description}\n\n${help}` };
+}
 /** Sent to the typed address instead of a confirmation link when it already has a login. */
 export function renderEmailInUseNotice(gymName: string, t: Translator): RenderedEmail {
   const subject = t('auth/account:inUseSubject', { gym: gymName });
