@@ -158,6 +158,7 @@
     "path": "/api/households/{householdId}/users/{householdUserId}",
     "permission": { "kind": "staff", "capability": "portal_access.manage" }
   },
+  {"method": "PUT", "path": "/api/households/{householdId}/users/{householdUserId}/member", "permission": {"kind": "staff", "capability": "portal_access.manage"}, "additionalPermissions": [{"kind": "staff", "capability": "staff.manage"}]},
   {
     "method": "GET",
     "path": "/api/households/{householdId}/portal-logins",

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, desc, eq, exists, gt, inArray, isNotNull, isNull, not, notExists } from 'drizzle-orm';
 import { auditEvents, databaseCode, forGym, householdUsers, households, members, staffRoles, writeAudit, type Transaction } from '@plaingym/db';
-import { AppError, type Clock } from '@plaingym/shared';
+import { AppError, canStaff, type Clock, type StaffRole } from '@plaingym/shared';
 import { createHouseholdUserRequestSchema, householdUserSchema, type CreateHouseholdUserRequest, type Pagination } from '@plaingym/shared/contracts';
 import { clock as defaultClock } from '../../core/clock.js';
 import { notFound, type MutationContext } from '../../core/interfaces/common.js';
 import { createPortalInvitationStore } from '../../infra/auth/portal-invitations.js';
 import { needsGuardian } from '../waivers/snapshot.js';
+import { loginsHidingStaffNotes } from './staff-notes.js';
 
 export async function assertPortalLoginTarget(tx: Transaction, householdId: string, memberId: string | null, scope: 'payer' | 'member', clock: Clock,
   timezone = 'UTC', { includeRefusalReason = false } = {}) {
@@ -14,13 +15,24 @@ export async function assertPortalLoginTarget(tx: Transaction, householdId: stri
   if (scope === 'payer' && !(await tx.select({ id: households.id }).from(households).where(and(eq(households.id, householdId),
     exists(tx.select({ id: members.id }).from(members).where(and(eq(members.householdId, households.id), isNull(members.anonymizedAt)))))))[0]) notFound();
   if (memberId) {
-    const [member] = await tx.select({ dateOfBirth: members.dateOfBirth }).from(members).where(and(eq(members.id, memberId), eq(members.householdId, householdId), isNull(members.anonymizedAt)));
+    // The lock the login's own reference to the member takes: a birth date being changed meanwhile is read after it commits.
+    const [member] = await tx.select({ dateOfBirth: members.dateOfBirth }).from(members).where(and(eq(members.id, memberId), eq(members.householdId, householdId), isNull(members.anonymizedAt))).for('key share');
     if (!member) notFound();
     if (scope === 'member' && needsGuardian(member.dateOfBirth, clock.now(), timezone)) {
       throw new AppError('invalid_request', 'An adult date of birth is required for a member login',
         includeRefusalReason ? { reason: ['adult_birth_date_required'] } : undefined);
     }
+    // Naming a member without a birth date as a payer says they are an adult; a recorded child can't be one.
+    if (scope === 'payer' && member.dateOfBirth && needsGuardian(member.dateOfBirth, clock.now(), timezone)) {
+      throw new AppError('invalid_request', 'A payer login belongs to an adult', includeRefusalReason ? { reason: ['recorded_child'] } : undefined);
+    }
   }
+}
+/** Only an owner or admin says whose login a payer login is: it decides whose staff notes the login's user can't open. */
+export async function assertMayNamePayer(tx: Transaction, userId: string) {
+  const roles = await tx.select({ role: staffRoles.role }).from(staffRoles).where(eq(staffRoles.userId, userId));
+  if (!canStaff(roles.map(row => row.role as StaffRole), 'staff.manage'))
+    throw new AppError('forbidden', 'An owner or admin says whose login this is', { reason: ['names_payer'] });
 }
 
 export const confirmationRequested = 'household_user.confirmation_requested';
@@ -73,9 +85,10 @@ export function createHouseholdUsersService(options: {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const store = createPortalInvitationStore();
   const staffEmail = options.staffEmail ?? store.staffEmail, linkLogin = options.linkLogin ?? store.linkLogin;
-  const audit = (tx: Parameters<Parameters<typeof forGym>[1]>[0], context: MutationContext, action: string, id: string) => writeAudit(tx, {
+  const audit = (tx: Transaction, context: MutationContext, action: string, id: string,
+    change: { before?: Record<string, string | null>; after?: Record<string, string | null> } = {}) => writeAudit(tx, {
     gymId: context.gymId, actorKind: context.actor.kind, ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}),
-    action, targetType: 'household_user', targetId: id, occurredAt: clock.now(),
+    action, targetType: 'household_user', targetId: id, ...change, occurredAt: clock.now(),
   });
   return {
     async list(gymId: string, householdId: string, query: Pagination) {
@@ -116,10 +129,15 @@ export function createHouseholdUsersService(options: {
       return await staffEmail(gymId, email) ? { reason: 'staff_identity' } : null;
     },
     loginEmails: options.loginEmails ?? store.loginEmails,
+    /** Which of the household's logins keep staff notes from their user, so revoking one opens them (`staff-notes.ts`). */
+    async hidingStaffNotes(gymId: string, householdId: string, emails: readonly { id: string; email: string }[]): Promise<ReadonlySet<string>> {
+      return scope(gymId, tx => loginsHidingStaffNotes(tx, gymId, householdId, new Map(emails.map(row => [row.id, row.email])), clock.now()));
+    },
     async create(context: MutationContext & { timezone?: string }, householdId: string, raw: CreateHouseholdUserRequest) {
       const input = createHouseholdUserRequestSchema.parse(raw);
       return linkLogin(context.gymId, input.userId, async tx => {
         await assertPortalLoginTarget(tx, householdId, input.memberId ?? null, input.scope, clock, context.timezone);
+        if (input.scope === 'payer' && input.memberId && context.actor.kind === 'user') await assertMayNamePayer(tx, context.actor.userId);
         try {
           const [row] = await tx.insert(householdUsers).values({ gymId: context.gymId, householdId, userId: input.userId, scope: input.scope, memberId: input.memberId ?? null, createdAt: clock.now() }).onConflictDoNothing().returning();
           if (!row) throw new AppError('conflict', 'Portal login already linked');
@@ -132,8 +150,28 @@ export function createHouseholdUsersService(options: {
       });
     },
     /**
+     * Says whose login a payer login is: an adult member of its household, or null for nobody. The login keeps the access
+     * it had. A member has one login, so naming one who has another is refused.
+     */
+    async setMember(context: MutationContext & { timezone?: string }, householdId: string, id: string, memberId: string | null) {
+      return scope(context.gymId, async tx => {
+        // Locks the household, as every new login does, so two logins can't take one member at once.
+        await assertPortalLoginTarget(tx, householdId, memberId, 'payer', clock, context.timezone, { includeRefusalReason: true });
+        const [login] = await tx.select().from(householdUsers).where(and(eq(householdUsers.id, id), eq(householdUsers.householdId, householdId))).for('update');
+        if (!login) notFound();
+        if (context.actor.kind === 'user') await assertMayNamePayer(tx, context.actor.userId);
+        if (login.scope !== 'payer') throw new AppError('conflict', 'A member-only login always names its member', { reason: ['not_payer_login'] });
+        if (login.memberId === memberId) return record(login);
+        if (memberId && await tx.$count(householdUsers, eq(householdUsers.memberId, memberId)))
+          throw new AppError('conflict', 'Portal login already linked', { reason: ['member_has_login'] });
+        const [row] = await tx.update(householdUsers).set({ memberId }).where(eq(householdUsers.id, login.id)).returning();
+        await audit(tx, context, 'household_user.member_changed', login.id, { before: { memberId: login.memberId }, after: { memberId } });
+        return record(row!);
+      });
+    },
+    /**
      * Removes a portal login. Only an owner or admin may remove their own, whether or not it names their member: it keeps
-     * the staff notes about a front desk user from them (`members.ts`).
+     * the staff notes about a front desk user from them (`staff-notes.ts`).
      */
     async revoke(context: MutationContext, householdId: string, id: string) {
       return scope(context.gymId, async tx => {

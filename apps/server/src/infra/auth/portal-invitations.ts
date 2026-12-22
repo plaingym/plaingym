@@ -170,6 +170,13 @@ export function createPortalInvitationStore(database = systemDatabase) {
       return forGym(gymId, tx => tx.select({ id: householdUsers.id, email: authUser.email, scope: householdUsers.scope }).from(householdUsers)
         .innerJoin(authUser, eq(authUser.id, householdUsers.userId)).where(eq(householdUsers.householdId, householdId)));
     },
+    /** The sign-in address of a user with a portal login in this gym, or null. */
+    async loginEmail(gymId: string, userId: string): Promise<string | null> {
+      assertNoTransaction('auth.loginEmail');
+      const [row] = await forGym(gymId, tx => tx.select({ email: authUser.email }).from(householdUsers)
+        .innerJoin(authUser, eq(authUser.id, householdUsers.userId)).where(eq(householdUsers.userId, userId)).limit(1));
+      return row?.email ?? null;
+    },
     /** Runs `link`, which links an existing login to a household, and refuses a login erased before its link was written. */
     async linkLogin<T>(gymId: string, userId: string, link: (tx: Transaction) => Promise<T>): Promise<T> {
       return forGym(gymId, async tx => {
@@ -271,12 +278,16 @@ export function createPortalInvitationStore(database = systemDatabase) {
         if (rows.length < batch) return removed;
       }
     },
-    /** Runs in the caller's transaction. Replaces outstanding links for the binding and returns the raw token once. */
-    async issue(tx: Transaction, gymId: string, binding: PortalInvitationBinding, clock: Clock) {
+    /**
+     * Runs in the caller's transaction. Replaces outstanding links for the binding and returns the raw token once. With
+     * `replacePayer`, a payer invitation replaces every payer invitation of the user to the household, whoever it names, so
+     * a corrected choice leaves no link with the earlier one.
+     */
+    async issue(tx: Transaction, gymId: string, binding: PortalInvitationBinding, clock: Clock, { replacePayer = false } = {}) {
       const token = randomBytes(32).toString('hex'), value = JSON.stringify(portalInvitationBindingSchema.parse(binding));
       const expiresAt = new Date(clock.now().getTime() + lifetime);
       await tx.delete(authVerification).where(and(eq(authVerification.userId, binding.userId), eq(authVerification.householdId, binding.householdId),
-        eq(authVerification.value, value)));
+        replacePayer && binding.scope === 'payer' ? and(invitationsOf(gymId), like(authVerification.value, '%"scope":"payer"%')) : eq(authVerification.value, value)));
       // Invitation rows first, then the invitee, as revoking and accepting lock them. A cleanup that deleted or
       // erased the invitee meanwhile (`removeOrphanedInvitees`, `erased-login-cleanup.ts`) makes this refuse, and staff try again.
       await assertLoginKept(tx, binding.userId);

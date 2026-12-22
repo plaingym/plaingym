@@ -59,12 +59,16 @@ it('sends no phone when only another field of a member with a stored phone chang
   expect(body).toMatchObject({ firstName: 'Alexandra' });
   expect(body).not.toHaveProperty('phone');
 });
-it('says who records a birth date under 18 when the member may be the user', async () => {
-  vi.mocked(memberRequest).mockRejectedValue(new ApiError(403, 'forbidden', ['own_birth_date']));
+it.each([
+  [403, 'own_birth_date', 'This member may be you, so only an owner or admin can record a birth date under 18.'],
+  [403, 'opens_own_notes', 'This change would open staff notes that may be about you, so only an owner or admin can make it.'],
+  [400, 'member_login_birth_date', 'This member has their own portal login, which needs a date of birth showing they are at least 18. Revoke that login under Portal access first.'],
+])('explains a refused save: %s %s', async (status, reason, message) => {
+  vi.mocked(memberRequest).mockRejectedValue(new ApiError(status, 'refused', [reason]));
   view(<MemberForm member={member} householdId={homeId}/>);
   fireEvent.change(screen.getByLabelText('Date of birth'), { target: { value: '2016-05-01' } });
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  expect((await screen.findByRole('alert')).textContent).toBe('This member may be you, so only an owner or admin can record a birth date under 18.');
+  expect((await screen.findByRole('alert')).textContent).toBe(message);
 });
 it('says where to set the gym\'s country code when the gym has none', () => {
   gymCountry();

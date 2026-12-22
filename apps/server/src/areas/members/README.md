@@ -170,11 +170,15 @@ Staff notes (`members.staff_notes`, at most 5,000 characters) are general notes 
 see: `GET /api/members/{memberId}/staff-notes` needs `members.read` and `PATCH` needs
 `members.manage` and the notes' `revision`; blank text clears them. Both refuse a coach or
 front desk user (403, reason `own_staff_notes`) on a member their portal login or staff
-profile is linked to. With a payer login linked to no member (joining online and payer
-invitations make those) and no staff profile linked in that household, they are refused
-every member of it except a recorded child. Front desk can't remove their own login
-(403, reason `own_login`), nor record a child's birth date that would open such notes
-to them (403, reason `own_birth_date`). Owners and admins are never refused. The service takes the reader as
+profile is linked to. With a payer login linked to no member (its state until an owner or
+admin chooses one) and no staff profile linked in that household, they are refused
+every member of it except a recorded child who is neither its only member nor has the
+login's address as their email. The rule is in `staff-notes.ts`. Gym data access can't
+read a sign-in address, so `withLoginAddress` reads it through the auth module between two
+transactions, only when a child's notes depend on it. Front desk can't remove their own login
+(403, reason `own_login`), nor make a change that would open such notes to them: a child's
+birth date (403, reason `own_birth_date`), another email for that child, or a second member
+in their household (403, reason `opens_own_notes`). Owners and admins are never refused. The service takes the reader as
 an argument, so a new caller has to say who is asking. They have their own
 projection like medical notes, so no roster, portal, kiosk, display or public read
 returns them, and their audit (`member.staff_notes.updated`) leaves the text out.
@@ -653,8 +657,12 @@ Every JSON endpoint uses the shared `membersContracts`, including member, househ
 deletion, a member's assigned tags, and photo upload. The photo read
 (`GET /api/members/{memberId}/photo`) returns the image bytes, so it is declared in
 `members.routes.ts` rather than as a JSON contract. The household login contracts
-(`listHouseholdUsers`, `createHouseholdUser`, `revokeHouseholdUser`) are not
-implemented here.
+(`listHouseholdUsers`, `createHouseholdUser`, `setHouseholdUserMember`,
+`revokeHouseholdUser`) are served by the portal area's `access.routes.ts` over
+`household-users.ts` here.
+
+A member with a `member` portal login keeps an adult birth date: clearing it, or setting
+one under 18, is a 400 with the reason `member_login_birth_date` until the login is revoked.
 
 Stored household addresses and member emergency contacts strip unknown keys on
 read, so a rollback can read extensions a newer minor stored. A stored household

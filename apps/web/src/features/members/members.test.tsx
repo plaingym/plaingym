@@ -43,7 +43,8 @@ beforeEach(() => {
     if (path.endsWith('/medical-notes')) return { data: { id: memberId, medicalNotes: 'Private medical note', revision: 1 } };
     if (path.endsWith('/staff-notes')) return { data: { id: memberId, staffNotes: 'Prefers evening classes.', revision: 1 } };
     if (path.endsWith('/billing-settings')) return { data: { id: homeId, billingDay: 1, familyDiscountBasisPoints: 0, collection: 'automatic', revision: 1 } };
-    // The Portal access tab, shown to managers, lists the household's logins and invitations.
+    // The Portal access tab, shown to managers, lists the household's members, logins and invitations.
+    if (path.startsWith('/api/members?householdId=')) return { data: [member], pagination: { limit: 100, offset: 0, total: 1 } };
     if (path.includes('/portal-logins') || path.endsWith('/portal-invitations')) return { data: [], pagination: { limit: 20, offset: 0, total: 0 } };
     if (path.includes('/households/')) return { data: household() };
     if (path.endsWith('/tags') || path.startsWith('/api/member-tags')) return { data: [], pagination: { limit: 100, offset: 0, total: 0 } };

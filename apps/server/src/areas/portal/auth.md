@@ -68,10 +68,23 @@ includes email addresses, read through the auth module. Mutations are audited.
 Member-only grants require an adult date of birth, checked in the gym's timezone;
 children use their payer's household access.
 
+A payer login may name the member who uses it. Only owners and admins say so, and nothing
+infers it: with `memberId` on a payer invitation or a created login (403, reason
+`names_payer`, for front desk), or on an existing payer login with
+`PUT /api/households/{householdId}/users/{householdUserId}/member` (`{ memberId }`, null for
+nobody), which needs `staff.manage` too. The member has to be of that household (404) and
+not recorded as under 18 (400, `recorded_child`); one without a birth date is allowed. A
+member with another login is a 409 (`member_has_login`), and so is a member-only login, which
+always names its member (`not_payer_login`). A change writes `household_user.member_changed`
+with the member before and after, and leaves the login's scope as it was: every member of the
+household. The listing marks a login with `hidesStaffNotes` when revoking it would open the
+staff notes about its user (`areas/members/staff-notes.ts`), which the revoke dialog says.
+
 Email and printed invitations expire after seven days. Tokens are random,
 stored hashed in `auth_verification`, bound to the gym and to the household login
 they grant, and placed in URL fragments. A deliberate resend (a new send generation) invalidates its
-old token, and a retry with the same `sendGeneration` returns the first result, sends no second email and leaves the emailed token working; its delivery key is `portal.invitation:<household>:<generation>` (`infra/email/README.md`). An invitation grants nothing by itself: the household login is created
+old token, and a retry with the same `sendGeneration` returns the first result, sends no second email and leaves the emailed token working; its delivery key is `portal.invitation:<household>:<generation>` (`infra/email/README.md`). Inviting a payer again replaces their earlier payer invitation to that household
+whoever it names, so a corrected choice leaves no link with the old one. An invitation grants nothing by itself: the household login is created
 only when the invitation is accepted. An address that already has a login for the
 household, or a member who already has one, is a conflict. Staff identities cannot
 be claimed through a member invitation. The staff invitation endpoint includes a

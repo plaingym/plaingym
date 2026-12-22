@@ -16,7 +16,8 @@ export function Field({ name, value, onChange, type = 'text', required = false }
 }
 export function ErrorMessage({ error }: { error: unknown }) {
   const key = !(error instanceof ApiError) ? 'failed' : error.reason.includes(memberDeleteBlockedReason) ? 'deleteMemberBlocked'
-    : error.reason.includes('member_busy') ? 'memberBusy' : error.reason.includes('own_birth_date') ? 'ownBirthDateRefused' : error.status === 409 ? 'conflict' : 'failed';
+    : error.reason.includes('member_busy') ? 'memberBusy' : error.reason.includes('own_birth_date') ? 'ownBirthDateRefused'
+    : error.reason.includes('opens_own_notes') ? 'opensOwnNotesRefused' : error.reason.includes('member_login_birth_date') ? 'memberLoginBirthDateRefused' : error.status === 409 ? 'conflict' : 'failed';
   return error ? <Alert variant="error" focusOnReveal role="alert">{text(key)}</Alert> : null;
 }
 /** Where the member list and profile check, after a save's reread, whether their reads worked; a screen outside them needs no notice. */

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeAll, describe, expect, it } from 'vitest';
 import { OpenAPIHono } from '@hono/zod-openapi';
-import { and, eq } from 'drizzle-orm';
-import { auditEvents, members, RevisionConflictError, uuidv7 } from '@plaingym/db';
+// eslint-disable-next-line database/system-tables -- Reads backend PIDs to see a member's change wait for the household lock.
+import { and, eq, sql } from 'drizzle-orm';
+import { auditEvents, households, householdUsers, members, RevisionConflictError, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { staffRoles, type StaffRole } from '@plaingym/shared';
@@ -12,6 +13,7 @@ import { createMembersRoutes } from './members.routes.js';
 import { birthdayDays } from './birthdays.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
 import { FakeUploads } from '../../infra/storage/index.js';
+import { createPortalInvitationStore } from '../../infra/auth/portal-invitations.js';
 import { authorize } from '../staff/auth.permissions.js';
 import { TestClock } from '../../core/clock.js';
 import { createServerRegistry } from '../../core/registry.js';
@@ -19,7 +21,8 @@ import { errorHandler, respondError } from '../../core/errors.js';
 import type { Principal, RequestEnvironment } from '../../core/context.js';
 
 const database = useTestDatabase(), factory = createFactories(database), clock = new TestClock('2026-12-12T12:00:00Z');
-const gymA = uuidv7(), gymB = uuidv7(), service = createMembersService({ scope: database.forGym, clock });
+const { loginEmail } = createPortalInvitationStore(() => database.system.db);
+const gymA = uuidv7(), gymB = uuidv7(), service = createMembersService({ scope: database.forGym, clock, loginEmail });
 const uploadsFor = async (gymId: string) => new FakeUploads(gymId, clock);
 const context = (gymId = gymA) => ({ gymId, actor: { kind: 'system' as const } });
 let userId: string;
@@ -157,6 +160,78 @@ describe('staff notes', () => {
         await factory('householdUsers', gymA, { householdId: home.id, userId: owner.id, memberId: null, scope: 'payer' });
         expect((await born(server({ kind: 'staff', userId: owner.id, gymId: gymA, roles: ['owner'] }), undated!, 1, '2016-05-01')).status).toBe(200);
       });
+      it('refuses a recorded child who is the household\'s only member: a minor on staff who pays for themselves', async () => {
+        const { home, people, as } = await payer(['2010-05-01']);
+        await refused(as, people[0]!);
+        // An erased member is nobody else.
+        await factory('members', gymA, { householdId: home.id, anonymizedAt: clock.now() });
+        await refused(as, people[0]!);
+      });
+      it('refuses a recorded child with the login\'s address, and allows a parent who coaches their other child\'s', async () => {
+        const { user, people, as } = await payer(['1990-05-01', '2010-05-01', '2016-05-01']), [, own, sibling] = people;
+        await database.forGym(gymA, tx => tx.update(members).set({ email: user.email.toUpperCase() }).where(eq(members.id, own!.id)));
+        await database.forGym(gymA, tx => tx.update(members).set({ email: 'sibling@example.test' }).where(eq(members.id, sibling!.id)));
+        await refused(as, own!);
+        await allowed(as, sibling!);
+      });
+      it('opens the child\'s notes to a parent who coaches once the login names the parent, also with a shared address', async () => {
+        const { user, people, as } = await payer(['1990-05-01', '2010-05-01']);
+        await database.forGym(gymA, tx => tx.update(members).set({ email: user.email }).where(eq(members.id, people[1]!.id)));
+        await refused(as, people[1]!);
+        await database.forGym(gymA, tx => tx.update(householdUsers).set({ memberId: people[0]!.id }).where(eq(householdUsers.userId, user.id)));
+        await refused(as, people[0]!);
+        await allowed(as, people[1]!);
+      });
+      it('refuses front desk a change that would open a child\'s notes that may be about them: another email, or a second member', async () => {
+        const { user, home, people, as } = await payer(['2010-05-01']), child = people[0]!, app = as('front_desk');
+        await factory('staffRoles', gymA, { userId: user.id, role: 'front_desk' });
+        const add = (householdId: string) => send(app, '/api/members', 'POST', { householdId, firstName: 'New', lastName: 'Person', status: 'active' });
+        const refusal = { error: { code: 'forbidden', details: { reason: ['opens_own_notes'] } } };
+        const second = await add(home.id);
+        expect(second.status).toBe(403);
+        expect(await second.json()).toMatchObject(refusal);
+        expect(await database.forGym(gymA, tx => tx.$count(members, eq(members.householdId, home.id)))).toBe(1);
+        expect((await add((await factory('households', gymA)).id)).status).toBe(200);
+        // Beside a sibling, only the login's address says the child may be the user.
+        await factory('members', gymA, { householdId: home.id, dateOfBirth: '2016-05-01' });
+        const email = (value: string | null, revision: number) => send(app, `/api/members/${child.id}`, 'PATCH', { revision, email: value });
+        expect((await email(user.email, 1)).status).toBe(200);
+        await refused(as, child);
+        const other = await email('other@example.test', 2);
+        expect(other.status).toBe(403);
+        expect(await other.json()).toMatchObject(refusal);
+        await refused(as, child);
+      });
+      it('refuses another email while a second member is being added: each alone would keep the notes hidden', async () => {
+        const { user, home, people, as } = await payer(['2010-05-01']), child = people[0]!;
+        await factory('staffRoles', gymA, { userId: user.id, role: 'front_desk' });
+        await database.forGym(gymA, tx => tx.update(members).set({ email: user.email }).where(eq(members.id, child.id)));
+        const locked = Promise.withResolvers<number>(), finish = Promise.withResolvers<void>();
+        // What adding a member does: the household's lock, then the row.
+        const adding = database.forGym(gymA, async tx => {
+          await tx.select({ id: households.id }).from(households).where(eq(households.id, home.id)).for('update');
+          await tx.insert(members).values({ id: uuidv7(), gymId: gymA, householdId: home.id, firstName: 'New', lastName: 'Person', createdAt: clock.now() });
+          // eslint-disable-next-line database/system-tables -- The holder's backend PID, for the lock-wait probe.
+          const { pid } = (await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`))[0]!;
+          locked.resolve(pid);
+          await finish.promise;
+        });
+        try {
+          const pid = await locked.promise;
+          const changing = send(as('front_desk'), `/api/members/${child.id}`, 'PATCH', { revision: 1, email: 'other@example.test' });
+          await expect.poll(async () => {
+            // eslint-disable-next-line database/system-tables -- The lock-wait probe.
+            const [waiting] = await database.system.db.execute<{ n: number }>(sql`select count(*)::int as n from pg_stat_activity where ${pid} = any(pg_blocking_pids(pid))`);
+            return waiting!.n;
+          }, { timeout: 5000, interval: 10 }).toBeGreaterThan(0);
+          finish.resolve();
+          await adding;
+          const response = await changing;
+          expect(response.status).toBe(403);
+          expect(await response.json()).toMatchObject({ error: { details: { reason: ['opens_own_notes'] } } });
+          await refused(as, child);
+        } finally { finish.resolve(); await adding; }
+      });
       it('allows another household\'s member, and an owner and admin everyone', async () => {
         const { people, as } = await payer(['1990-05-01']), other = await payer(['1990-05-01']);
         await allowed(as, other.people[0]!);
@@ -253,6 +328,29 @@ describe('staff notes', () => {
     expect(notes.staffNotes).toBeNull();
     await expect(service.updateStaffNotes(context(), person.id, { revision: notes.revision, staffNotes: 'Back' }, 'system')).rejects.toThrow();
     expect(await stored(gymA, person.id)).toBeNull();
+  });
+});
+
+describe('the birth date of a member with their own portal login', () => {
+  it.each([false, true])('stays an adult\'s while the login is linked (housemates: %s)', async (housemates) => {
+    const person = await factory('members', gymA, { dateOfBirth: '1990-05-01' }), user = await factory('authUser', gymA), owner = staff('owner');
+    if (housemates) await factory('members', gymA, { householdId: person.householdId });
+    const login = await factory('householdUsers', gymA, { householdId: person.householdId, userId: user.id, memberId: person.id, scope: 'member' });
+    const change = (revision: number, fields: Record<string, unknown>) => send(owner, `/api/members/${person.id}`, 'PATCH', { revision, ...fields });
+    for (const dateOfBirth of [null, '2008-12-13', '2016-05-01']) {
+      const response = await change(1, { dateOfBirth });
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({ error: { details: { reason: ['member_login_birth_date'] } } });
+    }
+    expect((await change(1, { dateOfBirth: '2008-12-12' })).status).toBe(200);
+    expect((await change(2, { firstName: 'Renamed', dateOfBirth: '2008-12-12' })).status).toBe(200);
+    await database.forGym(gymA, tx => tx.delete(householdUsers).where(eq(householdUsers.id, login.id)));
+    expect((await change(3, { dateOfBirth: null })).status).toBe(200);
+  });
+  it('is free for a member a payer login names', async () => {
+    const person = await factory('members', gymA, { dateOfBirth: '1990-05-01' }), user = await factory('authUser', gymA);
+    await factory('householdUsers', gymA, { householdId: person.householdId, userId: user.id, memberId: person.id, scope: 'payer' });
+    expect((await send(staff('owner'), `/api/members/${person.id}`, 'PATCH', { revision: 1, dateOfBirth: null })).status).toBe(200);
   });
 });
 

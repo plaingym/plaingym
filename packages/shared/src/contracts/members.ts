@@ -249,6 +249,8 @@ export const createHouseholdUserRequestSchema = z.discriminatedUnion('scope', [
   z.strictObject({ userId: idSchema, scope: z.literal('member'), memberId: idSchema }),
 ]);
 export const householdUserParamsSchema = z.strictObject({ householdId: idSchema, householdUserId: idSchema });
+/** Whose login a payer login is: an adult member of its household, or null for nobody named. */
+export const setHouseholdUserMemberRequestSchema = z.strictObject({ memberId: idSchema.nullable() });
 export const householdUserResponseSchema = z.strictObject({ data: householdUserSchema });
 export const householdUserListResponseSchema = listResponseSchema(householdUserSchema);
 
@@ -333,6 +335,10 @@ export const membersContracts = {
     params: householdParamsSchema, query: paginationSchema, response: householdUserListResponseSchema },
   createHouseholdUser: { method: 'post', path: '/api/households/{householdId}/users', permission: { kind: 'staff', capability: 'portal_access.manage' },
     params: householdParamsSchema, body: createHouseholdUserRequestSchema, response: householdUserResponseSchema },
+  /** Owners and admins only: the member it names is who the login is taken for, by the staff notes and the leaderboard. */
+  setHouseholdUserMember: { method: 'put', path: '/api/households/{householdId}/users/{householdUserId}/member', permission: { kind: 'staff', capability: 'portal_access.manage' },
+    additionalPermissions: [{ kind: 'staff', capability: 'staff.manage' }],
+    params: householdUserParamsSchema, body: setHouseholdUserMemberRequestSchema, response: householdUserResponseSchema },
   revokeHouseholdUser: { method: 'delete', path: '/api/households/{householdId}/users/{householdUserId}', permission: { kind: 'staff', capability: 'portal_access.manage' },
     params: householdUserParamsSchema, response: z.strictObject({ data: z.null() }) },
 } as const satisfies Record<string, EndpointContract>;

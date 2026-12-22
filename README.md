@@ -157,7 +157,8 @@ and drop-in waivers signed before class.
 ### Member portal
 
 An installable app for members: book classes, show a check-in QR code, follow rank
-progress, pay invoices and manage the household.
+progress, pay invoices and manage the household. A household's login can say which adult
+uses it, so a parent who only pays is never mistaken for a member who trains.
 
 The gym's own look reaches it, and the kiosk, public pages and display screens: an accent,
 background and card color, bundled or uploaded heading and body fonts, corner rounding and a display

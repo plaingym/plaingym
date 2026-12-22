@@ -2,7 +2,9 @@
 import { dateLabel } from '../../../lib/instant.js';
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { memberResponseSchema, membersContracts, portalAccessContracts, type HouseholdUser, type PortalOutstandingInvitation as OutstandingInvitation } from '@plaingym/shared/contracts';
+import { canStaff } from '@plaingym/shared';
+import { memberResponseSchema, membersContracts, portalAccessContracts, type HouseholdUser, type Member, type PortalOutstandingInvitation as OutstandingInvitation } from '@plaingym/shared/contracts';
+import { adultAge, hasReachedAge, localDate } from '@plaingym/shared/time';
 import { useBootstrap } from '../../../app/context.js';
 import type { ExtensionViewProps } from '../../../lib/registries.js';
 import { t } from '../../../lib/i18n.js';
@@ -18,12 +20,14 @@ import { Dialog } from '../../../components/ui/dialog.js';
 import { Alert } from '../../../components/ui/alert.js';
 import { LoadingState, ErrorState, EmptyState } from '../../../components/ui/states.js';
 const text = (key: string) => t('portal/access:' + key);
-const refusalReasons = ['already_linked_household', 'member_has_login', 'staff_account', 'adult_birth_date_required'] as const;
+const refusalReasons = ['already_linked_household', 'member_has_login', 'staff_account', 'adult_birth_date_required', 'recorded_child', 'names_payer', 'own_login'] as const;
+type Login = HouseholdUser & { hidesStaffNotes?: true | undefined };
+const fullName = (member: Member) => `${member.firstName} ${member.lastName}`;
 
 export function PortalAccessTab({ memberId }: ExtensionViewProps) {
   const bootstrap = useBootstrap(), cache = useQueryClient(), [offset, setOffset] = useState(0);
-  const [edit, setEdit] = useState<'invite' | { kind: 'reset' | 'revoke'; login: HouseholdUser } | { kind: 'withdraw'; invitation: OutstandingInvitation; resendCurrent?: boolean } | null>(null);
-  const [email, setEmail] = useState(''), [scope, setScope] = useState<'payer' | 'member'>('member'), [delivery, setDelivery] = useState<'email' | 'print'>('print'), [password, setPassword] = useState(''), [invitation, setInvitation] = useState<string | null>(null);
+  const [edit, setEdit] = useState<'invite' | { kind: 'reset' | 'revoke' | 'chooseMember'; login: Login } |{ kind: 'withdraw'; invitation: OutstandingInvitation; resendCurrent?: boolean } | null>(null);
+  const [email, setEmail] = useState(''), [scope, setScope] = useState<'payer' | 'member'>('member'), [delivery, setDelivery] = useState<'email' | 'print'>('print'), [password, setPassword] = useState(''), [payerId, setPayerId] = useState(''), [invitation, setInvitation] = useState<string | null>(null);
   const gymId = bootstrap.data?.gym.id;
   const personKey = ['members', gymId, memberId] as const;
   const person = useQuery({ queryKey: personKey, enabled: !!gymId && !!memberId,
@@ -33,6 +37,12 @@ export function PortalAccessTab({ memberId }: ExtensionViewProps) {
     queryFn: ({ signal }) => memberRequest(portalAccessContracts.logins.response, `/api/households/${householdId}/portal-logins?offset=${offset}&limit=20`, 'GET', undefined, signal) });
   const pending = useQuery({ queryKey: [...key, 'invitations'], enabled: !!householdId,
     queryFn: ({ signal }) => memberRequest(portalAccessContracts.invitations.response, `/api/households/${householdId}/portal-invitations`, 'GET', undefined, signal) });
+  // Names whose login a payer login is, and offers the household's adults to owners and admins, who choose it.
+  const people = useQuery({ queryKey: ['members', gymId, 'household-members', householdId], enabled: !!householdId,
+    queryFn: ({ signal }) => memberRequest(membersContracts.listMembers.response, `/api/members?householdId=${householdId}&limit=100&offset=0`, 'GET', undefined, signal) });
+  const mayChoose = canStaff(bootstrap.data?.session?.roles ?? [], 'staff.manage');
+  const today = localDate(new Date(), bootstrap.data?.gym.timezone ?? 'UTC');
+  const adults = (people.data?.data ?? []).filter(member => !member.anonymizedAt && (!member.dateOfBirth || hasReachedAge(member.dateOfBirth, adultAge, today)));
   // Set when the logins' read after an action failed: that page lists the logins from before it, and `revoked` holds those just revoked. Only a working read of that same page clears it.
   const [stale, setStale] = useState<{ offset: number; revoked: string[] } | null>(null);
   useEffect(() => { if (users.isSuccess) setStale(current => current?.offset === offset ? null : current); }, [users.isSuccess, offset]);
@@ -41,7 +51,7 @@ export function PortalAccessTab({ memberId }: ExtensionViewProps) {
   const operation = useMutation({ mutationFn: async () => {
     if (!householdId || !edit) return;
     if (edit === 'invite') {
-      const request = { email, scope, memberId: scope === 'member' ? memberId : null };
+      const request = { email, scope, memberId: scope === 'member' ? memberId : payerId || null };
       if (uncertain && delivery === 'email') inviteSend.resend();
       const result = await memberRequest(portalAccessContracts.invite.response, `/api/households/${householdId}/portal-invitations`, 'POST',
         delivery === 'email' ? { ...request, delivery, sendGeneration: inviteSend.generation({ householdId, ...request }) } : { ...request, delivery });
@@ -51,6 +61,7 @@ export function PortalAccessTab({ memberId }: ExtensionViewProps) {
       return unknown;
     } else if (edit.kind === 'withdraw') await memberRequest(portalAccessContracts.revokeInvitation.response, `/api/households/${householdId}/portal-invitations/${edit.invitation.id}`, 'DELETE');
     else if (edit.kind === 'revoke') await memberRequest(membersContracts.revokeHouseholdUser.response, `/api/households/${householdId}/users/${edit.login.id}`, 'DELETE');
+    else if (edit.kind === 'chooseMember') await memberRequest(membersContracts.setHouseholdUserMember.response, `/api/households/${householdId}/users/${edit.login.id}/member`, 'PUT', { memberId: payerId || null });
     else await memberRequest(portalAccessContracts.resetPassword.response, `/api/households/${householdId}/users/${edit.login.id}/password`, 'POST', { newPassword: password });
   }, onSuccess: async (unknown) => {
     const resend = edit && edit !== 'invite' && edit.kind === 'withdraw' && edit.resendCurrent;
@@ -66,6 +77,8 @@ export function PortalAccessTab({ memberId }: ExtensionViewProps) {
   // Every dialog starts from member-only access, so a payer grant is always a deliberate choice.
   const open = (value: typeof edit, address = person.data?.data.email ?? '') => {
     operation.reset(); inviteSend.reset(); setInvitation(null); setEdit(value); setEmail(address); setScope('member'); setDelivery('print'); setPassword('');
+    // An invitation names nobody until staff choose: the household's one member may be the payer's child.
+    setPayerId(value && value !== 'invite' && value.kind === 'chooseMember' ? value.login.memberId ?? '' : '');
   };
   // A password-mode join: after checking the person, staff issue the printed payer invitation for the household's address.
   const confirm = (address: string | null) => { open('invite', address ?? ''); setScope('payer'); };
@@ -76,9 +89,21 @@ export function PortalAccessTab({ memberId }: ExtensionViewProps) {
     && entry.email.trim().toLowerCase() !== currentEmail.toLowerCase();
   const currentEmailNote = currentEmail && <p className="text-sm text-muted-foreground">{t('portal/access:notCurrentEmail', { current: currentEmail })}</p>;
   const error = operation.error;
-  const refusal = !(error instanceof ApiError) ? undefined : edit === 'invite' ? refusalReasons.find(reason => error.reason.includes(reason))
-    : error.reason.includes('own_login') ? 'own_login' : undefined;
-  const label = edit === 'invite' ? 'invite' : edit?.kind === 'reset' ? 'reset' : edit?.kind === 'withdraw' ? 'withdraw' : 'revoke';
+  const refusal = error instanceof ApiError ? refusalReasons.find(reason => error.reason.includes(reason)) : undefined;
+  const label = edit === 'invite' ? 'invite' : edit?.kind ?? 'revoke';
+  const payerName = (login: Login) => {
+    const member = people.data?.data.find(member => member.id === login.memberId);
+    return login.memberId ? member && t('portal/access:usedBy', { name: fullName(member) }) : text('usedByNobody');
+  };
+  // The member a login names stays offered when they no longer count as an adult, so opening the dialog changes nothing.
+  const named = edit && edit !== 'invite' && edit.kind === 'chooseMember' ? people.data?.data.find(member => member.id === edit.login.memberId) : undefined;
+  const offered = named && !adults.includes(named) ? [named, ...adults] : adults;
+  const memberChoice = <div className="space-y-2"><Label htmlFor="portal-payer">{text('payerMember')}</Label>
+    <Select id="portal-payer" aria-describedby="portal-payer-help" disabled={!people.data} value={payerId} onChange={event => setPayerId(event.target.value)}>
+      <option value="">{text('payerNobody')}</option>{offered.map(member => <option key={member.id} value={member.id}>{fullName(member)}</option>)}</Select>
+    <p id="portal-payer-help" className="text-sm text-muted-foreground">{text('payerMemberHelp')}</p>
+    {people.isError && !people.data && <Alert variant="error">{text('peopleFailed')} <Button type="button" variant="outline" onClick={() => void people.refetch()}>{text('retry')}</Button></Alert>}</div>;
+  const choosing = !!edit && edit !== 'invite' && edit.kind === 'chooseMember';
   const submit = (event: FormEvent) => { event.preventDefault(); if (!operation.isPending) operation.mutate(); };
   // The logins are read only once the member is: a member read that fails is the tab's error, retried alone.
   if (person.isPending) return <LoadingState />;
@@ -106,15 +131,17 @@ export function PortalAccessTab({ memberId }: ExtensionViewProps) {
           </div>
         </li>;
       })}</ul></div>}
-    <ul className="space-y-3">{users.data.data.map(login => <li key={login.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4"><div className="min-w-0"><p className="font-medium">{text(login.scope)}</p><p className="break-all text-sm text-muted-foreground">{login.email ?? text('account')}</p>{usesOlderEmail(login) && currentEmailNote}</div><div className="flex flex-wrap gap-2">{!revoked.includes(login.id) && <>{bootstrap.data?.login.password && <Button variant="outline" onClick={() => open({ kind: 'reset', login })}>{text('reset')}</Button>}<Button variant="outline" onClick={() => open({ kind: 'revoke', login })}>{text('revoke')}</Button></>}</div></li>)}</ul>
+    <ul className="space-y-3">{users.data.data.map(login => <li key={login.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4"><div className="min-w-0"><p className="font-medium">{text(login.scope)}</p><p className="break-all text-sm text-muted-foreground">{login.email ?? text('account')}</p>{login.scope === 'payer' && <p className="text-sm text-muted-foreground">{payerName(login)}</p>}{usesOlderEmail(login) && currentEmailNote}</div><div className="flex flex-wrap gap-2">{!revoked.includes(login.id) && <>{mayChoose && login.scope === 'payer' && <Button variant="outline" onClick={() => open({ kind: 'chooseMember', login })}>{text('chooseMember')}</Button>}{bootstrap.data?.login.password && <Button variant="outline" onClick={() => open({ kind: 'reset', login })}>{text('reset')}</Button>}<Button variant="outline" onClick={() => open({ kind: 'revoke', login })}>{text('revoke')}</Button></>}</div></li>)}</ul>
     <Pager offset={offset} total={users.data.pagination.total} onChange={setOffset} previousLabel={text('previous')} nextLabel={text('next')}/>
     {edit && <Dialog key={label} title={text(label)} closeLabel={text('cancel')} onClose={() => { setEdit(null); setPassword(''); }} dismissible={!operation.isPending}>
       <form onSubmit={submit} className="space-y-4">{edit === 'invite' ? <>
         <div className="space-y-2"><Label htmlFor="portal-email">{text('email')}</Label><Input id="portal-email" type="email" required maxLength={254} value={email} onChange={event => setEmail(event.target.value)} /></div>
         <div className="space-y-2"><Label htmlFor="portal-scope">{text('scope')}</Label><Select id="portal-scope" value={scope} onChange={event => setScope(event.target.value as 'payer' | 'member')}><option value="member">{text('member')}</option><option value="payer">{text('payer')}</option></Select></div>
+        {scope === 'payer' && mayChoose && memberChoice}
         <div className="space-y-2"><Label htmlFor="portal-delivery">{text('delivery')}</Label><Select id="portal-delivery" value={delivery} onChange={event => setDelivery(event.target.value as 'email' | 'print')}><option value="print">{text('printDelivery')}</option><option value="email">{text('emailDelivery')}</option></Select></div>
-      </> : edit.kind === 'reset' ? <div className="space-y-2"><Label htmlFor="portal-password">{text('password')}</Label><Input id="portal-password" type="password" autoComplete="new-password" required minLength={12} maxLength={128} value={password} onChange={event => setPassword(event.target.value)} /></div> : <p>{text(edit.kind === 'withdraw' ? 'confirmWithdraw' : 'confirmRevoke')}</p>}
-        {operation.isError && <Alert variant="error" focusOnReveal>{text(refusal ? 'refused_' + refusal : 'failed')}</Alert>}{uncertain && edit === 'invite' && <Alert>{text('sendUncertain')}</Alert>}<Button type="submit" disabled={operation.isPending}>{text(uncertain && edit === 'invite' ? 'sendAgain' : label)}</Button>
+      </> : edit.kind === 'reset' ? <div className="space-y-2"><Label htmlFor="portal-password">{text('password')}</Label><Input id="portal-password" type="password" autoComplete="new-password" required minLength={12} maxLength={128} value={password} onChange={event => setPassword(event.target.value)} /></div> : edit.kind === 'chooseMember' ? memberChoice
+        : <><p>{text(edit.kind === 'withdraw' ? 'confirmWithdraw' : 'confirmRevoke')}</p>{edit.kind === 'revoke' && edit.login.hidesStaffNotes && <Alert>{text('revokeOpensNotes')}</Alert>}</>}
+        {operation.isError && <Alert variant="error" focusOnReveal>{text(refusal ? 'refused_' + refusal : 'failed')}</Alert>}{uncertain && edit === 'invite' && <Alert>{text('sendUncertain')}</Alert>}<Button type="submit" disabled={operation.isPending || (choosing && !people.data)}>{text(uncertain && edit === 'invite' ? 'sendAgain' : choosing ? 'save' : label)}</Button>
       </form>
     </Dialog>}
   </section>;

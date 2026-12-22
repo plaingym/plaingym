@@ -66,9 +66,11 @@ exists. The page is `/display/<token>/leaderboard`.
 * **Members under 18**, on the gym's local date, show only when **Include members under 18** is on (off by
   default). A birth date decides. A member without one counts as an adult only when a payer login of their
   household is linked to them; otherwise they count as under 18, also when they are their household's only member.
-  Joining online, an onboarding link and a payer invitation from **Portal access** all make payer logins linked to
-  no member, so paying for themselves isn't enough. The settings say how many members are left out only for this
-  reason, counting those the board could otherwise show. To show an adult left out this way, add their birth date.
+  A payer login is linked to nobody until an owner or admin says whose it is, so paying for themselves isn't
+  enough. The settings say how many members are left out only for this reason, counting those the board could
+  otherwise show. To show an adult left out this way, add their birth date, or choose them as the user of their
+  household's payer login (**Choose whose login** under **Portal access**; see
+  [member-portal.md](member-portal.md#2-give-members-a-login)).
 * **The board** names the top 10 members with at least one check-in, most first, drawn in the gym's
   [board style](#board-styles) (**Gym pulse** names no one). Members with the same count share a place (1, 2, 2, 4)
   and are listed by name.

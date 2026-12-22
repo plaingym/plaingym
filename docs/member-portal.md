@@ -42,6 +42,8 @@ from the member's profile, on its **Portal access** tab:
    * **This member only**: an adult sees only their own profile and bookings. It needs
      a date of birth showing the person is at least 18. Children use their payer's
      login.
+
+   For a payer, an owner or admin can also answer **Whose login is this?** (below).
 3. Choose **Send email** or **Print private link** and select **Invite**. The invitation
    expires after seven days, and **Revoke invitation** stops its link working.
    Nobody has access until they accept it.
@@ -53,6 +55,23 @@ If the gym rejects an invitation, the dialog explains when the address is alread
 linked to the household, the member already has a login, the address belongs to staff,
 or the member needs an adult date of birth. To change an existing login's access,
 revoke it and invite the person again with the intended access.
+
+**Whose login a payer login is.** A payer login belongs to a household, and doesn't say
+which of its members signs in with it: the payer may be a parent who doesn't train. The
+app never guesses. Owners and admins can say so under **Whose login is this?**, on a payer
+invitation or later with **Choose whose login** on the login: one of the household's adult
+members, with or without a date of birth, or nobody. Each login row shows the choice
+(**Used by**), and each change is audited. A member has at most one login, and a member
+recorded as under 18 can't be chosen. The choice changes nothing the login sees or does
+for the household. It does mean that:
+
+* a member without a date of birth counts as an adult, so they appear on the
+  [weekly leaderboard](gym-displays.md) and decide their own photo and choices;
+* a coach or front desk user can't open the [staff notes](security-model.md) about
+  themselves, and can open those about the rest of their household.
+
+A member with their own **This member only** login keeps an adult date of birth: it can't
+be cleared, or changed to one under 18, until that login is revoked.
 
 What the member sees when they accept depends on your email setup:
 
@@ -88,7 +107,9 @@ shows the refusal so staff can invite the member with another address.
 
 Revoking a login (**Revoke access**) removes access at once, including an open
 session. Front desk can't revoke their own login, since it is what hides the staff
-notes about them; someone else has to. A person with logins to several households
+notes about them; someone else has to. When revoking a coach's or front desk user's login
+would open those notes to them, the dialog says so: link their staff profile to their
+member first to keep the notes hidden. A person with logins to several households
 picks one when they sign in and can switch from the portal header.
 **Account** → **Your account** shows their sign-in email and lets them change it. They first give their current password
 (where they have one and the gym has password sign-in on) or open a link sent to

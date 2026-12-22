@@ -104,7 +104,9 @@ show; a read that fails later keeps the summary on screen. Every read uses
 the open household's cache key and checks the response's household before display.
 
 The portal-access member tab supports email or printed invitations, revocation,
-and protected password resets when password login is enabled. Server permissions
+and protected password resets when password login is enabled. Owners and admins also
+choose which adult of the household uses a payer login, and revoking a login that hides
+the staff notes about its user says so. Server permissions
 are authoritative. A printed URL is displayed in full with wrapping so it remains
 readable on paper.
 

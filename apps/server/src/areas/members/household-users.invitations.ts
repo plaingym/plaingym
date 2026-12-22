@@ -15,7 +15,7 @@ import { notFound } from '../../core/interfaces/common.js';
 import type { JobRegistration } from '../../core/registry.js';
 import type { PostgresJobs } from '../../infra/jobs/postgres.js';
 import { assertCanResetPassword } from '../staff/auth.reset.js';
-import { assertPortalLoginTarget } from './household-users.js';
+import { assertMayNamePayer, assertPortalLoginTarget } from './household-users.js';
 import { readReaderLocale } from './reader-language.js';
 
 const t = createContextTranslator();
@@ -65,8 +65,9 @@ async function grant(tx: Transaction, gymId: string, binding: PortalInvitationBi
   await assertLoginKept(tx, binding.userId);
   const [created] = await tx.insert(householdUsers).values({ gymId, householdId: binding.householdId, userId: binding.userId, scope: binding.scope, memberId: binding.memberId, createdAt: clock.now() }).onConflictDoNothing().returning();
   const login = created ?? (await tx.select().from(householdUsers).where(and(eq(householdUsers.householdId, binding.householdId), eq(householdUsers.userId, binding.userId))).for('update'))[0];
-  // An existing link with another role, or a member already linked to another login, is a conflict.
-  if (!login || login.scope !== binding.scope || login.memberId !== binding.memberId) throw new AppError('conflict', 'Portal login already linked');
+  // An existing link with another role, or a member already linked to another login, is a conflict. A claim that names nobody
+  // finds its login as staff left it, whoever they have since said it belongs to.
+  if (!login || login.scope !== binding.scope || binding.memberId !== null && login.memberId !== binding.memberId) throw new AppError('conflict', 'Portal login already linked');
   return login;
 }
 async function lockOnboardingLink(tx: Transaction, linkId: string, clock: Clock) {
@@ -125,12 +126,13 @@ export function createPortalInvitationService(options: PortalInvitationOptions) 
         const reservation = command && await deliveries.reserve(tx, actor.gymId, command.key, command.digest);
         await refuseStaff(tx, userId, 'staff_account');
         await assertPortalLoginTarget(tx, householdId, input.memberId ?? null, input.scope, actor.clock, actor.timezone, { includeRefusalReason: true });
+        if (input.scope === 'payer' && input.memberId) await assertMayNamePayer(tx, actor.userId);
         if ((await tx.select({ id: householdUsers.id }).from(householdUsers).where(and(eq(householdUsers.householdId, householdId), eq(householdUsers.userId, userId))))[0])
           throw new AppError('conflict', 'Portal login already linked', { reason: ['already_linked_household'] });
         if (input.memberId && (await tx.select({ id: householdUsers.id }).from(householdUsers).where(eq(householdUsers.memberId, input.memberId)))[0])
           throw new AppError('conflict', 'Portal login already linked', { reason: ['member_has_login'] });
         const binding = { userId, householdId, scope: input.scope, memberId: input.memberId ?? null };
-        const issued = await store.issue(tx, actor.gymId, binding, actor.clock);
+        const issued = await store.issue(tx, actor.gymId, binding, actor.clock, { replacePayer: true });
         await writeAudit(tx, { gymId: actor.gymId, actorKind: 'user', actorUserId: actor.userId, action: 'household_user.invited', targetType: 'household', targetId: householdId,
           after: { userId, scope: binding.scope, memberId: binding.memberId }, occurredAt: actor.clock.now() });
         const invitation = { userId, scope: binding.scope, memberId: binding.memberId, expiresAt: issued.expiresAt.toISOString() };

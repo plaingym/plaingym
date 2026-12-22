@@ -356,6 +356,8 @@ test('staff requests that join two households\' records are refused and change n
     { key: 'DELETE /api/households/{householdId}/users/{householdUserId}', method: 'DELETE', path: `/api/households/${family.id}/users/${loginA.id}` },
     { key: 'POST /api/households/{householdId}/users/{householdUserId}/password', method: 'POST', path: `/api/households/${own}/users/${loginB.id}/password`,
       body: { newPassword: 'cross-household-password' } },
+    { key: 'PUT /api/households/{householdId}/users/{householdUserId}/member', method: 'PUT', path: `/api/households/${own}/users/${loginB.id}/member`, body: { memberId: null } },
+    { key: 'PUT /api/households/{householdId}/users/{householdUserId}/member', method: 'PUT', path: `/api/households/${own}/users/${loginA.id}/member`, body: { memberId: memberB } },
     { key: 'POST /api/households/{householdId}/users', method: 'POST', path: `/api/households/${own}/users`, body: { userId: loginB.userId, scope: 'member', memberId: memberB } },
     { key: 'POST /api/households/{householdId}/portal-invitations', method: 'POST', path: `/api/households/${own}/portal-invitations`,
       body: { email: `cross-${crypto.randomUUID()}@example.invalid`, delivery: 'print', scope: 'member', memberId: memberB } },

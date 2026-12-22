@@ -21,7 +21,9 @@ const refusalHint = "The join couldn't set up a portal login for this address be
 let loginsFail = false, failReadsAfterRevoke = false, ownLogin = false;
 let outstanding: unknown[] = [], fail = false, listFails = false, uncertain = false, memberFails = false;
 let memberEmail: string | null, logins: unknown[], refused: boolean, inviteError: { status: number; reason?: string[] } | undefined;
+let people: unknown[], peopleFail: boolean, chooseError: { status: number; reason: string } | undefined;
 const generations: string[] = [];
+const sent: unknown[] = [];
 const calls: [string, string][] = [];
 function stubFetch() {
   vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
@@ -30,10 +32,22 @@ function stubFetch() {
     const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
     if (path === `/api/households/${homeId}/portal-invitations` && method === 'POST') {
       if (inviteError) return json({ error: { code: 'request_failed', ...(inviteError.reason ? { details: { reason: inviteError.reason } } : {}) } }, inviteError.status);
-      generations.push((JSON.parse(String(init?.body)) as { sendGeneration: string }).sendGeneration);
+      const body = JSON.parse(String(init?.body)) as { sendGeneration: string; delivery: string };
+      sent.push(body);
+      if (body.delivery === 'print') return json({ data: { delivery: 'print', invitationUrl: 'https://gym.example.test/invite#token', invitation: { userId: memberId, scope: 'payer', memberId: null, expiresAt: invitation.expiresAt } } });
+      generations.push(body.sendGeneration);
       return json({ data: { delivery: 'email', invitation: { userId: memberId, scope: 'member', memberId, expiresAt: invitation.expiresAt }, ...(uncertain ? { outcome: 'unknown' } : {}) } });
     }
     if (path === '/api/members/' + memberId) return memberFails ? json({ error: { code: 'internal' } }, 500) : json({ data: { ...person, email: memberEmail } });
+    if (path === `/api/members?householdId=${homeId}&limit=100&offset=0`) return peopleFail ? json({ error: { code: 'internal' } }, 500)
+      : json({ data: people, pagination: { limit: 100, offset: 0, total: people.length } });
+    if (path === `/api/households/${homeId}/users/${login.id}/member` && method === 'PUT') {
+      if (chooseError) return json({ error: { code: 'request_failed', details: { reason: [chooseError.reason] } } }, chooseError.status);
+      const body = JSON.parse(String(init?.body)) as { memberId: string | null };
+      sent.push(body); logins = logins.map(row => ({ ...row as object, memberId: body.memberId }));
+      const { id, householdId, userId, createdAt } = login;
+      return json({ data: { id, householdId, userId, scope: 'payer', memberId: body.memberId, createdAt } });
+    }
     if (path === `/api/households/${homeId}/users/${login.id}` && method === 'DELETE') {
       if (ownLogin) return json({ error: { code: 'forbidden', details: { reason: ['own_login'] } } }, 403);
       logins = []; loginsFail = failReadsAfterRevoke; return json({ data: null }); }
@@ -48,15 +62,16 @@ function stubFetch() {
     return json({ error: { code: 'not_found' } }, 404);
   }));
 }
-function start() {
-  const data: ShellBootstrap = { gym: { id: homeId, name: 'Test gym', timezone: 'UTC', currency: 'USD', enabledModules: [] }, session: { userId: memberId, displayName: 'Test User', roles: ['front_desk'], member: false }, login: { password: true, magicLink: false } };
+function start(role: 'owner' | 'front_desk' = 'front_desk') {
+  const data: ShellBootstrap = { gym: { id: homeId, name: 'Test gym', timezone: 'UTC', currency: 'USD', enabledModules: [] }, session: { userId: memberId, displayName: 'Test User', roles: [role], member: false }, login: { password: true, magicLink: false } };
   vi.mocked(useBootstrap).mockReturnValue(new QueryObserver(new QueryClient(), { queryKey: ['bootstrap'], initialData: data, queryFn: async () => data }).getCurrentResult());
   const cache = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return { ...render(<QueryClientProvider client={cache}><PortalAccessTab memberId={memberId}/></QueryClientProvider>), cache };
 }
 beforeEach(() => {
   sessionStorage.clear(); uncertain = false; generations.length = 0; outstanding = [invitation]; fail = false; listFails = false; memberFails = false; calls.length = 0;
-  loginsFail = false; failReadsAfterRevoke = false; ownLogin = false; memberEmail = null; logins = []; refused = false; inviteError = undefined; stubFetch();
+  loginsFail = false; failReadsAfterRevoke = false; ownLogin = false; memberEmail = null; logins = []; refused = false; inviteError = undefined;
+  people = [person]; peopleFail = false; chooseError = undefined; sent.length = 0; stubFetch();
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -221,6 +236,94 @@ describe('portal access tab invitation guidance', () => {
       expect(calls.filter(([method]) => method === 'POST')).toEqual([]);
     }
     expect(calls).toContainEqual(['DELETE', `/api/households/${homeId}/portal-invitations/${inviteId}`]);
+  });
+});
+
+describe('whose login a payer login is', () => {
+  const payerLogin = { ...login, scope: 'payer', memberId: null, email: 'payer@example.test' };
+  const undated = { ...person, id: '019ab4f0-0000-7000-8000-000000000005', firstName: 'Robin', dateOfBirth: null };
+  const child = { ...person, id: '019ab4f0-0000-7000-8000-000000000006', firstName: 'Sam', dateOfBirth: '2020-01-01' };
+  const erased = { ...person, id: '019ab4f0-0000-7000-8000-000000000007', firstName: 'Erased', anonymizedAt: person.createdAt };
+  const field = 'Whose login is this?', choose = 'Choose whose login';
+  beforeEach(() => { outstanding = []; logins = [payerLogin]; people = [person, undated, child, erased]; });
+  const options = () => within(screen.getByLabelText(field)).getAllByRole('option').map(option => option.textContent);
+
+  it('lets an owner choose an adult or nobody, and shows the choice on the login', async () => {
+    const user = userEvent.setup(); start('owner');
+    await screen.findByText('Nobody chosen as its user');
+    await user.click(screen.getByRole('button', { name: choose }));
+    await waitFor(() => expect(options()).toEqual(['Nobody chosen', 'Alex Smith', 'Robin Smith']));
+    await user.selectOptions(screen.getByLabelText(field), 'Robin Smith');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Used by Robin Smith');
+    await user.click(screen.getByRole('button', { name: choose }));
+    expect((screen.getByLabelText(field) as HTMLSelectElement).value).toBe(undated.id);
+    await user.selectOptions(screen.getByLabelText(field), 'Nobody chosen');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    await screen.findByText('Nobody chosen as its user');
+    expect(sent).toEqual([{ memberId: undated.id }, { memberId: null }]);
+  });
+  it('keeps a member already chosen on offer after they are recorded as a child', async () => {
+    logins = [{ ...payerLogin, memberId: child.id }];
+    const user = userEvent.setup(); start('owner');
+    await screen.findByText('Used by Sam Smith');
+    await user.click(screen.getByRole('button', { name: choose }));
+    expect(options()).toEqual(['Nobody chosen', 'Sam Smith', 'Alex Smith', 'Robin Smith']);
+    expect((screen.getByLabelText(field) as HTMLSelectElement).value).toBe(child.id);
+  });
+  it.each([
+    [409, 'member_has_login', 'This member already has a portal login.'],
+    [400, 'recorded_child', "This member is recorded as under 18, so a payer login can't be theirs."],
+  ])('explains refusal %s %s and keeps the dialog', async (status, reason, message) => {
+    chooseError = { status, reason };
+    const user = userEvent.setup(); start('owner');
+    await user.click(await screen.findByRole('button', { name: choose }));
+    await waitFor(() => expect(options()).toHaveLength(3));
+    await user.selectOptions(screen.getByLabelText(field), 'Alex Smith');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(message);
+    expect(screen.getByRole('dialog', { name: choose })).toBeDefined();
+  });
+  it('blocks the choice while the household\'s members can\'t be read, and offers a retry', async () => {
+    peopleFail = true; const user = userEvent.setup(); start('owner');
+    await user.click(await screen.findByRole('button', { name: choose }));
+    expect((await screen.findByRole('alert')).textContent).toContain("couldn't load the household's members");
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    peopleFail = false; await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(options()).toHaveLength(3));
+    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+  it('offers the choice on a payer invitation only, naming nobody by default', async () => {
+    const user = userEvent.setup(); start('owner');
+    const invite = async (pick?: string) => {
+      await user.click(await screen.findByRole('button', { name: 'Invite' }));
+      expect(screen.queryByLabelText(field)).toBeNull();
+      await user.selectOptions(screen.getByLabelText('Access'), 'payer');
+      expect((screen.getByLabelText(field) as HTMLSelectElement).value).toBe('');
+      if (pick) await user.selectOptions(screen.getByLabelText(field), pick);
+      await user.type(screen.getByLabelText('Login email'), 'new@example.test');
+      await user.click(screen.getByRole('dialog').querySelector('button[type=submit]')!);
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    };
+    await screen.findByText('Nobody chosen as its user');
+    await invite(); await invite('Robin Smith');
+    expect(sent).toEqual([expect.objectContaining({ scope: 'payer', memberId: null }), expect.objectContaining({ scope: 'payer', memberId: undated.id })]);
+  });
+  it('shows front desk whose login it is without the choice', async () => {
+    logins = [{ ...payerLogin, memberId: person.id }];
+    const user = userEvent.setup(); start();
+    await screen.findByText('Used by Alex Smith');
+    expect(screen.queryByRole('button', { name: choose })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Invite' }));
+    await user.selectOptions(screen.getByLabelText('Access'), 'payer');
+    expect(screen.queryByLabelText(field)).toBeNull();
+  });
+  it.each([true, undefined])('says when revoking opens the staff notes about its user (%s)', async (hidesStaffNotes) => {
+    logins = [{ ...payerLogin, ...(hidesStaffNotes ? { hidesStaffNotes } : {}) }];
+    const user = userEvent.setup(); start();
+    await user.click(await screen.findByRole('button', { name: 'Revoke access' }));
+    const notice = within(screen.getByRole('dialog')).queryByText(/they can open those notes/);
+    expect(notice?.textContent.includes('link their staff profile') ?? false).toBe(!!hidesStaffNotes);
   });
 });
 

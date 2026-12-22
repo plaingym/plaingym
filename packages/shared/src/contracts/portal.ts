@@ -366,8 +366,10 @@ export const portalHouseholdChoicesResponseSchema = z.strictObject({ data: z.str
   current: idSchema.nullable(), households: z.array(portalHouseholdChoiceSchema),
 }) });
 export const portalHouseholdSelectionRequestSchema = z.strictObject({ householdId: idSchema });
+/** `hidesStaffNotes` marks a coach's or front desk user's login that keeps staff notes from them: revoking it opens those notes to them. */
+const portalLoginDetails = { email: z.email().optional(), hidesStaffNotes: z.literal(true).optional() };
 export const portalAccessContracts = {
-  logins: { method: 'get', path: '/api/households/{householdId}/portal-logins', permission: { kind: 'staff', capability: 'portal_access.manage' }, params: householdParamsSchema, query: paginationSchema, response: listResponseSchema(z.discriminatedUnion('scope', [householdUserSchema.options[0].extend({ email: z.email().optional() }), householdUserSchema.options[1].extend({ email: z.email().optional() })]))
+  logins: { method: 'get', path: '/api/households/{householdId}/portal-logins', permission: { kind: 'staff', capability: 'portal_access.manage' }, params: householdParamsSchema, query: paginationSchema, response: listResponseSchema(z.discriminatedUnion('scope', [householdUserSchema.options[0].extend(portalLoginDetails), householdUserSchema.options[1].extend(portalLoginDetails)]))
     // Present while a password-mode join's address awaits staff confirmation: check the person, then issue a printed payer invitation.
     .extend({
       awaitingConfirmation: z.strictObject({ email: z.string().max(254).nullable() }).optional(),

@@ -1455,16 +1455,24 @@ or signed copies.
 * **Staff notes** on a member are readable by every staff role (`members.read`) and
   changed with `members.manage`, except that a coach or front desk user can neither
   read nor change the notes on their own member: one their portal login or their
-  staff profile is linked to. A payer login made by joining online or by a payer
-  invitation is linked to no member, so it doesn't say which member of the household
-  is its user. The notes on every member of that household are then refused, except
-  a recorded child (under 18 on the gym's date), until the user's staff profile is
-  linked to their member there. A staff user with neither a portal login nor a linked
-  staff profile can't be recognised, so nothing is hidden from them. Owners and
-  admins can open all notes. So that front desk can't open the notes about themselves
-  another way, they can't remove their own portal login (an owner, admin or colleague
-  can), nor record a child's birth date on a member the unlinked login may be. Like
-  medical notes they never reach the portal, signed links, the kiosk, the gym's
+  staff profile is linked to. A payer login names no member until an owner or admin
+  says whose it is (on the invitation, or on the login with
+  `PUT /api/households/{householdId}/users/{householdUserId}/member`, which needs
+  `portal_access.manage` and `staff.manage`; front desk can't name one). Until then it
+  doesn't say which member of the household is its user, so the notes on every member of
+  that household are refused, until the login or the user's staff profile is linked to
+  their member there. A recorded child (under 18 on the gym's date) is the exception,
+  which keeps their notes open to a parent who coaches, unless the child may be the user:
+  their email is the login's address, or they are the household's only member. A staff
+  user with neither a portal login nor a linked staff profile can't be recognised, so
+  nothing is hidden from them; revoking a login that hides the notes says so first.
+  Owners and admins can open all notes. So that front desk can't open the notes about
+  themselves another way, they can't remove their own portal login (an owner, admin or
+  colleague can), nor make a change that would open them while the login names nobody:
+  a child's birth date on a member who may be them, another email on that child, or a
+  second member in that child's household. The email match follows the login's current
+  address, which its user can change under **Your account**, so for staff under 18 link the
+  staff profile to their member. Like medical notes they never reach the portal, signed links, the kiosk, the gym's
   display pages or a public page; the gym's data export, for owners and admins,
   includes them.
 * **Audit.** State-changing actions write an `audit_events` row (the app role can

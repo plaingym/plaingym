@@ -18,7 +18,7 @@ function actor(context: RequestContext) {
   return { gymId: context.gym.gymId, timezone: context.gym.timezone, actor: { kind: 'user' as const, userId: context.principal.userId } };
 }
 export function createPortalAccessRoutes(service = createHouseholdUsersService()) {
-  const list = contracts.listHouseholdUsers, create = contracts.createHouseholdUser, revoke = contracts.revokeHouseholdUser;
+  const list = contracts.listHouseholdUsers, create = contracts.createHouseholdUser, revoke = contracts.revokeHouseholdUser, setMember = contracts.setHouseholdUserMember;
   const details = portalAccessContracts.logins;
   return [
     route({ ...details, request: { params: details.params, query: details.query }, responses: { 200: { description: 'Household logins with email addresses', content: { 'application/json': { schema: details.response } } } } }, async ctx => {
@@ -26,8 +26,10 @@ export function createPortalAccessRoutes(service = createHouseholdUsersService()
       const [result, emails, awaitingConfirmation, inviteRefused] = await Promise.all([service.list(identity.gymId, householdId, ctx.req.valid('query')),
         service.loginEmails(identity.gymId, householdId), service.awaitingConfirmation(identity.gymId, householdId),
         service.inviteRefused(identity.gymId, householdId)]);
+      const hiding = await service.hidingStaffNotes(identity.gymId, householdId, emails);
       ctx.header('Cache-Control', 'no-store');
-      return ctx.json({ ...result, data: result.data.map(row => { const email = emails.find(email => email.id === row.id)?.email; return { ...row, ...(email ? { email } : {}) }; }),
+      return ctx.json({ ...result, data: result.data.map(row => { const email = emails.find(email => email.id === row.id)?.email;
+        return { ...row, ...(email ? { email } : {}), ...(hiding.has(row.id) ? { hidesStaffNotes: true as const } : {}) }; }),
         ...(awaitingConfirmation ? { awaitingConfirmation } : {}), ...(inviteRefused ? { inviteRefused } : {}) }, 200);
     }),
     route({ ...list, request: { params: list.params, query: list.query }, responses: { 200: { description: 'Household logins', content: { 'application/json': { schema: list.response } } } } }, async ctx => {
@@ -37,6 +39,12 @@ export function createPortalAccessRoutes(service = createHouseholdUsersService()
     }),
     route({ ...create, request: { params: create.params, body: { required: true, content: { 'application/json': { schema: create.body } } } }, responses: { 200: { description: 'Household login created', content: { 'application/json': { schema: create.response } } } } }, async ctx => {
       const result = await service.create(actor(ctx.get('context')), ctx.req.valid('param').householdId, ctx.req.valid('json'));
+      ctx.header('Cache-Control', 'no-store');
+      return ctx.json({ data: result }, 200);
+    }),
+    route({ ...setMember, request: { params: setMember.params, body: { required: true, content: { 'application/json': { schema: setMember.body } } } }, responses: { 200: { description: 'Whose login the payer login is', content: { 'application/json': { schema: setMember.response } } } } }, async ctx => {
+      const params = ctx.req.valid('param');
+      const result = await service.setMember(actor(ctx.get('context')), params.householdId, params.householdUserId, ctx.req.valid('json').memberId);
       ctx.header('Cache-Control', 'no-store');
       return ctx.json({ data: result }, 200);
     }),
