@@ -22,6 +22,11 @@ export function erasedRestoreDigest(address: string) {
 /** Cancellation and restore notice keys contain IDs only. Kept in SQL so erasure never loads the gym's notice history. */
 export const noticeMemberId = sql<string>`split_part(${emailDeliveries.key}, ':', 3)`;
 export const smsRecipientIncludes = (memberId: string) => sql<boolean>`${announcementSmsRecipients.memberIds} @> ${JSON.stringify([memberId])}::jsonb`;
+/**
+ * A class notice text whose reserved group or its phone's consent holders include the member. Only rows that list the
+ * holders: without them, the reservation could no longer tell which phone a cleared row reached.
+ */
+export const smsNoticeIncludes = (memberId: string) => sql<boolean>`(${smsDeliveries.commandResult} ? 'holderIds' and (${smsDeliveries.commandResult} -> 'memberIds' @> ${JSON.stringify([memberId])}::jsonb or ${smsDeliveries.commandResult} -> 'holderIds' @> ${JSON.stringify([memberId])}::jsonb))`;
 export const thirdSmsKeyPart = sql<string>`split_part(${smsDeliveries.key}, ':', 3)`;
 
 // Legacy campaign keys have a household ID and a k1 HMAC suffix, but no member attribution.

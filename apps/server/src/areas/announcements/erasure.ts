@@ -7,7 +7,7 @@ import { restoreNoticeKeyPrefix } from './restored.js';
 import { restoreSmsKeyPrefix } from './restored.sms.js';
 import { announcementSmsKey } from './send.sms.js';
 import { erasedAddressDigest, erasedCampaignSmsKey, erasedRestoreDigest, legacyCampaignSmsKey,
-  noticeMemberId, recipientAddressDigest, recipientDeliveryKey, smsRecipientIncludes, thirdSmsKeyPart } from './erasure.sql.js';
+  noticeMemberId, recipientAddressDigest, recipientDeliveryKey, smsNoticeIncludes, smsRecipientIncludes, thirdSmsKeyPart } from './erasure.sql.js';
 
 async function forgetAnnouncementSms(tx: Transaction, gymId: string, memberId: string, deleting: boolean) {
   const rows = await tx.select().from(announcementSmsRecipients).where(and(eq(announcementSmsRecipients.gymId, gymId),
@@ -58,20 +58,22 @@ export async function keepAnnouncementOptOut(tx: Transaction, gymId: string, mem
  * Another member still at that email address could then get a copy of an announcement that is still being sent.
  *
  * Texts: the member leaves shared announcement groups, and a pending group keeps its phone digest for the members who
- * remain, so their text still goes once. Announcement and member-keyed cancellation and restore text records lose their digests.
+ * remain, so their text still goes once. Announcement records lose their digests, and so do cancellation and restore text
+ * records keyed by the member or listing them (`smsNoticeIncludes`), which then match later groups by ID (`matchingRows`).
  * Older card campaign keys that end in a phone digest are rewritten to an ID-only key that still prevents replay.
  */
 export async function forgetErasedAddressDigests(tx: Transaction, gymId: string, memberId: string, erasedAddress?: string | null, deleting = false): Promise<void> {
   memberId = memberId.toLowerCase();
   await forgetAnnouncementSms(tx, gymId, memberId, deleting);
   // A class notice text is keyed by its group's first member, with `.<n>` when that member was regrouped after a retry.
-  const memberKeyed = or(eq(thirdSmsKeyPart, memberId), like(thirdSmsKeyPart, `${memberId}.%`));
+  // One keyed by another member still went to this member's phone when its group or the phone's consent holders list them.
+  const theirPhone = or(eq(thirdSmsKeyPart, memberId), like(thirdSmsKeyPart, `${memberId}.%`), smsNoticeIncludes(memberId));
   await tx.update(smsDeliveries).set({ commandDigest: null }).where(and(eq(smsDeliveries.gymId, gymId),
     gte(smsDeliveries.key, cancellationSmsKeyPrefix), lt(smsDeliveries.key, 'schedule-cancel-smt'),
-    isNotNull(smsDeliveries.commandDigest), memberKeyed));
+    isNotNull(smsDeliveries.commandDigest), theirPhone));
   await tx.update(smsDeliveries).set({ commandDigest: null }).where(and(eq(smsDeliveries.gymId, gymId),
     gte(smsDeliveries.key, restoreSmsKeyPrefix), lt(smsDeliveries.key, 'schedule-restore-smt'),
-    isNotNull(smsDeliveries.commandDigest), memberKeyed));
+    isNotNull(smsDeliveries.commandDigest), theirPhone));
   const [member] = await tx.select({ householdId: members.householdId }).from(members)
     .where(and(eq(members.gymId, gymId), eq(members.id, memberId)));
   if (member) await tx.update(smsDeliveries).set({ key: erasedCampaignSmsKey }).where(and(eq(smsDeliveries.gymId, gymId),

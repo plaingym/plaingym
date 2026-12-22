@@ -1473,8 +1473,12 @@ or signed copies.
   last member is erased. Provider error 21610 withdraws all consents at that number
   in the gym, with identifier-only audits. `sms_deliveries` holds no readable phone
   or body. Phone digests use `createKeyedCommandDigest` under `AUTH_SECRET`.
-  Erasure clears the keyed phone digests from the member's announcement and
-  member-keyed class cancellation and restore delivery records. New card campaign deliveries
+  Erasure clears the keyed phone digests from the member's announcement records and
+  from every class cancellation and restore record for a phone they shared: those keyed
+  by them, and those listing them among the members it covered or who had consented for
+  the phone. Such a record then prevents a second text by member and household IDs and
+  consent dates alone. One written before records listed the consent holders loses its
+  digest only when the member it is keyed by is erased. New card campaign deliveries
   use recipient IDs, and erasure replaces older digest-keyed reservations in
   that household with identifier-only keys that still prevent replay. Delivery state is
   retained permanently; daily usage is install-local. Neither is exported. Demo

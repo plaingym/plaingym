@@ -14,6 +14,7 @@ import { createServerRegistry } from '../../core/registry.js';
 import { FakeEmail } from '../../infra/email/index.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
 import { createSmsPhoneDigest, DeliveryError, FakeSms, SmsRecheckBusy, type Sms } from '../../infra/sms/index.js';
+import { createMembersService } from '../members/members.js';
 import { createScheduleService } from '../schedule/schedule.js';
 import { createCancellationNotice } from './cancellation.js';
 import { forgetErasedAddressDigests } from './erasure.js';
@@ -34,12 +35,14 @@ async function fixture(scope: typeof db.forGym = db.forGym) {
   const session = await factory('classSessions', gymId, { name: 'Evening practice', capacity: 5,
     startsAt: new Date('2026-11-11T00:30:00Z'), endsAt: new Date('2026-11-11T01:30:00Z') });
   await factory('classSessionPrograms', gymId, { sessionId: session.id });
+  // The family and Ari consented the day before; a test's later changes carry the clock's own time.
+  const consentedAt = new Date(clock.now().getTime() - 86_400_000);
   const home = await factory('households', gymId, { email: 'parent@example.test', phone, phoneE164: phone,
-    smsNoticesConsentAt: clock.now(), smsNoticesConsentSource: 'staff' });
+    smsNoticesConsentAt: consentedAt, smsNoticesConsentSource: 'staff' });
   const mia = await factory('members', gymId, { householdId: home.id, firstName: 'Mia', lastName: 'First' });
   const noa = await factory('members', gymId, { householdId: home.id, firstName: 'Noa', lastName: 'Second' });
   const ari = await factory('members', gymId, { firstName: 'Ari', lastName: 'Third', email: 'ari@example.test', phone: own, phoneE164: own,
-    smsNoticesConsentAt: clock.now(), smsNoticesConsentSource: 'staff' });
+    smsNoticesConsentAt: consentedAt, smsNoticesConsentSource: 'staff' });
   for (const [member, status] of [[mia, 'booked'], [noa, 'waitlisted'], [ari, 'booked']] as const)
     await factory('classBookings', gymId, { sessionId: session.id, memberId: member.id, bookedBy: user.id, status,
       waitlistPosition: status === 'waitlisted' ? 1 : null });
@@ -181,9 +184,11 @@ it('clears restore notice digests when a member is erased', async () => {
   await db.forGym(f.gymId, tx => forgetErasedAddressDigests(tx, f.gymId, f.noa.id, 'parent@example.test'));
   let after = await digests();
   expect(after.email[f.mia.id]).toBeNull(); expect(after.email[f.ari.id]).toBeTruthy();
+  // The text keyed by Mia went to the phone Noa shared.
+  expect(after.sms[f.mia.id]).toBeNull(); expect(after.sms[f.ari.id]).toBeTruthy();
   await db.forGym(f.gymId, tx => forgetErasedAddressDigests(tx, f.gymId, f.ari.id));
   after = await digests();
-  expect(after.email[f.ari.id]).toBeNull(); expect(after.sms[f.ari.id]).toBeNull(); expect(after.sms[f.mia.id]).toBeTruthy();
+  expect(after.email[f.ari.id]).toBeNull(); expect(after.sms[f.ari.id]).toBeNull();
 });
 
 const usage = (gymId: string) => db.forGym(gymId, tx => tx.select().from(smsDailyUsage));
@@ -462,9 +467,10 @@ it('records whom a narrowed restore text named, so a first member it left out is
   await expect(f.notice.run(payload, f.gymId)).rejects.toThrow();
   expect(f.sms.messages.map(message => message.to)).toEqual([phone]);
   expect(f.sms.messages[0]!.body).toContain(second!.firstName); expect(f.sms.messages[0]!.body).not.toContain(first!.firstName);
-  expect(atSend).toEqual({ memberIds: [first!.id, second!.id], namedIds: [second!.id] });
-  expect(await states(f.gymId)).toContainEqual({ key: prefix + first!.id, state: 'accepted',
-    commandResult: { memberIds: [first!.id, second!.id], namedIds: [second!.id] } });
+  const stored = { memberIds: [first!.id, second!.id], namedIds: [second!.id], holderIds: [first!.id, f.home.id].sort(),
+    reservedAt: f.clock.now().toISOString() };
+  expect(atSend).toEqual(stored);
+  expect(await states(f.gymId)).toContainEqual({ key: prefix + first!.id, state: 'accepted', commandResult: stored });
 
   await consentedPhone(f, first!.id, newOwn);
   await f.notice.run(payload, f.gymId); await f.notice.run(payload, f.gymId);
@@ -480,6 +486,22 @@ it('records whom a narrowed restore text named, so a first member it left out is
 
 const byId = <T extends { id: string }>(...rows: T[]) => rows.sort((a, b) => (a.id < b.id ? -1 : 1));
 const sentTo = (f: Awaited<ReturnType<typeof fixture>>) => f.sms.messages.map(message => message.to);
+/** Erases the member as staff do, clearing their phone, consent and delivery digests in one transaction. */
+const erase = (f: Awaited<ReturnType<typeof fixture>>, memberId: string) => createMembersService({ scope: db.forGym, clock: f.clock }).eraseMember(
+  { gymId: f.gymId, actor: { kind: 'system' } }, memberId, { revision: 1 }, { jobs: f.jobs, timezone: 'America/New_York' });
+/** The next run's first text fails: not sent at all, or sent with its outcome lost. */
+function failOnce(f: Awaited<ReturnType<typeof fixture>>, acceptance: 'not_accepted' | 'unknown') {
+  let failed = false;
+  f.resolver.resolve.mockImplementationOnce(async id => ({ gymId: id, name: 'Cedar Gym', sms: {
+    verifyAccount: () => f.sms.verifyAccount(),
+    async sendSms(message) {
+      if (failed) return f.sms.sendSms(message);
+      failed = true;
+      if (acceptance === 'unknown') await f.sms.sendSms(message);
+      throw new DeliveryError(acceptance, 'Provider unavailable');
+    },
+  } }));
+}
 
 it('texts a first member left out of a narrowed restore text at their own phone on the retry when its outcome is uncertain', async () => {
   const f = await fixture(), newOwn = '+12025550188';
@@ -527,14 +549,15 @@ it('sends no second restore text to a phone after erasure clears the digest of a
   expect(f.sms.messages[0]!.body).toContain(b!.firstName);
   const prefix = `schedule-restore-sms:${f.session.id}.1:`;
   expect(await states(f.gymId)).toEqual([{ key: prefix + a!.id, state: 'accepted',
-    commandResult: { memberIds: [a!.id, b!.id, c!.id], namedIds: [b!.id] } }]);
+    commandResult: { memberIds: [a!.id, b!.id, c!.id], namedIds: [b!.id], holderIds: [a!.id, c!.id, f.home.id].sort(),
+      reservedAt: f.clock.now().toISOString() } }]);
   await db.forGym(f.gymId, tx => forgetErasedAddressDigests(tx, f.gymId, a!.id));
   await consentedPhone(f, b!.id, newOwn); await consentedPhone(f, c!.id, phone);
   await f.notice.run(payload, f.gymId);
   expect(sentTo(f)).toEqual([phone]);
 });
 
-it('keeps a narrowed restore text\'s digest when a reserved member it left out is erased, so its first member is still texted at a new phone', async () => {
+it('texts a narrowed restore text\'s left-out first member at a new phone, never back at the shared one, after another left-out member\'s erasure', async () => {
   const f = await fixture(), newOwn = '+12025550188';
   const [a, b, c] = byId(f.mia, f.noa, f.ari);
   await f.cancel(); await f.restore(['sms']);
@@ -553,11 +576,11 @@ it('keeps a narrowed restore text\'s digest when a reserved member it left out i
   await f.notice.run(payload, f.gymId);
   expect(sentTo(f)).toEqual([phone]);
   const prefix = `schedule-restore-sms:${f.session.id}.1:`;
-  // Erasing C, who doesn't hold the row's key, leaves the digest of the row keyed by A, which named only B.
-  await db.forGym(f.gymId, tx => forgetErasedAddressDigests(tx, f.gymId, c!.id));
+  // Erasing C clears the digest of the row keyed by A, which named only B.
+  await erase(f, c!.id);
   const rows = await db.forGym(f.gymId, tx => tx.select().from(smsDeliveries));
-  expect(rows.map(row => row.key)).toEqual([prefix + a!.id]); expect(rows[0]!.commandDigest).toBeTruthy();
-  // A back at the shared phone (grouped with B under `<A>.2`) matches the digest; A at a new phone gets their own text.
+  expect(rows).toEqual([expect.objectContaining({ key: prefix + a!.id, commandDigest: null })]);
+  // The household's older consent shows which phone the row reached: A back there gets nothing, A at a new phone does.
   await consentedPhone(f, a!.id, phone);
   await f.notice.run(payload, f.gymId);
   await consentedPhone(f, a!.id, newOwn);
@@ -567,7 +590,7 @@ it('keeps a narrowed restore text\'s digest when a reserved member it left out i
   expect((await states(f.gymId)).map(row => row.key).sort()).toEqual([prefix + a!.id, `${prefix}${a!.id}.2`]);
 });
 
-it('keeps the reserved group on a restore text that names it, and only its key holder\'s erasure clears its own gym\'s digest', async () => {
+it.each(['first', 'second'] as const)('keeps the reserved group on a restore text that names it, and its %s member\'s erasure clears its own gym\'s digest only', async order => {
   const f = await fixture(), otherGym = uuidv7();
   const [first, second] = byId(f.mia, f.noa);
   await f.cancel(); await f.restore(['sms']);
@@ -578,43 +601,122 @@ it('keeps the reserved group on a restore text that names it, and only its key h
   const deliveries = (gymId: string) => db.forGym(gymId, tx => tx.select().from(smsDeliveries));
   const [row] = await deliveries(f.gymId);
   expect(row).toMatchObject({ key: prefix + first!.id, state: 'accepted' });
-  expect(row!.commandResult).toStrictEqual({ memberIds: [first!.id, second!.id] });
+  const stored = { memberIds: [first!.id, second!.id], holderIds: [f.home.id], reservedAt: f.clock.now().toISOString() };
+  expect(row!.commandResult).toStrictEqual(stored);
   expect(row!.commandDigest).toBeTruthy();
   await factory('gyms', otherGym);
   const now = f.clock.now();
   await db.forGym(otherGym, tx => tx.insert(smsDeliveries).values({ id: uuidv7(), gymId: otherGym, key: `schedule-restore-sms:${uuidv7()}.1:${first!.id}`,
-    state: 'accepted', attempts: 1, commandDigest: 'other-gym', commandResult: { memberIds: [first!.id, second!.id] }, createdAt: now, updatedAt: now }));
-  // The second member doesn't hold the key: the digest stays.
-  await db.forGym(f.gymId, tx => forgetErasedAddressDigests(tx, f.gymId, second!.id));
-  expect((await deliveries(f.gymId))[0]!.commandDigest).toBe(row!.commandDigest);
-  await db.forGym(f.gymId, tx => forgetErasedAddressDigests(tx, f.gymId, first!.id));
+    state: 'accepted', attempts: 1, commandDigest: 'other-gym', commandResult: stored, createdAt: now, updatedAt: now }));
+  await erase(f, (order === 'first' ? first! : second!).id);
   const [after] = await deliveries(f.gymId);
   expect(after!.commandDigest).toBeNull();
-  expect(after!.commandResult).toStrictEqual({ memberIds: [first!.id, second!.id] });
+  expect(after!.commandResult).toStrictEqual(stored);
   expect((await deliveries(otherGym))[0]!.commandDigest).toBe('other-gym');
   await f.notice.run(payload, f.gymId);
   expect(sentTo(f)).toEqual([phone]);
 });
 
-it('retries a failed shared restore text after another member it reserved is erased', async () => {
-  const f = await fixture();
+it.each((['first', 'second'] as const).flatMap(who => (['before the send', 'after a failed send', 'after an uncertain send'] as const).map(when => ({ who, when }))))(
+  'sends a shared phone one restore text, without its $who member, erased $when, and keeps no digest of theirs', async ({ who, when }) => {
+    const f = await fixture();
+    const [first, second] = byId(f.mia, f.noa);
+    const [gone, kept] = who === 'first' ? [first!, second!] : [second!, first!];
+    await f.cancel(); await f.restore(['sms']);
+    const payload = { sessionId: f.session.id, memberIds: [first!.id, second!.id], round: 1, channels: ['sms'] as const };
+    if (when === 'before the send') {
+      const { scope, calls } = afterReservation(() => erase(f, gone.id));
+      await createRestoreNotice({ ...f.options, scope }).run(payload, f.gymId);
+      expect(calls.reservation).toBe(1);
+    } else {
+      failOnce(f, when === 'after a failed send' ? 'not_accepted' : 'unknown');
+      await expect(f.notice.run(payload, f.gymId)).rejects.toThrow();
+      expect(sentTo(f)).toEqual(when === 'after a failed send' ? [] : [phone]);
+      await erase(f, gone.id);
+    }
+    expect((await db.forGym(f.gymId, tx => tx.select().from(smsDeliveries))).map(row => row.commandDigest)).toEqual([null]);
+    await f.notice.run(payload, f.gymId); await f.notice.run(payload, f.gymId);
+    expect(sentTo(f)).toEqual([phone]);
+    if (when !== 'after an uncertain send') {
+      expect(f.sms.messages[0]!.body).toContain(kept.firstName); expect(f.sms.messages[0]!.body).not.toContain(gone.firstName);
+    }
+    // A retry reserves the phone again for the members who stay, in a record that doesn't list the erased one.
+    const listing = (await db.forGym(f.gymId, tx => tx.select().from(smsDeliveries)))
+      .filter(row => row.commandDigest && JSON.stringify([row.key, row.commandResult]).includes(gone.id));
+    expect(listing).toEqual([]);
+  });
+
+it('retries a failed shared restore text at its first member\'s new phone after another member it reserved is erased', async () => {
+  const f = await fixture(), newOwn = '+12025550188';
   const [first, second] = byId(f.mia, f.noa);
   await f.cancel(); await f.restore(['sms']);
   const payload = { sessionId: f.session.id, memberIds: [first!.id, second!.id], round: 1, channels: ['sms'] as const };
-  const failing: Sms = { verifyAccount: () => f.sms.verifyAccount(), async sendSms() { throw new DeliveryError('not_accepted', 'Provider unavailable'); } };
-  f.resolver.resolve.mockImplementationOnce(async id => ({ gymId: id, name: 'Cedar Gym', sms: failing }));
+  failOnce(f, 'not_accepted');
   await expect(f.notice.run(payload, f.gymId)).rejects.toThrow();
-  expect(sentTo(f)).toEqual([]);
-  const prefix = `schedule-restore-sms:${f.session.id}.1:`;
-  expect(await states(f.gymId)).toEqual([expect.objectContaining({ key: prefix + first!.id, state: 'not_accepted' })]);
-  await db.forGym(f.gymId, async tx => {
-    await forgetErasedAddressDigests(tx, f.gymId, second!.id);
-    await tx.update(members).set({ anonymizedAt: f.clock.now() }).where(eq(members.id, second!.id));
-  });
+  await erase(f, second!.id); await consentedPhone(f, first!.id, newOwn);
+  await f.notice.run(payload, f.gymId); await f.notice.run(payload, f.gymId);
+  expect(f.sms.messages).toEqual([{ to: newOwn, body: ownText }]);
+  expect(await states(f.gymId)).toEqual([{ key: `schedule-restore-sms:${f.session.id}.1:${first!.id}`, state: 'accepted',
+    commandResult: { memberIds: [first!.id], holderIds: [first!.id], reservedAt: f.clock.now().toISOString() } }]);
+});
+
+it('retries a failed restore text at one phone after the only member texted at another is erased', async () => {
+  const f = await fixture();
+  await f.cancel(); await f.restore(['sms']);
+  const payload = { sessionId: f.session.id, memberIds: [f.mia.id, f.noa.id, f.ari.id], round: 1, channels: ['sms'] as const };
+  // The household's phone sorts first and fails; Ari's own phone is texted.
+  failOnce(f, 'not_accepted');
+  await expect(f.notice.run(payload, f.gymId)).rejects.toThrow();
+  expect(sentTo(f)).toEqual([own]);
+  await erase(f, f.ari.id);
+  await f.notice.run(payload, f.gymId); await f.notice.run(payload, f.gymId);
+  expect(sentTo(f)).toEqual([own, phone]);
+});
+
+/** D holds a place too, from another household, with no consented phone yet. */
+async function newcomer(f: Awaited<ReturnType<typeof fixture>>) {
+  const user = await factory('authUser', f.gymId), home = await factory('households', f.gymId);
+  const d = await factory('members', f.gymId, { householdId: home.id, firstName: 'Dee', lastName: 'Fourth' });
+  await factory('classBookings', f.gymId, { sessionId: f.session.id, memberId: d.id, bookedBy: user.id, status: 'booked' });
+  return d;
+}
+
+it.each([
+  { home: 'stays', at: 'the phone it reached', texted: false }, { home: 'stays', at: 'another phone', texted: true },
+  // With everyone's consent newer than the row, nothing tells the two phones apart, and no phone gets a second text.
+  { home: 'moves', at: 'the phone it reached', texted: false }, { home: 'moves', at: 'another phone', texted: false },
+])('after a shared restore text\'s member is erased and its first one moves, a newcomer at $at is texted: $texted (household phone $home)', async ({ home, at, texted }) => {
+  const f = await fixture(), newOwn = '+12025550188', other = '+12025550177';
+  const [first, second] = byId(f.mia, f.noa);
+  await f.cancel(); await f.restore(['sms']);
+  const d = await newcomer(f);
+  const payload = { sessionId: f.session.id, memberIds: [first!.id, second!.id, d.id], round: 1, channels: ['sms'] as const };
   await f.notice.run(payload, f.gymId);
   expect(sentTo(f)).toEqual([phone]);
-  expect(f.sms.messages[0]!.body).toContain(first!.firstName); expect(f.sms.messages[0]!.body).not.toContain(second!.firstName);
-  expect(await states(f.gymId)).toEqual([expect.objectContaining({ key: prefix + first!.id, state: 'accepted' })]);
+  await erase(f, second!.id);
+  f.clock.advance(3_600_000);
+  await consentedPhone(f, first!.id, newOwn); await consentedPhone(f, d.id, at === 'another phone' ? other : phone);
+  if (home === 'moves') await db.forGym(f.gymId, tx => tx.update(households).set({ phone: '+12025550166', phoneE164: '+12025550166',
+    smsNoticesConsentAt: f.clock.now() }).where(eq(households.id, f.home.id)));
+  await f.notice.run(payload, f.gymId); await f.notice.run(payload, f.gymId);
+  expect(sentTo(f)).toEqual(texted ? [phone, other] : [phone]);
+});
+
+it('keeps the earlier rule for a restore text recorded without its phone\'s consent holders', async () => {
+  const f = await fixture(), [first, second] = byId(f.mia, f.noa);
+  await f.cancel(); await f.restore(['sms']);
+  const d = await newcomer(f), prefix = `schedule-restore-sms:${f.session.id}.1:`, now = f.clock.now();
+  await db.forGym(f.gymId, tx => tx.insert(smsDeliveries).values({ id: uuidv7(), gymId: f.gymId, key: prefix + first!.id, state: 'accepted',
+    attempts: 1, commandDigest: prefix + digest(phone), commandResult: { memberIds: [first!.id, second!.id] }, createdAt: now, updatedAt: now }));
+  const digests = async () => (await db.forGym(f.gymId, tx => tx.select().from(smsDeliveries))).map(row => row.commandDigest);
+  // Only its key holder's erasure clears the digest, which until then covers whoever is at the phone.
+  await erase(f, second!.id);
+  expect(await digests()).toEqual([prefix + digest(phone)]);
+  await consentedPhone(f, d.id, phone);
+  await f.notice.run({ sessionId: f.session.id, memberIds: [first!.id, second!.id, d.id], round: 1, channels: ['sms'] }, f.gymId);
+  expect(sentTo(f)).toEqual([]);
+  await erase(f, first!.id);
+  expect(await digests()).toEqual([null]);
 });
 
 it('texts a member a narrowed restore text never covered who shares a new phone with its left-out first member, after another reserved member\'s erasure', async () => {
@@ -635,11 +737,9 @@ it('texts a member a narrowed restore text never covered who shares a new phone 
   });
   await f.notice.run(payload, f.gymId);
   expect(sentTo(f)).toEqual([phone]);
-  await db.forGym(f.gymId, tx => forgetErasedAddressDigests(tx, f.gymId, c!.id));
+  await erase(f, c!.id);
   // D, from another household, booked and created after A, sorts after A and shares A's new phone.
-  const user = await factory('authUser', f.gymId);
-  const d = await factory('members', f.gymId, { householdId: (await factory('households', f.gymId)).id, firstName: 'Dee', lastName: 'Fourth' });
-  await factory('classBookings', f.gymId, { sessionId: f.session.id, memberId: d.id, bookedBy: user.id, status: 'booked' });
+  const d = await newcomer(f);
   await consentedPhone(f, a!.id, shared); await consentedPhone(f, d.id, shared);
   await f.notice.run({ ...payload, memberIds: [a!.id, b!.id, c!.id, d.id] }, f.gymId);
   expect(sentTo(f)).toEqual([phone, shared]);

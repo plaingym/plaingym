@@ -324,6 +324,9 @@ narrowed text's last check also records whom it named (`namedIds`) in its own
 transaction, which commits before the provider is called, so the row holds them
 whatever the send's outcome. A row written before `namedIds` existed holds the
 named members in `memberIds` after a narrowed accepted send, and is read that way.
+`holderIds` lists the members and households whose notices consent was for the
+phone when it was reserved, whether or not they have a place in the class, and
+`reservedAt` is when that was read. A retry writes both again.
 
 `sms_deliveries` keys are `schedule-cancel-sms:<scope>:<firstMemberId>`. When a
 text under that key that may have gone out (accepted, uncertain or still
@@ -335,14 +338,33 @@ destination after the first member leaves the group or groups converge. Neither
 the phone nor message content is stored in those keys or digests. Live attempts
 defer to a retry; accepted and uncertain attempts never resend. Only a definite
 non-send can retry. A failure on one phone does not strand the remaining phones.
-Erasure clears cancellation delivery digests on the erased member's keys,
-including their `.<n>` keys.
-Accepted or uncertain reservations can still prevent replay using member IDs.
-Once erasure has cleared a row's digest, its reserved group stands in for the
-phone: a later group with any of those members counts as covered by it. So a
-reserved member a narrowed text didn't name gets no text of their own on a
-retry after its first member's erasure, even at a new phone, since without the
-digest that can't be told apart from their being back at the phone it reached.
+
+Erasure clears the digest of every cancellation text keyed by the erased member
+(`.<n>` keys included) or listing them in `memberIds` or `holderIds`. The
+reservation holds all those members `FOR SHARE NOWAIT`, so an erasure running at the
+same time can't miss the row. When another transaction has one of them, the
+reservation rolls back and the job's retry makes it, so it never deadlocks with work
+that locks members in another order. A cleared row that definitely failed is retried
+under its own key, for the members who stay. One that was accepted, or may have
+been, is matched by IDs instead (`matchingRows`):
+
+* A later group made up only of members the text named counts as covered, even at
+  a new phone.
+* For any other group, consent dates tell whether the row reached its phone. A
+  changed number always clears its consent, so whoever consented at least a minute
+  before `reservedAt`, and still does, has the same phone as then. If the
+  group's phone has such a holder, the row reached it only when `holderIds` lists
+  them. If it has none but someone in `holderIds` is such a holder, the row's phone
+  is still theirs, and the group is at another one and gets its text.
+* When neither is known, the group gets no text, even if its members weren't named:
+  their phone can't be told apart from the one the row reached, and no phone gets a
+  second text for the same notice. That is so when the group consented after the row
+  was reserved and everyone in `holderIds` has since been erased, withdrawn or moved.
+
+A row without `holderIds` was written by an earlier release and keeps that
+release's rule: only its first member's erasure clears its digest, and then a later
+group with any of its `memberIds` counts as covered.
+
 The optional constructor `sms: { resolver, phoneDigest }` enables this pass:
 `resolver` is the gym-aware `SmsResolver` and `phoneDigest` comes from
 `createSmsPhoneDigest(AUTH_SECRET)`. Without that injection the service sends only

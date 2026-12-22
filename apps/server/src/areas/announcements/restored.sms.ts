@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { and, asc, eq, inArray, isNotNull, isNull, like, ne, or } from 'drizzle-orm';
-import { classBookings, classSessions, members, smsDeliveries, type Transaction } from '@plaingym/db';
+import { classBookings, classSessions, smsDeliveries, type Transaction } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
 import { createSmsDeliveries, DeliveryError, onceResolver, type MemberSmsOptions, type Sms } from '../../infra/sms/index.js';
 import { smsInFlightMs } from '../../infra/sms/deliveries.js';
 import { holdGymSettings, readGymSettings } from '../settings/settings.js';
 import { memberNoticePhones } from '../members/sms-recipients.js';
 import { noticeCapSettings, noticeSender, readNoticePhones, shareNoticeRecipients, type ClassNoticeDeliveryOptions } from '../bookings/bookings.sms.js';
-import { groupKey, lastCheckLocale, memberKey, readPhoneLocale, recordNamed, selfNotice } from './cancellation.sms.js';
+import { groupKey, holdNoticeGroup, lastCheckLocale, matchingRows, memberKey, readPhoneLocale, recordNamed, selfNotice } from './cancellation.sms.js';
 import { createContextTranslator, withLocale, type Locale } from '../../core/language.js';
 import { readGymLocale } from '../../core/tenancy-locale.js';
 import { classWhen } from '../../emails/announcements/when.js';
@@ -62,10 +62,9 @@ export function createRestoreSms(options: ClassNoticeDeliveryOptions) {
         try {
           const reservation = await scope(gymId, async tx => {
             // Erasure locks the member before clearing the ledger. Keep that order, even when no booking remains.
-            const anchor = group.memberIds[0]!;
-            const [member] = await tx.select({ id: members.id }).from(members)
-              .where(and(eq(members.id, anchor), isNull(members.anonymizedAt))).for('share');
-            if (!member) throw new AppError('conflict', 'Restore text recipients changed');
+            const anchor = group.memberIds[0]!, reservedAt = clock.now().toISOString();
+            const { present, holders } = await holdNoticeGroup(tx, gymId, group);
+            if (!present.has(anchor)) throw new AppError('conflict', 'Restore text recipients changed');
             // Serializes key/destination reservations only; the provider is always outside this transaction.
             const [session] = await tx.select().from(classSessions).where(eq(classSessions.id, notice.sessionId)).for('update');
             if (!restoreHolds(session, notice.round, clock.now())) return;
@@ -77,24 +76,20 @@ export function createRestoreSms(options: ClassNoticeDeliveryOptions) {
               or(eq(smsDeliveries.key, keyFor(anchor)), like(smsDeliveries.key, `${keyFor(anchor)}.%`), eq(smsDeliveries.commandDigest, digest),
                 and(like(smsDeliveries.key, prefix + '%'), isNull(smsDeliveries.commandDigest), ne(smsDeliveries.state, 'not_accepted')))));
             const key = groupKey(previous, keyFor(anchor), anchor);
-            // After erasure, match the covered IDs instead of restoring a digest.
-            const matching = previous.filter(row => {
-              if (row.key === key || row.commandDigest === digest) return true;
-              if (owned.has(memberKey(row.key))) return false;
-              const snapshot = row.commandResult as { memberIds: string[] } | null;
-              return snapshot ? snapshot.memberIds.some(id => current.memberIds.includes(id))
-                : notice.memberIds.includes(memberKey(row.key).slice(prefix.length));
-            });
+            const matching = await matchingRows(tx, gymId, previous,
+              { key, digest, memberIds: current.memberIds, holders, prefix, owned, notified: notice.memberIds });
             if (matching.some(row => row.state === 'sending' && row.updatedAt.getTime() > clock.now().getTime() - smsInFlightMs))
               throw new AppError('conflict', 'Restore text is in flight');
             if (matching.some(row => row.state !== 'not_accepted')) return;
             // A definite non-send can be retried; never take over a key that another job-start phone group owns.
             const retry = matching.find(row => row.key === key) ?? matching.find(row => !owned.has(memberKey(row.key)));
+            // An erased member's digest never comes back under their key. This group's own key takes its phone's again.
             const [updated] = retry ? await tx.update(smsDeliveries).set({ commandDigest: digest }).where(and(eq(smsDeliveries.id, retry.id),
-              isNotNull(smsDeliveries.commandDigest))).returning({ key: smsDeliveries.key }) : [];
+              or(isNotNull(smsDeliveries.commandDigest), eq(smsDeliveries.key, key)))).returning({ key: smsDeliveries.key }) : [];
             const reserved = await deliveries.reserve(tx, gymId, updated?.key ?? key, digest);
-            await deliveries.remember(tx, reserved, { memberIds: current.memberIds });
-            return { reserved, session: session!, memberIds: current.memberIds };
+            const result = { memberIds: current.memberIds, holderIds: holders.map(holder => holder.id).sort(), reservedAt };
+            await deliveries.remember(tx, reserved, result);
+            return { reserved, session: session!, result, memberIds: current.memberIds };
           });
           if (!reservation) continue;
           const guarded: Sms = {
@@ -136,7 +131,7 @@ export function createRestoreSms(options: ClassNoticeDeliveryOptions) {
                   return 'phone_changed';
                 }
                 if (!now || !now.memberIds.length) return 'no_consent';
-                await recordNamed(tx, gymId, reservation.reserved.id, reservation.memberIds, now.memberIds);
+                await recordNamed(tx, gymId, reservation.reserved.id, reservation.result, now.memberIds);
                 return {
                   ...noticeCapSettings(gym),
                   memberIds: now.memberIds,

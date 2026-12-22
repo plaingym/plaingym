@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, eq, isNotNull, isNull, like, ne, or } from 'drizzle-orm';
-import { classSessions, members, smsDeliveries, type Transaction } from '@plaingym/db';
+import { and, eq, inArray, isNotNull, isNull, like, ne, or } from 'drizzle-orm';
+import { classSessions, databaseCode, households, members, smsDeliveries, type Transaction } from '@plaingym/db';
 import { AppError } from '@plaingym/shared';
 import { createSmsDeliveries, DeliveryError, onceResolver, type MemberSmsOptions, type Sms } from '../../infra/sms/index.js';
 import { smsInFlightMs } from '../../infra/sms/deliveries.js';
@@ -48,9 +48,10 @@ type NoticeRow = Pick<typeof smsDeliveries.$inferSelect, 'key' | 'state' | 'comm
 /**
  * A class notice text row's `command_result`: `memberIds` is always the reserved group. When the last check narrowed
  * the text, `namedIds` holds the members it named. Rows written before `namedIds` existed hold the named members in
- * `memberIds` after a narrowed accepted send.
+ * `memberIds` after a narrowed accepted send. `holderIds` are the members and households whose notices consent was for
+ * the reserved phone, and `reservedAt` is when they were read; a row without them predates them. A retry writes both again.
  */
-type NoticeResult = { memberIds: string[]; namedIds?: string[] };
+type NoticeResult = { memberIds: string[]; namedIds?: string[]; holderIds?: string[]; reservedAt?: string };
 /** The members a class notice text row named: who its last check named when it narrowed, else its reserved group. */
 export const coveredMembers = (row: Pick<NoticeRow, 'commandResult'>) => {
   const result = row.commandResult as NoticeResult | null;
@@ -75,10 +76,78 @@ export function groupKey(previous: readonly NoticeRow[], base: string, anchor: s
  * named whatever its outcome. A member it left out then gets a key of their own on a retry.
  */
 export async function recordNamed(tx: Transaction, gymId: string, id: string,
-  reserved: readonly string[], named: readonly string[]): Promise<void> {
-  const same = named.length === reserved.length && named.every(memberId => reserved.includes(memberId));
-  await tx.update(smsDeliveries).set({ commandResult: same ? { memberIds: [...reserved] } : { memberIds: [...reserved], namedIds: [...named] } })
+  reserved: NoticeResult, named: readonly string[]): Promise<void> {
+  const same = named.length === reserved.memberIds.length && named.every(memberId => reserved.memberIds.includes(memberId));
+  await tx.update(smsDeliveries).set({ commandResult: same ? reserved : { ...reserved, namedIds: [...named] } })
     .where(and(eq(smsDeliveries.gymId, gymId), eq(smsDeliveries.id, id), eq(smsDeliveries.state, 'sending')));
+}
+
+/** A member or household with notices consent for its phone, and since when. */
+interface Holder { id: string; at: Date }
+const consented = (rows: readonly { id: string; at: Date | null }[]) => rows.filter((row): row is Holder => row.at !== null);
+/**
+ * Holds a phone group's members, and the members who consented for its phone, `FOR SHARE NOWAIT` before the session is
+ * locked. An erasure of any of them then either comes first, and the group is read without them, or waits and clears the
+ * digest this reservation writes. Other work, such as a member import, locks several members in an order of its own, so
+ * waiting for one while holding another could deadlock with it: a busy member is a conflict, and the job's retry reserves.
+ */
+export async function holdNoticeGroup(tx: Transaction, gymId: string, group: { phoneE164: string; memberIds: readonly string[] }) {
+  const atPhone = and(eq(members.phoneE164, group.phoneE164), isNotNull(members.smsNoticesConsentAt));
+  const people = await tx.select({ id: members.id, at: members.smsNoticesConsentAt, phoneE164: members.phoneE164 }).from(members)
+    .where(and(eq(members.gymId, gymId), isNull(members.anonymizedAt), or(inArray(members.id, [...group.memberIds]), atPhone)))
+    .orderBy(members.id).for('share', { noWait: true })
+    .catch((error: unknown) => { throw databaseCode(error) === '55P03' ? new AppError('conflict', 'Class text recipients are busy') : error; });
+  const homes = await tx.select({ id: households.id, at: households.smsNoticesConsentAt }).from(households)
+    .where(and(eq(households.gymId, gymId), eq(households.phoneE164, group.phoneE164), isNotNull(households.smsNoticesConsentAt)));
+  return { present: new Set(people.map(person => person.id)),
+    holders: consented([...people.filter(person => person.phoneE164 === group.phoneE164), ...homes]) };
+}
+/** Which of these members and households still consent for their phone. */
+async function consentedAmong(tx: Transaction, gymId: string, ids: string[]): Promise<Holder[]> {
+  if (!ids.length) return [];
+  const people = await tx.select({ id: members.id, at: members.smsNoticesConsentAt }).from(members)
+    .where(and(eq(members.gymId, gymId), inArray(members.id, ids)));
+  const homes = await tx.select({ id: households.id, at: households.smsNoticesConsentAt }).from(households)
+    .where(and(eq(households.gymId, gymId), inArray(households.id, ids)));
+  return consented([...people, ...homes]);
+}
+/** How much older than a reservation a consent must be to count as given before it: longer than a change takes to commit. */
+const settledMs = 60_000;
+type StoredNotice = typeof smsDeliveries.$inferSelect;
+/**
+ * The earlier rows that decide whether a phone group may be texted: its own key's, its phone's, and those erasure left
+ * without a digest that may have reached its phone.
+ *
+ * Changing a number always clears its consent, so whoever consented before a row was last reserved, and still does, hasn't
+ * changed phone since. When one of the group's holders is such a person, the row reached this phone only if it lists
+ * them. Otherwise, when someone the row lists is, its phone is still theirs, and not this one. When neither is known,
+ * the row counts as having reached this phone: a phone never gets a second text.
+ */
+export async function matchingRows(tx: Transaction, gymId: string, previous: readonly StoredNotice[], group: {
+  key: string; digest: string; memberIds: readonly string[]; holders: readonly Holder[];
+  prefix: string; owned: ReadonlySet<string>; notified: readonly string[];
+}): Promise<StoredNotice[]> {
+  const holderIds = (row: StoredNotice) => (row.commandResult as NoticeResult | null)?.holderIds;
+  const remaining = await consentedAmong(tx, gymId,
+    [...new Set(previous.flatMap(row => row.commandDigest === null ? holderIds(row) ?? [] : []))]);
+  return previous.filter(row => {
+    if (row.key === group.key || row.commandDigest === group.digest) return true;
+    if (row.commandDigest !== null) return false;
+    const reached = holderIds(row), reservedAt = (row.commandResult as NoticeResult | null)?.reservedAt;
+    if (!reached || !reservedAt) {
+      // A row from before `holderIds`: its first member's group claims it by key, and the covered IDs stand in for the
+      // phone. One without a group snapshot can only prove that a destination in the original roster was covered.
+      if (group.owned.has(memberKey(row.key))) return false;
+      const snapshot = row.commandResult as NoticeResult | null;
+      return snapshot ? snapshot.memberIds.some(id => group.memberIds.includes(id))
+        : group.notified.includes(memberKey(row.key).slice(group.prefix.length));
+    }
+    // Everyone here was already named, at whichever phone.
+    if (group.memberIds.every(id => coveredMembers(row)!.includes(id))) return true;
+    const unmoved = (holder: Holder) => holder.at.getTime() < Date.parse(reservedAt) - settledMs;
+    const here = group.holders.find(unmoved);
+    return here ? reached.includes(here.id) : !remaining.some(holder => reached.includes(holder.id) && unmoved(holder));
+  });
 }
 
 /** A separate keyed send after email; neither channel's suppression nor outcome decides the other. */
@@ -108,10 +177,9 @@ export function createCancellationSms(options: ClassNoticeDeliveryOptions) {
         try {
           const reservation = await scope(gymId, async tx => {
             // Erasure locks the member before clearing the ledger. Keep that order, even when no booking remains.
-            const anchor = group.memberIds[0]!;
-            const [member] = await tx.select({ id: members.id }).from(members)
-              .where(and(eq(members.id, anchor), isNull(members.anonymizedAt))).for('share');
-            if (!member) throw new AppError('conflict', 'Cancellation text recipients changed');
+            const anchor = group.memberIds[0]!, reservedAt = clock.now().toISOString();
+            const { present, holders } = await holdNoticeGroup(tx, gymId, group);
+            if (!present.has(anchor)) throw new AppError('conflict', 'Cancellation text recipients changed');
             // Serializes key/destination reservations only; the provider is always outside this transaction.
             const [session] = await tx.select().from(classSessions).where(eq(classSessions.id, notice.sessionId)).for('update');
             if (!isCurrent(session)) return;
@@ -123,26 +191,21 @@ export function createCancellationSms(options: ClassNoticeDeliveryOptions) {
               or(eq(smsDeliveries.key, keyFor(anchor)), like(smsDeliveries.key, `${keyFor(anchor)}.%`), eq(smsDeliveries.commandDigest, digest),
                 and(like(smsDeliveries.key, prefix + '%'), isNull(smsDeliveries.commandDigest), ne(smsDeliveries.state, 'not_accepted')))));
             const key = groupKey(previous, keyFor(anchor), anchor);
-            // After erasure, match the covered IDs instead of restoring a digest. An older redacted row
-            // without a group snapshot can only prove that a destination in the original roster was covered.
-            const matching = previous.filter(row => {
-              if (row.key === key || row.commandDigest === digest) return true;
-              if (owned.has(memberKey(row.key))) return false;
-              const snapshot = row.commandResult as { memberIds: string[] } | null;
-              return snapshot ? snapshot.memberIds.some(id => current.memberIds.includes(id))
-                : notice.memberIds.includes(memberKey(row.key).slice(prefix.length));
-            });
+            const matching = await matchingRows(tx, gymId, previous,
+              { key, digest, memberIds: current.memberIds, holders, prefix, owned, notified: notice.memberIds });
             if (matching.some(row => row.state === 'sending' && row.updatedAt.getTime() > clock.now().getTime() - smsInFlightMs))
               throw new AppError('conflict', 'Cancellation text is in flight');
             if (matching.some(row => row.state !== 'not_accepted')) return;
             // A definite non-send can be retried, including after the first member in an address group changes. Prefer
             // this group's own key, and never take over a key that another job-start phone group owns.
             const retry = matching.find(row => row.key === key) ?? matching.find(row => !owned.has(memberKey(row.key)));
+            // An erased member's digest never comes back under their key. This group's own key takes its phone's again.
             const [updated] = retry ? await tx.update(smsDeliveries).set({ commandDigest: digest }).where(and(eq(smsDeliveries.id, retry.id),
-              isNotNull(smsDeliveries.commandDigest))).returning({ key: smsDeliveries.key }) : [];
+              or(isNotNull(smsDeliveries.commandDigest), eq(smsDeliveries.key, key)))).returning({ key: smsDeliveries.key }) : [];
             const reserved = await deliveries.reserve(tx, gymId, updated?.key ?? key, digest);
-            await deliveries.remember(tx, reserved, { memberIds: current.memberIds });
-            return { reserved, session, memberIds: current.memberIds };
+            const result = { memberIds: current.memberIds, holderIds: holders.map(holder => holder.id).sort(), reservedAt };
+            await deliveries.remember(tx, reserved, result);
+            return { reserved, session, result, memberIds: current.memberIds };
           });
           if (!reservation) continue;
           const guarded: Sms = {
@@ -184,7 +247,7 @@ export function createCancellationSms(options: ClassNoticeDeliveryOptions) {
                   return 'phone_changed';
                 }
                 if (!now || !now.memberIds.length) return 'no_consent';
-                await recordNamed(tx, gymId, reservation.reserved.id, reservation.memberIds, now.memberIds);
+                await recordNamed(tx, gymId, reservation.reserved.id, reservation.result, now.memberIds);
                 return {
                   ...noticeCapSettings(gym),
                   memberIds: now.memberIds,
