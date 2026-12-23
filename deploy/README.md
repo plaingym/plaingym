@@ -779,6 +779,14 @@ app always takes the visitor's address from the last `X-Forwarded-For` entry Cad
 HSTS and secure cookies work as in every install: the app sends HSTS for its own hostname
 and marks cookies secure in production, whichever route carries the request.
 
+**HTTP/2.** Where Caddy holds the certificate (`certificate` and `local`), it already offers
+visitors HTTP/2. In the `proxy` route the owner's proxy talks to the browser, so it should
+offer HTTP/2 itself; [the NAS guide](../docs/install-nas.md#behind-the-nass-reverse-proxy)
+has DSM's setting and the update to install before turning it on. The same goes for any
+other proxy of your own in front of the app. Over HTTP/1.1, a browser may never show why
+an upload of more than 1 MiB was ended as too slow, and may send the whole file again and
+again ([security model](../docs/security-model.md), **Body limits**).
+
 **The origin check.** The init writes a random value to `/run/plaingym-origin/nonce` in
 the `origin` volume (`PLAINGYM_ORIGIN_NONCE_FILE`), and Caddy's command reads it into
 `PLAINGYM_ORIGIN_NONCE`, which it serves at `/.well-known/plaingym-origin`, as the

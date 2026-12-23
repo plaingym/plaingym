@@ -356,12 +356,23 @@ the NAS reach it), and DSM's reverse proxy serves HTTPS on port 443 with its cer
    Then, back in **Certificate → Settings**, choose the new certificate for that rule.
 5. With the script, set `HTTPS_ROUTE="proxy"`. By hand, in the file, use the `x-https` line
    with `proxy` (step 3).
+6. **Turn on HTTP/2.** Update DSM first: without Synology's fix for a critical flaw in its
+   web server, a NAS can be attacked while HTTP/2 is on. Synology's advisory
+   [SA-26:20](https://www.synology.com/en-global/security/advisory/Synology_SA_26_20) lists
+   the fixed versions; if your NAS doesn't have one, leave HTTP/2 off. Then, in DSM, open
+   **Control Panel → Network → Connectivity**, tick **Enable HTTP/2** and choose **Apply**.
 
 The rule must add each visitor's address to the `X-Forwarded-For` header, as DSM's does.
 The gym takes the visitor's address from the last entry the proxy added, so its limits
 count each visitor apart. If port 8080 on the NAS is taken, change
 `127.0.0.1:${PROXY_PORT:-8080}:8080` on that line to another port before the colon in the
 middle, such as `127.0.0.1:${PROXY_PORT:-8090}:8080`, and use that port in the rule.
+
+With another NAS's proxy, offer visitors HTTP/2 too, with the NAS's software up to date;
+its own documentation says how. Over HTTP/1.1, a browser may never show why an upload of
+more than 1 MiB was ended as too slow, and may send the whole file again and again
+([security model](security-model.md), **Body limits**). With the gym's own certificate, the
+gym's web server (Caddy) already offers HTTP/2.
 
 ### With the gym's own certificate
 

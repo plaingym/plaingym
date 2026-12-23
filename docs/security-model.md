@@ -1018,7 +1018,9 @@ Details: `apps/server/src/infra/auth/README.md`.
   over and over while the page waits. Each try takes a place only until it is answered,
   and can't take the gym's last free one. Showing the answer would mean reading the rest
   of the file at the sender's speed first, which would hold it back from HTTP/2 browsers
-  too, so the app doesn't.
+  too, so the app doesn't. What avoids this is the owner's setting: a proxy of their own
+  should offer visitors HTTP/2, as the shipped Caddy does where it holds the certificate
+  ([NAS guide](install-nas.md#behind-the-nass-reverse-proxy)).
 * **Headers.** Every response enforces a Content Security Policy. By default (the
   admin, portal, kiosk, setup wizard and API) scripts, styles, fonts, connections and
   form submissions stay on the app's origin, server-rendered inline scripts need the
