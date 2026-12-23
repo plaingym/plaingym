@@ -64,4 +64,14 @@ describe('contrast warnings', () => {
       '.pg-title{color:#999}.pg-title{background:#fff}', '@media print{:root{--ink:#999}} a{color:var(--ink);background:#fff}',
       ':root{--a:var(--a)} a{color:var(--a);background:#fff}']) expect(contrasts(css), css).toEqual([]);
   });
+
+  // Every rule that names a variable reads its value, so a long one would be read thousands of times.
+  it('follows no :root variable too long to be a color, so many rules naming one cost nothing', () => {
+    expect(contrasts(`:root{--ink:#888}:root{--ink:rgb(${'0 '.repeat(200)})} a{color:var(--ink);background:#fff}`)).toEqual([]);
+    const variable = `:root{--c:rgb(${'0 '.repeat(50 * 1024)})}`, rule = 'a{color:var(--c);background:var(--c)}';
+    const css = variable + rule.repeat(Math.floor((200 * 1024 - variable.length) / rule.length));
+    const started = performance.now();
+    expect(contrasts(css)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(3000);
+  }, 180_000);
 });

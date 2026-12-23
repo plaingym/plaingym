@@ -265,7 +265,10 @@ name (`@namespace`'s `url()` only names a namespace and is kept), an image funct
 `var()`, `env()`, `attr()`, `if()`, `inherit()` or a custom function (`--name()`) (refused even when it would load nothing), `expression()`, `behavior`,
 `-moz-binding`, `element()`, escapes in names, the app's own cascade layer `pg-source-guard` in any `@layer`
 (nested or dotted), text that doesn't parse, `</style` anywhere, and anything
-over the size limit. A refused upload stores nothing. The served CSS is generated from the parsed tree
+over the size limit. The parse ends at its first error, which is the line named:
+css-tree's recovery from each further one grows with the file, and one thread
+serves every request, so no check may read one part of a stylesheet again for
+every other. A refused upload stores nothing. The served CSS is generated from the parsed tree
 with each `url()` rewritten to `assets/<sha-256 prefix>.<ext>`, a relative address, and checked once
 more before it leaves: no `@import` or `</style` in its text, and, parsed again, the same checks pass
 and every `url()` outside `@namespace` names an asset's file (text in a string isn't an address). These
@@ -334,7 +337,8 @@ ID selector the pages don't promise (not a hook in `structure-contract.json`; `#
 draft's own HTML doesn't use (the class and ID names in its partials and pages that pass the HTML check;
 `pg-source` counts as not promised, since the app styles that strip over any rule), and a
 rule stating both a text color and a background under WCAG AA (hex, `rgb()`, `hsl()`, common color names and
-the stylesheet's own `:root` variables; a translucent color or an image says nothing). The design state
+the stylesheet's own `:root` variables of up to 200 characters; a translucent color or an image says
+nothing). The design state
 carries them for the draft as `warnings`.
 
 `design.kit.ts` builds the **design kit** (`GET /api/website/design/kit`, a zip): instructions with a prompt

@@ -34,19 +34,23 @@ const substitutionFunctions = new Set(['var', 'env', 'attr', 'if', 'inherit']);
 /**
  * Whether a loading function's arguments, at any depth, hold what could become an address unchecked: a string (other
  * than a `type()`'s, which names a file type), a substitution, or text the parser kept unparsed. Such a function is
- * refused even when the value would load nothing.
+ * refused even when the value would load nothing. `clean` keeps the arguments already found to hold none of these, so
+ * loading functions nested in each other read each one once.
  */
-function unchecked(children: List<CssNode>, parent: string): boolean {
-  return children.some((child) => {
+function unchecked(children: List<CssNode>, parent: string, clean: WeakSet<List<CssNode>>): boolean {
+  if (clean.has(children)) return false;
+  const found = children.some((child) => {
     if (child.type === 'String') return parent !== 'type';
     if (child.type === 'Raw') return true;
     if (child.type === 'Function') {
       const name = child.name.toLowerCase();
       // A dashed name is a custom function (`@function --name`), filled in like `var()`.
-      return name.startsWith('--') || substitutionFunctions.has(name) || unchecked(child.children, name);
+      return name.startsWith('--') || substitutionFunctions.has(name) || unchecked(child.children, name, clean);
     }
-    return 'children' in child && !!child.children && unchecked(child.children as List<CssNode>, parent);
+    return 'children' in child && !!child.children && unchecked(child.children as List<CssNode>, parent, clean);
   });
+  if (!found) clean.add(children);
+  return found;
 }
 /** Functions that load from an address with no `url()` to check, or run script in old browsers. */
 const forbiddenFunctions = new Map<string, DesignCssRefusal>([['src', 'url'], ['element', 'url'], ['-moz-element', 'url'], ['expression', 'script']]);
@@ -55,12 +59,18 @@ const rawHazards = ['\\', 'url(', 'src(', 'image(', 'image-set(', 'element(', 'e
 
 const lineOf = (node: CssNode) => node.loc?.start.line;
 const bytesOf = (text: string) => new TextEncoder().encode(text).length;
-/** Parses a stylesheet in full (values, custom properties and preludes too), answering the line of each error. */
-function parsed(source: string, positions: boolean) {
-  const failures: number[] = [];
-  const ast = parse(source, { positions, parseValue: true, parseCustomProperty: true, parseAtrulePrelude: true, parseRulePrelude: true,
-    onParseError: (error) => { failures.push(error.line); } });
-  return { ast, failures };
+/**
+ * Parses a stylesheet in full (values, custom properties and preludes too). The parse ends at its first error, whose line
+ * goes to `refused`: css-tree would recover and read on, at a cost for each error that grows with the file, on the one
+ * thread every request waits for.
+ */
+function parsed(source: string, positions: boolean, refused: (line?: number) => never): CssNode {
+  try {
+    return parse(source, { positions, parseValue: true, parseCustomProperty: true, parseAtrulePrelude: true, parseRulePrelude: true,
+      onParseError: (error) => { throw error; } });
+  } catch (error) {
+    return refused((error as { line?: number }).line);
+  }
 }
 
 /**
@@ -69,6 +79,7 @@ function parsed(source: string, positions: boolean) {
  * an `@namespace` rule's prelude, which only names a namespace and loads nothing.
  */
 function inspect(ast: CssNode, url: (node: Url) => void) {
+  const clean = new WeakSet<List<CssNode>>();
   walk(ast, function visit(node) {
     switch (node.type) {
       case 'Atrule': {
@@ -88,7 +99,7 @@ function inspect(ast: CssNode, url: (node: Url) => void) {
         if (name.includes('\\')) refuseCss('escape', lineOf(node), node.name);
         const forbidden = forbiddenFunctions.get(name);
         if (forbidden) refuseCss(forbidden, lineOf(node), node.name + '()');
-        if (loadingFunctions.has(name) && unchecked(node.children, name)) refuseCss('url', lineOf(node), node.name + '()');
+        if (loadingFunctions.has(name) && unchecked(node.children, name, clean)) refuseCss('url', lineOf(node), node.name + '()');
         // Text ending `url(` that isn't a `url()`: no browser loads it, but nothing a design needs is written that way.
         if (name.endsWith('url')) refuseCss('url', lineOf(node), node.name + '()');
         break;
@@ -116,7 +127,8 @@ function inspect(ast: CssNode, url: (node: Url) => void) {
         break;
       }
       case 'Url': {
-        if (!(this.atrulePrelude && this.atrule?.name.toLowerCase() === 'namespace')) url(node);
+        // Matched, not lowercased: a name can be as long as the file, and is read for every address in its prelude.
+        if (!(this.atrulePrelude && /^namespace$/i.test(this.atrule?.name ?? ''))) url(node);
         break;
       }
     }
@@ -133,8 +145,7 @@ function inspect(ast: CssNode, url: (node: Url) => void) {
 export function checkDesignCss(source: string, assets: ReadonlyMap<string, string>): { css: string; uses: ReadonlySet<string> } {
   if (bytesOf(source) > maxWebsiteDesignCssBytes) refuseCss('too_large');
   if (source.toLowerCase().includes('</style')) refuseCss('style_end');
-  const { ast, failures } = parsed(source, true);
-  if (failures.length) refuseCss('parse', failures[0]);
+  const ast = parsed(source, true, (line) => refuseCss('parse', line));
   const uses = new Set<string>();
   inspect(ast, (node) => {
     const written = node.value.trim(), name = written.startsWith('./') ? written.slice(2) : written, file = assets.get(name);
@@ -148,9 +159,9 @@ export function checkDesignCss(source: string, assets: ReadonlyMap<string, strin
   const served = css.toLowerCase();
   if (served.includes('@import')) refuseCss('import', undefined, '@import');
   if (served.includes('</style')) refuseCss('style_end', undefined, '</style');
-  const again = parsed(css, false), files = new Set([...assets.values()].map((file) => 'assets/' + file));
-  if (again.failures.length) refuseCss('parse', undefined, 'the rewritten stylesheet');
-  inspect(again.ast, (node) => { if (!files.has(node.value)) refuseCss('url', undefined, node.value); });
+  const again = parsed(css, false, () => refuseCss('parse', undefined, 'the rewritten stylesheet'));
+  const files = new Set([...assets.values()].map((file) => 'assets/' + file));
+  inspect(again, (node) => { if (!files.has(node.value)) refuseCss('url', undefined, node.value); });
   return { css, uses };
 }
 

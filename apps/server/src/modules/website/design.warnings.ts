@@ -18,6 +18,11 @@ const pageIds = new Set(['main']);
 const largeTextContrast = 3;
 /** What a CSS percentage counts out of. */
 const fullPercent = 100;
+/**
+ * The longest `:root` variable that is followed, far longer than a color or a size. Every rule naming one reads its
+ * value again, so a long one would be read thousands of times.
+ */
+const longestVariable = 200;
 /** CSS pixels in one of each font size unit that doesn't depend on what is around the element. */
 const unitPixels: Readonly<Record<string, number>> = { px: 1, rem: 16, pt: 4 / 3 };
 /** The font size keywords that always make large text, in CSS pixels. */
@@ -153,7 +158,10 @@ export function designWarnings(source: string, own: HtmlNames = { classes: new S
     rules.push(node);
     // Only unconditional `:root` variables: one inside `@media` or a theme's class holds some of the time.
     if (!this.atrule && /^(:root|html)(,(:root|html))*$/.test(selectorText(node)))
-      for (const item of declarationsOf(node)) if (item.property.startsWith('--')) variables.set(item.property, parts(item.value));
+      // A long value still replaces an earlier one, which no longer holds: it just says nothing.
+      for (const item of declarationsOf(node))
+        if (item.property.startsWith('--'))
+          variables.set(item.property, generate(item.value).length > longestVariable ? [] : parts(item.value));
   });
   const warnings: WebsiteDesignWarning[] = [], named = new Set<string>();
   for (const rule of rules) {

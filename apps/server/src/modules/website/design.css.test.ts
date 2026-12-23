@@ -153,6 +153,34 @@ describe('a design stylesheet', () => {
     expect(refusal('.a{color:red}\n.b{color:blue}\n@import "x.css";').details.line).toEqual(['3']);
   });
 
+  // Every error costs the parser work that grows with the file, on the one thread every request waits for.
+  it('refuses a stylesheet of errors up to the size limit at the first one, in under a second', () => {
+    const valid = '.a{color:red}\n', broken = 'a{b c}\n';
+    const source = valid + broken.repeat(Math.floor((200 * 1024 - valid.length) / broken.length));
+    expect(source.length).toBeGreaterThan(200 * 1024 - broken.length);
+    const started = performance.now();
+    expect(refusal(source).details).toEqual({ css: ['parse'], line: ['2'] });
+    expect(performance.now() - started).toBeLessThan(1000);
+  }, 120_000);
+
+  // Accepted stylesheets that would take seconds if a check read one part again for every other.
+  it.each([
+    ['a long at-rule name before thousands of addresses', () => {
+      const head = `@${'n'.repeat(100 * 1024)} `;
+      return head + 'url(a) '.repeat(Math.floor((200 * 1024 - head.length - 1) / 7)) + ';';
+    }],
+    ['thousands of values inside a thousand nested image functions', () => {
+      const head = '.hero{background:' + 'image-set('.repeat(1000), tail = ')'.repeat(1000) + '}';
+      return head + '1 '.repeat(Math.floor((200 * 1024 - head.length - tail.length) / 2)) + tail;
+    }],
+  ])('checks %s without holding the thread', (_name, stylesheet) => {
+    const source = stylesheet();
+    expect(source.length).toBeGreaterThan(200 * 1024 - 10);
+    const started = performance.now();
+    checkDesignCss(source, new Map([['a', '0123456789abcdef0123456789abcdef.jpg']]));
+    expect(performance.now() - started).toBeLessThan(1500);
+  }, 120_000);
+
   it('refuses a stylesheet over 200 KB, counting bytes, not characters', () => {
     expect(checkDesignCss('.a{content:"' + 'x'.repeat(200 * 1024 - 20) + '"}', assets).css.length).toBeGreaterThan(200_000);
     expect(refusal('.a{content:"' + 'é'.repeat(110 * 1024) + '"}').details.css).toEqual(['too_large']);
