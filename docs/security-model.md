@@ -1004,21 +1004,28 @@ Details: `apps/server/src/infra/auth/README.md`.
   one ends with a 400 and frees its place. The average counts from the start, so an
   upload that sends most of a 10 MiB file quickly and then stalls holds its place for a
   little over four minutes at most. For two minutes after an upload is ended as too slow,
-  its login can't take its gym's last free place and gets `busy` instead, so two slow
-  logins can't hold both places again and again; with both places free it uploads as
-  before. Each app process remembers this in memory. What is left: several logins taking
-  turns, a login that breaks off its own slow upload before it is ended, or uploads that
-  send most of their bytes first can still take up both of a gym's places for part or much
-  of the time. On an install with several gyms, slow logins of different gyms can together
-  still hold all four of a process's places, since the two minutes count only within a
-  login's own gym. Uploads of 1 MiB or less are never refused by this limit. A browser that
-  connects without HTTP/2 (through a proxy that doesn't offer it) doesn't show the answer
-  to an upload ended as too slow, and on a very slow connection can miss `busy` too: the
-  connection closes while it is still sending. Chromium then sends the whole file again,
-  over and over while the page waits. Each try takes a place only until it is answered,
-  and can't take the gym's last free one. Showing the answer would mean reading the rest
-  of the file at the sender's speed first, which would hold it back from HTTP/2 browsers
-  too, so the app doesn't. What avoids this is the owner's setting: a proxy of their own
+  its login can't take its gym's last free place, or the process's last free one, and gets
+  `busy` instead. So two slow logins can't hold both of a gym's places again and again,
+  and on an install with several gyms, slow logins of different gyms can't hold all four
+  of a process's places that way. For the process's last place, an upload the same login
+  had ended in another gym counts too. With both of its gym's places free, and more than
+  one of the process's, it uploads as before. The cost on such an install: while other gyms are
+  uploading, a person on a slow connection may get `busy` though nothing is running in
+  their own gym, and has to try again. A single-gym install never reaches the process's
+  last place. Each app process remembers this in memory. What is left: a login counts as
+  slow only once one of its uploads has been ended, so logins that haven't had one ended
+  yet, several logins taking turns, a login that breaks off its own slow upload before it
+  is ended, or uploads that send most of their bytes first and stall near the end can
+  still take up both of a gym's places, or with logins of several gyms all four of a
+  process's, for part or much of the time. Uploads of 1 MiB or less are never refused by
+  this limit. A browser that connects without HTTP/2 (through a proxy that doesn't offer
+  it) doesn't show the answer to an upload ended as too slow, and on a very slow
+  connection can miss `busy` too: the connection closes while it is still sending.
+  Chromium then sends the whole file again, over and over while the page waits. Each try
+  takes a place only until it is answered, and can't take the gym's or the process's last
+  free one. Showing the answer would mean reading the rest of the file at the sender's
+  speed first, which would hold it back from HTTP/2 browsers too, so the app doesn't.
+  What avoids this is the owner's setting: a proxy of their own
   should offer visitors HTTP/2, as the shipped Caddy does where it holds the certificate
   ([NAS guide](install-nas.md#behind-the-nass-reverse-proxy)).
 * **Headers.** Every response enforces a Content Security Policy. By default (the

@@ -21,6 +21,7 @@ import { createApp } from './app.js';
 import { TestClock } from './clock.js';
 import type { Principal, RequestContext, RequestEnvironment } from './context.js';
 import { errorHandler } from './errors.js';
+import { setLogSink } from './log.js';
 import { createUploadLimit, smallUploadBytes, uploadLimits, uploadPace, type UploadPace } from './upload-limit.js';
 
 const id = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, '0')}`;
@@ -316,6 +317,12 @@ function limiter() {
   cleanups.push(async () => { vi.restoreAllMocks(); });
   return { clock, quick, slow, hold };
 }
+/** The log lines written from now until the test ends. */
+function captureLog() {
+  const lines: string[] = [], previous = setLogSink(line => { lines.push(line); });
+  cleanups.push(async () => { setLogSink(previous); });
+  return lines;
+}
 async function expectTooSlow(...replies: Promise<Response>[]) {
   for (const reply of replies) expect(await (await reply).json()).toMatchObject({ error: { details: { reason: ['too_slow'] } } });
 }
@@ -365,6 +372,52 @@ it('keeps a slow login of one gym from affecting another gym', async () => {
   expect((await quick('same', 'b')).status).toBe(200);
   await hold('other', 'a');
   await expectBusy(await quick('same', 'a'));
+});
+it('keeps the process\'s last place from slow logins of several gyms, for two minutes', async () => {
+  const { clock, slow, hold, quick } = limiter();
+  const logins = [['one', 'a'], ['two', 'b'], ['three', 'c'], ['four', 'd']] as const;
+  await expectTooSlow(...logins.map(([user, gym]) => slow(user, gym)));
+  // Each starts again with nothing running in its own gym: three get places, and the fourth would leave none.
+  for (const [user, gym] of logins.slice(0, 3)) await hold(user, gym);
+  await expectBusy(await quick('four', 'd'));
+  // A login that was never too slow takes it, in that gym or another.
+  expect((await quick('other', 'd')).status).toBe(200);
+  expect((await quick('other', 'e')).status).toBe(200);
+  clock.advance(2 * 60_000 - 1);
+  await expectBusy(await quick('four', 'd'));
+  clock.advance(1);
+  expect((await quick('four', 'd')).status).toBe(200);
+});
+it('keeps the process\'s last place from a login that was too slow in another gym', async () => {
+  const { clock, slow, hold, quick } = limiter();
+  await expectTooSlow(slow('same', 'a'));
+  for (const gym of ['a', 'b', 'c']) await hold('other', gym);
+  // The person signs in with the same login at every gym of the install.
+  await expectBusy(await quick('same', 'd'));
+  expect((await quick('third', 'd')).status).toBe(200);
+  clock.advance(2 * 60_000);
+  expect((await quick('same', 'd')).status).toBe(200);
+});
+it('logs an upload ended as too slow as a refusal, not as an error', async () => {
+  const { begin } = await realServer({ graceMs: 100, bytesPerSecond: 1024 * 1024 });
+  const lines = captureLog();
+  // A route that reads the bytes, then one that reads a form: each in turn has the gym's only place.
+  for (const [path, type] of [['/raw', 'application/pdf'], ['/form', 'multipart/form-data; boundary=x']] as const) {
+    const { client, answer } = begin(path, type);
+    client.write(new Uint8Array(1024));
+    expect(JSON.parse((await answer).body)).toMatchObject({ error: { details: { reason: ['too_slow'] } } });
+  }
+  expect(lines.map(line => JSON.parse(line) as Record<string, unknown>)).toEqual(['/raw', '/form'].map(route =>
+    ({ time: expect.any(String), level: 'info', event: 'upload.too_slow', requestId: 'upload-test', method: 'POST', route })));
+});
+it('still logs another failed body read as an error', async () => {
+  const { started, begin } = await realServer();
+  const lines = captureLog(), { client } = begin('/raw', 'application/pdf');
+  client.write(new Uint8Array(64 * 1024));
+  await started;
+  client.destroy();
+  await vi.waitFor(() => { expect(lines).toHaveLength(1); }, { timeout: 5000 });
+  expect(JSON.parse(lines[0]!)).toMatchObject({ level: 'error', event: 'http.unhandled', route: '/raw', error: { frames: expect.any(Array) } });
 });
 it('lets a 10 MiB file take a little over four minutes', () => {
   const seconds = 10 * 1024 * 1024 / uploadPace.bytesPerSecond;

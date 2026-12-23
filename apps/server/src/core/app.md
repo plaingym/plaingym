@@ -87,11 +87,18 @@ and Firefox send the whole upload again on one without telling the page). The av
 from the start of the upload, so one that starts fast and then stalls may keep its slot just as
 long, and only while the body is arriving: checking and storing the file isn't timed.
 
+Each upload ended this way writes one `upload.too_slow` info line (request ID, method and route
+pattern), not an `http.unhandled` error: the body read fails with the refusal itself.
+
 For 2 minutes after an upload is ended as too slow (`slowLoginMs`, by the request's clock), its
-login can't take its gym's last free slot and gets `busy` instead, so two slow logins can't hold
-both slots again and again. While the gym has no large upload running it uploads as before. The
-marks are in the process's memory: each follows a slot held for 30 seconds at least, and expired
-ones are dropped at the next large upload, so there are only ever a few.
+login can't take its gym's last free slot, or the process's last free one, and gets `busy`
+instead. So two slow logins can't hold both of a gym's slots again and again, and slow logins of
+several gyms can't hold all of the process's that way. The gym's last slot counts only uploads
+ended in that gym; the process's counts those the same login had ended in any gym. While its gym
+has no large upload running and the process has more than one slot free, it uploads as before. A
+single-gym install never reaches the process's last slot. The marks are in the process's memory:
+each follows a slot held for 30 seconds at least, and expired ones are dropped at the next large
+upload, so there are only ever a few.
 
 Through `deploy/Caddyfile`, Chromium shows the `too_slow` answer at once over HTTP/2. Over
 HTTP/1.1 it doesn't: the answer arrives while it is still sending, Caddy closes the connection,

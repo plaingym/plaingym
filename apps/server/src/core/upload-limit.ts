@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Context, MiddlewareHandler } from 'hono';
+import { routePath } from 'hono/route';
 import { AppError } from '@plaingym/shared';
 import { pdfText } from '../infra/pdf/messages.js';
 import type { RequestEnvironment } from './context.js';
 import { busyReason } from './errors.js';
+import { logInfo } from './log.js';
 
 export interface UploadLimits {
   /** Large uploads this app process takes at once, for every gym together. */
@@ -25,13 +27,14 @@ export interface UploadPace {
 }
 /** Slow enough for a phone on a weak connection: a 10 MiB file may take a little over four minutes. */
 export const uploadPace: UploadPace = { graceMs: 30_000, bytesPerSecond: 40 * 1024 };
-/** How long after an upload was ended as too slow its login can't take its gym's last free slot. */
+/** How long after an upload was ended as too slow its login can't take its gym's, or the process's, last free slot. */
 export const slowLoginMs = 2 * 60_000;
 /**
  * The reason a 400 carries when an upload was ended for arriving too slowly. Not a 408: over HTTP/1.1, Chromium and
  * Firefox send the whole upload again on one without telling the page.
  */
 export const slowUploadReason = 'too_slow';
+const tooSlowUpload = () => new AppError('invalid_request', pdfText('uploadsSlow'), { reason: [slowUploadReason] });
 /** Bodies up to the size any route takes (`defaultBodyLimits.default`) need no slot. */
 export const smallUploadBytes = 1024 * 1024;
 
@@ -58,7 +61,8 @@ function holdToPace(context: Context<RequestEnvironment>, pace: UploadPace) {
         const left = Math.max(pace.graceMs, received / pace.bytesPerSecond * 1000) - (performance.now() - started);
         if (left > 0) { timer = setTimeout(check, Math.ceil(left)); return; }
         tooSlow = true;
-        controller.error(new Error('The upload arrived too slowly'));
+        // The refusal itself, so the body read that fails with it isn't logged as an unhandled error.
+        controller.error(tooSlowUpload());
       };
       check();
     },
@@ -85,8 +89,9 @@ function holdToPace(context: Context<RequestEnvironment>, pace: UploadPace) {
  * held until the route has answered, failed or lost its client, whose unfinished body fails to read. A login gets one
  * slot at a time, and an upload slower than `pace` is ended. The pace is an average from the upload's start, so one that
  * sends most of its body quickly and then stalls keeps its slot for as long as a steady one of that size may take.
- * For `slowLoginMs` after an upload is ended as too slow, its login can't take a slot that would leave its gym none free,
- * so two slow logins can't hold both of a gym's slots again and again; while the gym has no large upload running it
+ * For `slowLoginMs` after an upload is ended as too slow, its login can't take a slot that would leave its gym or the
+ * process none free. So two slow logins can't hold both of a gym's slots again and again, nor slow logins of several gyms
+ * all of the process's; while its gym has no large upload running and the process has more than one slot free, it
  * uploads as before.
  */
 export function createUploadLimit(limits: UploadLimits, pace: UploadPace = uploadPace): MiddlewareHandler<RequestEnvironment> {
@@ -94,19 +99,22 @@ export function createUploadLimit(limits: UploadLimits, pace: UploadPace = uploa
     throw new Error('A gym\'s upload limit must be a positive integer below the install\'s');
   if (!(pace.graceMs > 0 && pace.bytesPerSecond > 0)) throw new Error('An upload\'s pace must be positive');
   const running = new Map<string, number>(), logins = new Set<string>();
-  // The gym's logins whose upload was ended as too slow, each with the time that stops counting. Each of those uploads
-  // held a slot for the grace period at least and the expired ones are dropped here, so there are never many.
+  // The logins whose upload was ended as too slow, each with the time that stops counting: once for the gym it was in, and
+  // once by user ID alone, since a person has the same login in every gym of an install. Each of those uploads held a slot
+  // for the grace period at least and the expired ones are dropped here, so there are never many.
   const slow = new Map<string, number>();
   let total = 0;
   return async (context, next) => {
     if (isSmall(context)) return next();
     const { gym: { gymId }, principal, clock } = context.get('context'), own = running.get(gymId) ?? 0;
-    const login = 'userId' in principal ? `${gymId}:${principal.userId}` : null;
+    const userId = 'userId' in principal ? principal.userId : null, login = userId && `${gymId}:${userId}`;
     const now = clock.now().getTime();
     for (const [marked, until] of slow) if (until <= now) slow.delete(marked);
-    // Beside another upload of the gym, the one that would leave it no free slot.
-    const takesLast = own > 0 && own === limits.perGym - 1;
-    if (total >= limits.install || own >= limits.perGym || (login && (logins.has(login) || (takesLast && slow.has(login)))))
+    // A slow login can't have the one that would leave no free slot: in the gym, beside another of its uploads, or in the
+    // process, where an upload it had ended in another gym counts too.
+    const heldBack = (login && own > 0 && own === limits.perGym - 1 && slow.has(login))
+      || (userId && total === limits.install - 1 && slow.has(userId));
+    if (total >= limits.install || own >= limits.perGym || (login && logins.has(login)) || heldBack)
       throw new AppError('rate_limited', pdfText('uploadsBusy'), { reason: [busyReason] });
     total++; running.set(gymId, own + 1);
     if (login) logins.add(login);
@@ -118,12 +126,16 @@ export function createUploadLimit(limits: UploadLimits, pace: UploadPace = uploa
       paced?.stop();
       total--;
       if (login) logins.delete(login);
-      if (login && paced?.tooSlow()) slow.set(login, clock.now().getTime() + slowLoginMs);
+      if (login && userId && paced?.tooSlow()) for (const marked of [login, userId]) slow.set(marked, clock.now().getTime() + slowLoginMs);
       const left = running.get(gymId)! - 1;
       if (left > 0) running.set(gymId, left); else running.delete(gymId);
     }
     // Whatever was reading the body has answered that it couldn't be read; this says why.
-    if (paced?.tooSlow()) throw new AppError('invalid_request', pdfText('uploadsSlow'), { reason: [slowUploadReason] });
+    if (paced?.tooSlow()) {
+      // Expected of a weak connection: a line of its own, not an error.
+      logInfo('upload.too_slow', { requestId: context.get('context').requestId, method: context.req.method, route: routePath(context, -1) });
+      throw tooSlowUpload();
+    }
   };
 }
 /** The one limit every upload route that takes files of up to 10 MiB shares. */
