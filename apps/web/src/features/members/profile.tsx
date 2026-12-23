@@ -14,7 +14,7 @@ import { localDate } from '@plaingym/shared/time';
 import { Badge } from '../../components/ui/table.js';
 import { birthdayAge, memberAge } from './birthday.js';
 import { cn } from '../../lib/utils.js';
-import { Alert } from '../../components/ui/alert.js';
+import { Alert, useRevealed } from '../../components/ui/alert.js';
 import { Button } from '../../components/ui/button.js';
 import { scrollCurrentTab, Tab, tabListClass } from '../../components/ui/tabs.js';
 import { Input } from '../../components/ui/input.js';
@@ -97,11 +97,12 @@ function Profile({ memberId, gymId, timezone, roles, enabledModules }: { memberI
   const readFailed = () => [['members', gymId, memberId], ['members', gymId, 'household', householdId]].some((key) => client.getQueryState(key)?.status === 'error');
   useEffect(() => { if (!query.isError && !household.isError) setUnread(false); }, [query.isError, household.isError]);
   const reread = async () => { await client.invalidateQueries({ queryKey: ['members', gymId] }); setUnread(readFailed()); };
+  const [justErased, setJustErased] = useState(false);
   // The destructive sections close the Profile tab, below everything else; an erased member has no tabs, so they follow the header.
   const dataSection = member && (canStaff(roles, 'members.delete') || (!member.anonymizedAt && canStaff(roles, 'members.anonymize'))) &&
     <section aria-label={text('memberData')} className="space-y-4 border-t border-destructive/30 pt-6">
       <h2 className="text-lg font-semibold">{text('memberData')}</h2>
-      {!member.anonymizedAt && canStaff(roles, 'members.anonymize') && <Anonymize gymId={gymId} member={member}/>}
+      {!member.anonymizedAt && canStaff(roles, 'members.anonymize') && <Anonymize gymId={gymId} member={member} onErased={() => setJustErased(true)}/>}
       {canStaff(roles, 'members.delete') && <DeleteMember gymId={gymId} member={member}/>}
     </section>;
   return <MemberReadNotice.Provider value={() => setUnread(readFailed())}><Page>
@@ -112,6 +113,7 @@ function Profile({ memberId, gymId, timezone, roles, enabledModules }: { memberI
         actions={<Button variant="outline" onClick={() => void client.invalidateQueries({ queryKey: ['members', gymId] })}>{text('refresh')}</Button>}/>
       {unread && <ErrorState title={text('savedUnread')} message={text('savedUnreadHelp')} onRetry={() => void reread()}/>}
       {member.anonymizedAt && <Alert>{text('anonymized')}</Alert>}
+      {member.anonymizedAt && canStaff(roles, 'portal_access.manage') && <ErasedLoginNotice householdId={member.householdId} memberId={member.id} erasedAt={member.anonymizedAt} justErased={justErased}/>}
       <MemberTabs memberId={memberId} roles={roles} enabledModules={enabledModules} overview={!member.anonymizedAt && <div className="space-y-6"><div className="grid items-start gap-6 lg:grid-cols-2"><div className="min-w-0 space-y-6">
         <Panel title={text('profile')}>{manage ? <MemberForm member={member} householdId={member.householdId}/> : <>
           <dl className="grid gap-3 sm:grid-cols-2">{(['status', 'email', 'phone', 'dateOfBirth'] as const).map((field) => <div key={field} className="min-w-0"><dt className="text-sm text-muted-foreground">{text(field)}</dt>
@@ -133,6 +135,26 @@ function Profile({ memberId, gymId, timezone, roles, enabledModules }: { memberI
       {member.anonymizedAt && dataSection}
     </>}
   </Page></MemberReadNotice.Provider>;
+}
+const portalAccessHash = '#memberTabs.portal-access';
+/**
+ * An erasure removes the logins that name the erased member, and every login with the household's last member. A payer
+ * login that names nobody stays while others remain, and may be the erased person's: joining online makes one. Names and
+ * addresses can't settle whose it is, so nothing is removed for staff: they are told to look. One made after the erasure
+ * is left out: it is usually the payer's who was invited again (`docs/security-model.md` has the exception). Keyed under
+ * the Portal access tab's reads, so removing the login or naming its user there updates this.
+ */
+function ErasedLoginNotice({ householdId, memberId, erasedAt, justErased }: { householdId: string; memberId: string; erasedAt: string; justErased: boolean }) {
+  const query = useQuery({ queryKey: ['portal-access', householdId, 'erased', memberId], staleTime: 0,
+    queryFn: ({ signal }) => memberRequest(c.householdUserListResponseSchema, `/api/households/${householdId}/users?limit=100`, 'GET', undefined, signal) });
+  const remains = !!query.data?.data.some((login) => login.scope === 'payer' && !login.memberId && Date.parse(login.createdAt) <= Date.parse(erasedAt));
+  // Erasing is at the foot of a long profile, so the notice is then brought into view. A later visit keeps its place and focus.
+  const ref = useRevealed<HTMLDivElement>(justErased && remains);
+  if (!query.data) return query.isError ? <ErrorState message={text('erasedLoginUnread')} retryBusy={query.isFetching} onRetry={() => void query.refetch()}/> : null;
+  // The tabs follow the address's hash, which doesn't change when it already names this one.
+  const reopen = () => { if (window.location.hash === portalAccessHash) window.dispatchEvent(new HashChangeEvent('hashchange')); };
+  return remains ? <Alert ref={ref} tabIndex={-1} variant="warning" className="space-y-3"><p>{text('erasedLoginRemains')}</p>
+    <Button asChild variant="outline" className="w-full sm:w-auto"><a href={portalAccessHash} onClick={reopen}>{text('openPortalAccess')}</a></Button></Alert> : null;
 }
 /**
  * The member's own language among their details, in its own name; one who saved none follows the gym's, or the one their
@@ -219,7 +241,7 @@ function MemberTags({ gymId, memberId, manage }: { gymId: string; memberId: stri
       <Button type="submit" disabled={state.busy || !tagId}>{text('addTag')}</Button></form>}
   </Panel>;
 }
-function Anonymize({ gymId, member }: { gymId: string; member: c.Member }) {
+function Anonymize({ gymId, member, onErased }: { gymId: string; member: c.Member; onErased: () => void }) {
   const [confirmedFor, setConfirmedFor] = useState<boolean | null>(null), state = useMemberSave(), client = useQueryClient();
   // Credential records go with the member, so the warning names them once the gym has a type (archived ones count).
   const types = useQuery({ queryKey: credentialKeys.types(gymId, true), retry: false, staleTime: 60_000,
@@ -230,7 +252,9 @@ function Anonymize({ gymId, member }: { gymId: string; member: c.Member }) {
   // The tick holds for the wording it was given under: a first type appearing on a later read asks again.
   const confirmed = confirmedFor === hasTypes;
   // An erased member holds no credentials: every cached warning of theirs, and of a coach linked to them, goes.
-  const anonymize = async () => { await memberRequest(c.memberResponseSchema, `/api/members/${member.id}/anonymize`, 'POST', { revision: member.revision }); refreshCredentials(client, gymId); };
+  // The erasure removes portal logins too, which the Portal access tab, mounted beside this one, has already read.
+  const anonymize = async () => { await memberRequest(c.memberResponseSchema, `/api/members/${member.id}/anonymize`, 'POST', { revision: member.revision }); onErased(); refreshCredentials(client, gymId);
+    void client.invalidateQueries({ queryKey: ['portal-access', member.householdId] }); };
   return <Panel title={text('anonymize')}><p className="text-sm">{text('anonymizeWarning')}{hasTypes && ' ' + text('anonymizeWarningCredentials')}</p>{types.isError && <ErrorState message={text('anonymizeTypesFailed')} retryBusy={types.isFetching} onRetry={() => void types.refetch()}/>}
     <CheckboxField label={text(hasTypes ? 'confirmAnonymizeCredentials' : 'confirmAnonymize')} checked={confirmed} disabled={unread} onChange={(event) => setConfirmedFor(event.target.checked ? hasTypes : null)}/>
     <Button variant="outline" className="w-full border-destructive text-destructive sm:w-auto" disabled={unread || !confirmed || state.busy} onClick={() => void state.save(anonymize)}>{text('anonymize')}</Button><ErrorMessage error={state.error}/></Panel>;

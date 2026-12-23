@@ -80,6 +80,13 @@ the login. When the member a payer login names is **deleted** while others remai
 household, the login stays for them and names nobody. When that member is **erased**, the
 login goes with them, so invite the household's payer again.
 
+A payer login that names nobody, as joining online creates it, is **not** removed by an
+erasure while the household has other members, even if it was the erased person's. The
+erased member's profile says when there is one from before the erasure, to owners, admins
+and front desk staff: if it was that person's, revoke it under **Portal access**. A payer
+invitation that names nobody stays too, and the profile doesn't mention it: revoke it
+there if it was theirs.
+
 What the member sees when they accept depends on your email setup:
 
 * **Gym has email:** accepting emails a sign-in link to the invited address; every

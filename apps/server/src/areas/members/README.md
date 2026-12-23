@@ -604,7 +604,11 @@ member in one transaction: memberships that were never invoiced, attendance and 
 history and promotion notes, signed waivers, tag links, the lead and its contacts, announcement recipients and opt-outs
 (the delivery records lose their address digests, as on erasure), their own login and member links. A payer login that names
 them stays while someone who isn't erased remains in the household, and names nobody from then on (audit
-`household_user.member_changed`); an erasure removes it, since it is the erased person's. A staff profile
+`household_user.member_changed`); an erasure removes it, since it is the erased person's. A payer login that names
+nobody (as `/join` creates it) stays through either while others remain. It may be an erased person's own, so the profile
+of an erased member tells staff with `portal_access.manage` when the household has one made before the erasure
+(`ErasedLoginNotice` in the web app, which reads `GET /api/households/{householdId}/users`); nothing is removed for them
+(`docs/security-model.md`, Erasure). A staff profile
 linked to the member is unlinked and its revision advances, after the oldest linked profile takes the member's credential
 records of a type staff hold (`keepStaffCredentials` in `areas/credentials`; the member's other records go with them). With the household's last member the household goes too, with its portal logins,
 signed links (with the Checkout session rows each started), Stripe customer link rows (a customer a test-to-live switch cleared; one still linked refuses the

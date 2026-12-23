@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeAll, describe, expect, it } from 'vitest';
 import { and, eq } from 'drizzle-orm';
-import { auditEvents, householdUsers, uuidv7 } from '@plaingym/db';
+import { auditEvents, householdUsers, members, uuidv7 } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
 import { createLoginIdentityReader } from '../../infra/auth/login-identities.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
 import { createMemberHouseholdContext } from './household-users.context.js';
+import { createHouseholdUsersService } from './household-users.js';
 import { createMembersService, removeErasedLoginsJob } from './members.js';
 
 const database = useTestDatabase(), factory = createFactories(database), clock = new TestClock('2026-12-21T12:00:00Z');
@@ -63,6 +64,40 @@ describe('a payer login that names a member who leaves', () => {
     expect(await remove('delete', f.person.id)).toEqual([[f.login.userId]]);
     expect(await logins(f.householdId)).toEqual([]);
     expect(await changes(f.login.id)).toEqual([]);
+  });
+  // What the profile of an erased member reads to tell staff one may remain: a payer login naming nobody, older than the erasure.
+  it('can be told apart after an erasure from the reads the profile makes, in its own gym only', async () => {
+    const users = createHouseholdUsersService({ scope: database.forGym, clock });
+    const remaining = async (householdId: string, erasedId: string) => {
+      const [erased] = await database.forGym(gym, tx => tx.select({ at: members.anonymizedAt }).from(members).where(eq(members.id, erasedId)));
+      const { data } = await users.list(gym, householdId, { limit: 100, offset: 0 });
+      return data.map(row => ({ id: row.id, scope: row.scope, memberId: row.memberId, older: Date.parse(row.createdAt) <= erased!.at!.getTime() }));
+    };
+    /** A parent, a child and the parent's payer login, naming nobody as `/join` creates it unless `memberId` says whose. */
+    async function joined(named: 'nobody' | 'parent' | 'child', gymId = gym, childStays = true) {
+      const home = await factory('households', gymId), householdId = home.id;
+      const parent = await factory('members', gymId, { householdId, dateOfBirth: '1990-05-01', status: 'active' });
+      const child = childStays ? await factory('members', gymId, { householdId, dateOfBirth: '2016-05-01', status: 'active' }) : undefined;
+      const login = await factory('householdUsers', gymId, { householdId, scope: 'payer',
+        memberId: named === 'parent' ? parent.id : named === 'child' ? child!.id : null });
+      return { householdId, parent, child, login };
+    }
+    const online = await joined('nobody'), foreign = await joined('nobody', otherGym);
+    await remove('erase', online.parent.id);
+    expect(await remaining(online.householdId, online.parent.id)).toEqual([{ id: online.login.id, scope: 'payer', memberId: null, older: true }]);
+    const own = await joined('parent');
+    await remove('erase', own.parent.id);
+    expect(await remaining(own.householdId, own.parent.id)).toEqual([]);
+    const stays = await joined('child');
+    await remove('erase', stays.parent.id);
+    expect(await remaining(stays.householdId, stays.parent.id)).toEqual([{ id: stays.login.id, scope: 'payer', memberId: stays.child!.id, older: true }]);
+    const last = await joined('nobody', gym, false);
+    await remove('erase', last.parent.id);
+    expect(await remaining(last.householdId, last.parent.id)).toEqual([]);
+    // Another gym's household is neither listed here nor touched by these erasures.
+    await expect(users.list(gym, foreign.householdId, { limit: 100, offset: 0 })).rejects.toMatchObject({ code: 'not_found' });
+    await expect(users.list(otherGym, online.householdId, { limit: 100, offset: 0 })).rejects.toMatchObject({ code: 'not_found' });
+    expect(await logins(foreign.householdId, otherGym)).toEqual([{ id: foreign.login.id, scope: 'payer', memberId: null }]);
   });
   it.each(['delete', 'erase'] as const)('never keeps the member\'s own login (%s)', async how => {
     const home = await factory('households', gym), person = await factory('members', gym, { householdId: home.id, dateOfBirth: '1990-05-01' });

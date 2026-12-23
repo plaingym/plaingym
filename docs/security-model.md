@@ -1353,6 +1353,14 @@ or signed copies.
   An erasure removes every login that names the member, a payer login too. A deletion (a member added by mistake) keeps a
   payer login for the members who remain and only stops it naming anyone, audited as `household_user.member_changed`.
 
+  **A limit: an erasure can leave the erased person's own login.** A payer login that names no member, as joining online
+  creates it, stays while the household has other members, with its access, email and name. It may be the erased person's,
+  or another adult's whom removing it would lock out, and names and addresses can't settle which, so the app removes
+  nothing on its own. The erased member's profile tells staff with `portal_access.manage` when the household has such a
+  login made before the erasure, and points them to Portal access. Removing it there ends its access to the household and
+  runs no removal of the sign-in identity, so its email and name stay on the install. A login made after the erasure, from
+  a payer invitation still unclaimed when it happened for instance, is not pointed out.
+
   The same job then removes each sign-in identity (`auth_user`) the erasure unlinked
   or whose invitation it revoked, if nothing uses it any more: its sessions,
   accounts (password, Google), unused login links and email-change links go, then its

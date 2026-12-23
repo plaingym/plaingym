@@ -1010,3 +1010,105 @@ describe('member admin UI', () => {
     expect(screen.queryByText(/Credentials to review/)).toBeNull();
   });
 });
+
+describe('the login an erasure may leave behind', () => {
+  const erasedAt = '2026-11-02T10:00:00.000Z', otherMember = '019ab4f0-0000-7000-8000-000000000003';
+  const login = (values: { scope?: 'payer' | 'member'; memberId?: string | null; createdAt?: string } = {}) => ({ id: '019ab4f0-0000-7000-8000-000000000004',
+    householdId: homeId, userId: '019ab4f0-0000-7000-8000-000000000005', scope: 'payer' as const, memberId: null, createdAt: '2026-11-01T09:00:00.000Z', ...values });
+  const said = /payer login with nobody chosen as its user/;
+  const usersPath = `/api/households/${homeId}/users?limit=100`;
+  const reads = () => vi.mocked(memberRequest).mock.calls.filter(([, path]) => path === usersPath).length;
+  /** The server after `erased` (or before it), with these logins left on the household. */
+  function install(logins: ReturnType<typeof login>[], { erased = true, failing = false }: { erased?: boolean; failing?: boolean } = {}) {
+    const state = { erased, failing, logins };
+    const fallback = vi.mocked(memberRequest).getMockImplementation()!;
+    vi.mocked(memberRequest).mockImplementation(async (schema, path, method, ...rest) => {
+      if (path === '/api/members/' + memberId + '/anonymize') { state.erased = true; return { data: member }; }
+      if (path === '/api/members/' + memberId) return { data: state.erased ? { ...member, firstName: 'Anonymized', lastName: 'Member', anonymizedAt: erasedAt } : member };
+      if (path === usersPath) {
+        if (state.failing) throw new ApiError(500, 'internal_error');
+        return { data: state.logins, pagination: { limit: 100, offset: 0, total: state.logins.length } };
+      }
+      if (path.includes('/portal-logins')) return { data: state.logins.map(row => ({ ...row, email: 'parent@example.invalid' })), pagination: { limit: 20, offset: 0, total: state.logins.length } };
+      if (method === 'DELETE' && path.startsWith(`/api/households/${homeId}/users/`)) { state.logins = []; return { data: null }; }
+      return fallback(schema, path, method, ...rest);
+    });
+    return state;
+  }
+  const settled = () => act(() => new Promise<void>(resolve => { setTimeout(resolve); }));
+  afterEach(() => { window.location.hash = ''; });
+
+  it.each(['owner', 'front_desk'] as const)('tells %s of a payer login that names nobody, until it is revoked under Portal access', async (role) => {
+    bootstrap([role]);
+    install([login()]);
+    view(<MemberProfile memberId={memberId}/>);
+    const notice = (await screen.findByText(said)).closest<HTMLElement>('[role="status"]')!;
+    // Only the erasure itself brings the notice into view: opening the profile later leaves focus and scroll alone.
+    await settled();
+    expect(document.activeElement).not.toBe(notice);
+    const link = within(notice).getByRole('link', { name: 'Open Portal access' });
+    expect(link.getAttribute('href')).toBe('#memberTabs.portal-access');
+    fireEvent.click(link);
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Portal access' }).getAttribute('aria-selected')).toBe('true'));
+    // The same link brings the tab back after another one was opened, though the address already names it.
+    const other = screen.getAllByRole('tab').find(tab => tab.textContent !== 'Portal access')!;
+    fireEvent.click(other);
+    expect(screen.getByRole('tab', { name: 'Portal access' }).getAttribute('aria-selected')).toBe('false');
+    fireEvent.click(link);
+    await waitFor(() => expect(screen.getByRole('tab', { name: 'Portal access' }).getAttribute('aria-selected')).toBe('true'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Revoke access' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Revoke access' }));
+    await waitFor(() => expect(screen.queryByText(said)).toBeNull());
+  });
+  it.each([
+    ['the erased member\'s own login went with them, and so did every login of a last member', []],
+    ['a payer login names a member who stays', [login({ memberId: otherMember })]],
+    ['a member\'s own login names them', [login({ scope: 'member', memberId: otherMember })]],
+    ['the payer login was made after the erasure', [login({ createdAt: '2026-11-03T09:00:00.000Z' })]],
+  ])('says nothing when %s', async (_why, logins) => {
+    bootstrap(['owner']);
+    install(logins);
+    view(<MemberProfile memberId={memberId}/>);
+    await waitFor(() => expect(reads()).toBe(1));
+    await settled();
+    expect(screen.queryByText(said)).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Open Portal access' })).toBeNull();
+  });
+  it('reads no logins for a coach, who can neither erase nor remove one, or for a member who isn\'t erased', async () => {
+    for (const [role, erased] of [['coach', true], ['owner', false]] as const) {
+      bootstrap([role]);
+      install([login()], { erased });
+      view(<MemberProfile memberId={memberId}/>);
+      await screen.findByText(erased ? 'Anonymized Member' : 'Alex Smith');
+      await settled();
+      expect(reads()).toBe(0);
+      expect(screen.queryByText(said)).toBeNull();
+      cleanup();
+    }
+  });
+  it('says so when the logins can\'t be read, and tells once they can', async () => {
+    bootstrap(['owner']);
+    const state = install([login()], { failing: true });
+    view(<MemberProfile memberId={memberId}/>);
+    const failure = (await screen.findByText(/Couldn’t check whether this person left a portal login behind/)).closest<HTMLElement>('[role="alert"]')!;
+    state.failing = false;
+    fireEvent.click(within(failure).getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText(said)).toBeDefined();
+  });
+  it('tells as soon as the erasure is done, and reads the Portal access logins again', async () => {
+    bootstrap(['owner']);
+    const state = install([login(), { ...login({ scope: 'member', memberId }), id: '019ab4f0-0000-7000-8000-000000000006' }], { erased: false });
+    view(<MemberProfile memberId={memberId}/>);
+    const confirm = await screen.findByRole<HTMLInputElement>('checkbox', { name: /permanently erases/ });
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    const listed = () => vi.mocked(memberRequest).mock.calls.filter(([, path]) => path.includes('/portal-logins')).length;
+    await waitFor(() => expect(listed()).toBe(1));
+    expect(screen.queryByText(said)).toBeNull();
+    state.logins = [login()];
+    fireEvent.click(confirm);
+    fireEvent.click(screen.getByRole('button', { name: 'Erase personal data' }));
+    const notice = (await screen.findByText(said)).closest<HTMLElement>('[role="status"]')!;
+    await waitFor(() => expect(document.activeElement).toBe(notice));
+    await waitFor(() => expect(listed()).toBe(2));
+  });
+});

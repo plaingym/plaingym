@@ -72,6 +72,35 @@ for (const width of [360, 1280]) {
     expect(saved).toHaveLength(1); expect(saved[0]?.memberId).toBe(member.id); expect(saved[0]?.userId).toBeNull();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   });
+  test(`erasing a parent whose payer login names nobody tells staff it may remain, at ${width}px`, async ({ page, context, install }, info) => {
+    await page.setViewportSize({ width, height: 800 });
+    const owner = install.clients.owner, guest = new Client(gymOrigin), email = `erased-parent-${width}-${Date.now()}@example.invalid`;
+    const home = (await owner.json<{ data: RecordId }>('/api/households', 'POST', { name: 'Erased parent ' + width })).data;
+    const join = async (firstName: string) => (await owner.json<{ data: Person }>('/api/members', 'POST', { householdId: home.id, firstName, lastName: 'Leftover' + width })).data;
+    const parent = await join('Dana');
+    await join('Sam');
+    // A payer login made without choosing its user names no member, like one from joining online.
+    const invitation = await owner.json<{ data: { invitationUrl: string } }>(`/api/households/${home.id}/portal-invitations`, 'POST', { email, scope: 'payer', delivery: 'print' });
+    await guest.json('/api/portal/invitations/accept', 'POST', { token: new URL(invitation.data.invitationUrl).hash.slice(1), password });
+    await owner.browser(context);
+    await page.goto(gymOrigin + '/admin/members/' + parent.id);
+    await page.getByRole('checkbox', { name: /permanently erases/ }).check();
+    await page.getByRole('button', { name: 'Erase personal data', exact: true }).click();
+    const notice = page.getByText(/payer login with nobody chosen as its user/);
+    // Erasing is at the foot of the profile: the notice is brought into view.
+    await expect(notice).toBeInViewport();
+    await info.attach('erased-login-notice-' + width, { body: await page.screenshot(), contentType: 'image/png' });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+    const link = page.getByRole('link', { name: 'Open Portal access', exact: true });
+    expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    await link.click();
+    await expect(page.getByRole('tab', { name: 'Portal access', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByText(email, { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'Revoke access', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Revoke access', exact: true }).click();
+    await expect(notice).toHaveCount(0);
+    await info.attach('erased-login-revoked-' + width, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' });
+  });
   test(`unlinking a coach asks which shared credentials move, and asks again when they changed, at ${width}px`, async ({ page, context, install }, info) => {
     await page.setViewportSize({ width, height: 800 });
     const owner = install.clients.owner, name = `Moving Coach ${width}`;
