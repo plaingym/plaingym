@@ -24,7 +24,7 @@ import { chargedAmounts } from '../billing/refused-checkout.js';
 import { byInvoice, saleInvoices } from '../billing/sale-invoices.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import {
-  isTestPayment, privateBookingJobPayload, privateCancelNoticeJob, privateCancelNoticeKey, privateCancelNoticePayload, privateCancelReason, privateCancelTerms,
+  leftOut, privateBookingJobPayload, privateCancelNoticeJob, privateCancelNoticeKey, privateCancelNoticePayload, privateCancelReason, privateCancelTerms,
   privateRefundJob, privateRefundResumeJob, privateVoidJob, refundLeftToStaff, runtimeCancellation, stripeOnlyOf, type PrivateCancellation,
 } from './cancel.js';
 
@@ -81,7 +81,7 @@ export function createPrivateCancelNotices(options: PrivateCancelNoticesOptions)
       // still paying it: it comes back once that arrives.
       const sale = await saleInvoices(tx, invoiceId), ids = sale.map(row => row.id), debit = sale.slice(1).some(row => row.status === 'processing');
       const recorded = await tx.select().from(payments).where(inArray(payments.invoiceId, ids));
-      const all = recorded.filter(row => !isTestPayment(row));
+      const all = recorded.filter(row => !leftOut(row));
       const cards = all.filter(row => !isManualPayment(row.method));
       const made = cards.length ? (await tx.select().from(refunds).where(inArray(refunds.paymentId, cards.map(row => row.id))))
         .filter(refund => !refundReleased(refund)) : [];

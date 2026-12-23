@@ -26,6 +26,8 @@ import { createInvoiceVoid } from './void.js';
 import { createDisputeTransitions, type DisputeTransitions } from './disputes.js';
 import { createCheckoutReviews, endMatchedReview, heldByReview, type CheckoutReviewTransitions } from './refused-checkout.js';
 import { checkoutReviewReason, openCheckoutReview } from '../refused-checkout.js';
+import { isManualPayment } from '../alerts/refund-owed.js';
+import { paidByHand, recordedByHandReference } from '../paid-by-hand.js';
 import { latestTestSwitchId, stripeWriteScope } from '../stripe-writes.js';
 import { audit, canceledAttempt, confirmAbandoned, createAbandoned, effect, lockInvoice, paymentRecorded, result, snapshot, terminal,
   type InvoiceRow } from './store.js';
@@ -126,11 +128,17 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
       // A completed Checkout waits for staff to say whether it paid this invoice: cash or a check could pay it twice.
       if (!card && await openCheckoutReview(tx, invoice.id)) paymentConflict(checkoutReviewReason, 'A completed Checkout of this invoice must be settled first');
       const isAccepted = !terminal(invoice);
+      // Staff recorded the invoice by hand after the payer made this payment (`paidAt`, for a bank debit when it was started):
+      // it may be the one they recorded, so it is theirs to refund, whatever brought it here. A payment made after theirs
+      // is a duplicate like any other, and so is a second one made before it, since staff recorded only one.
+      const others = card && !isAccepted ? await tx.select().from(payments).where(eq(payments.invoiceId, invoice.id)) : [];
+      const byHand = !others.some(paidByHand)
+        && others.some(row => row.accepted && isManualPayment(row.method) && row.createdAt >= new Date(request.paidAt));
       // Unique keys also guard processor/local IDs racing on different invoices.
       const inserted = await tx.insert(payments).values({ id: request.paymentId, gymId: context.gymId,
         invoiceId: invoice.id, method, amountCents: request.amountCents, currency: request.currency,
         paymentIntentId: card ? request.paymentIntentId : null, chargeId: card ? request.chargeId : null,
-        reference: card ? null : request.reference ?? null, paidAt: new Date(request.paidAt), accepted: isAccepted,
+        reference: byHand ? recordedByHandReference : card ? null : request.reference ?? null, paidAt: new Date(request.paidAt), accepted: isAccepted,
         createdAt: clock.now() })
         .onConflictDoNothing().returning();
       if (!inserted.length) conflict('Payment identity already recorded');
@@ -138,6 +146,10 @@ export function createInvoiceTransitions(options: TransitionOptions = {}): Billi
         { invoiceId: invoice.id, method, amountCents: request.amountCents, currency: request.currency, accepted: isAccepted });
       if (card && !flaggedTx) await endMatchedReview(tx, clock, request.paymentIntentId);
       if (linkedAttempt) await resolveAttempt(tx, context, linkedAttempt, 'succeeded', null);
+      if (byHand) {
+        await effect(tx, context, clock, { kind: 'staff_notice', notice: 'paid_by_hand', invoiceId: invoice.id, paymentId: request.paymentId });
+        return result('duplicate_payment', invoice);
+      }
       if (!isAccepted) {
         const refundId = uuidv7();
         await tx.insert(refunds).values({ id: refundId, gymId: context.gymId, paymentId: request.paymentId,

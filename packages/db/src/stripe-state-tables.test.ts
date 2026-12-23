@@ -79,6 +79,13 @@ describe('Stripe state keys and values', () => {
     expect(await factory('gymStripeStates', other)).toMatchObject({ savedMode: null, lastSavedMode: null, switchSnapshotId: null });
   });
 
+  it('keep what a disconnect left unread, with a known mode or none', async () => {
+    const left = { accountReference: '/v1/payment_intents/pi_1', mode: 'live' as const, lastEventAt: date, unreadSince: date };
+    expect(await factory('stripeDisconnects', gymA, left)).toMatchObject(left);
+    expect(await factory('stripeDisconnects', gymA)).toMatchObject({ accountReference: null, mode: null, lastEventAt: null, unreadSince: null });
+    await expect(factory('stripeDisconnects', gymA, { mode: 'sandbox' })).rejects.toMatchObject(check);
+  });
+
   it('record an expired session once per gym', async () => {
     const { sessionId } = await factory('expiredCheckoutSessions', gymA);
     await expect(factory('expiredCheckoutSessions', gymA, { sessionId })).rejects.toMatchObject(duplicate);

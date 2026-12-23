@@ -10,11 +10,12 @@ import type { PaymentTransport } from '../../infra/payments/transport.js';
 import { recordExpiredSessions } from '../billing/expired-sessions.js';
 import { checkoutReviewReason } from '../billing/refused-checkout.js';
 import { countLateDebits } from '../billing/runner/reconciliation.js';
-import { recordStripeSave, stripeRemovedAction } from '../billing/stripe-writes.js';
+import { lastSavedStripeMode, recordStripeSave, stripeRemovedAction } from '../billing/stripe-writes.js';
 import { createInvoiceTransitions } from '../billing/transitions/index.js';
 import type { CheckoutReviewTransitions } from '../billing/transitions/refused-checkout.js';
 import { finishStripeEvents, unfinishedStripeEvents, unprocessedExpiredSessions } from '../billing/webhooks/inbox-unfinished.js';
 import { readStripeConfig, type StripeConfig, type createStripeConnection } from '../setup/stripe-step.js';
+import { disconnectedGap } from '../setup/stripe-step.missed.js';
 import type { IntegrationSave } from './integrations.js';
 import { recordStripeDisconnect } from './stripe-disconnected.js';
 
@@ -278,8 +279,9 @@ export function createStripeDisconnect(options: DisconnectOptions) {
             after: () => ({ mode: null, endpointId: null, ...dropped, expiredSessions,
               paymentsInProgress: left.payments, refundsInProgress: left.refunds, eventsUnprocessed: left.events }),
             recorded: async (tx, audit) => {
+              const gap = await disconnectedGap(tx, gymId, removed, await lastSavedStripeMode(tx, gymId), audit.occurredAt);
               await recordStripeSave(tx, gymId, { auditId: audit.id, before: mode, after: null });
-              await recordStripeDisconnect(tx, gymId, audit);
+              await recordStripeDisconnect(tx, gymId, audit, gap);
               // The unpaid joins' cleanup reads these: with no key, it can't ask Stripe about them.
               await recordExpiredSessions(tx, gymId, expiredSessions, audit.occurredAt);
             } };

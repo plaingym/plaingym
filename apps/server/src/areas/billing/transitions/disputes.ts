@@ -8,6 +8,7 @@ import type { MutationContext } from '../../../core/interfaces/common.js';
 import type { Dispute } from '../../../infra/payments/index.js';
 import { overAsking } from '../collection.js';
 import { invoiceDisputes, isTerminalDispute, lostDispute, takenByDisputes } from '../dispute-records.js';
+import { paidByHand } from '../paid-by-hand.js';
 import { excessCents, recordedCheckouts, stripeAmounts } from '../refused-checkout.js';
 import { soldInvoiceId } from '../sale-invoices.js';
 import { stripeWriteCurrent } from '../stripe-writes.js';
@@ -117,7 +118,8 @@ async function enterReversals(tx: Transaction, lost: readonly LostDispute[], at?
  * month of the loss, which may be closed, stays as it was. `recorded` is the dispute whose loss the caller just recorded.
  *
  * The invoice's own total leaves out a duplicate payment's, which never settled it. Staff are told of a dispute that takes
- * money of the invoice, since nothing collects it again by itself. A refund can take all of a reversal before its notice
+ * money of the invoice, since nothing collects it again by itself, and of one that takes a payment left to them
+ * (`paidByHand`), which may be the one that settled it. A refund can take all of a reversal before its notice
  * goes out, which then says nothing, so one that comes back queues another, unless an earlier one is still to be sent or
  * was dismissed. The delivery key is the dispute's, so nobody is told twice.
  *
@@ -150,7 +152,7 @@ export async function settleReversals(tx: Transaction, context: MutationContext,
     await audit(tx, context, clock, disputeReversed, 'invoice', invoiceId,
       { disputeId: row.disputeId, paymentId, amountCents, currency: payment.currency }, { amountCents: row.reversedAmountCents });
     await enterReversals(tx, [{ ...row, reversedAmountCents: amountCents }], at);
-    if (!payment.accepted || row.reversedAmountCents !== 0) continue;
+    if (!(payment.accepted || paidByHand(payment)) || row.reversedAmountCents !== 0) continue;
     const notice: TransitionEffect = { kind: 'staff_notice', notice: 'dispute_lost', invoiceId, paymentId, disputeId: row.disputeId };
     if (!await hasUncompleted(tx, context.gymId, notice)) await effect(tx, context, clock, notice);
   }

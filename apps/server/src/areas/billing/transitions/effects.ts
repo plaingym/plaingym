@@ -317,6 +317,9 @@ export function createTransitionEffects(options: TransitionEffectOptions) {
         // Only succeeded refunds count; a pending one may still fail or be canceled.
         const unrefundedCents = refunded.reduce((left, row) => left - row.amountCents, payment.amountCents);
         if (unrefundedCents > 0) await options.notifications.staffNotice({ ...data, reason: 'duplicate_released', unrefundedCents });
+      } else if (work.notice === 'paid_by_hand') {
+        if (!payment) throw new Error('Notice of a payment recorded by hand has no payment');
+        await options.notifications.staffNotice({ ...data, reason: 'paid_by_hand' });
       } else if (work.notice === 'credits_not_granted') {
         if (!sale) throw new Error('Credits notice has no class pack sale');
         await options.notifications.staffNotice({ ...data, reason: 'credits_not_granted', credits: sale.credits });

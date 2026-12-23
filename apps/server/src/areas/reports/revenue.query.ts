@@ -5,6 +5,7 @@ import { and, eq, gte, isNotNull, isNull, lt, ne, or } from 'drizzle-orm';
 import { sql } from 'drizzle-orm';
 import { auditEvents, chargeTypes, classPacks, classPackSales, disputeReversalEntries, invoiceDisputeRecords, invoiceLineItems, invoices, memberships, payments, plans, refunds, taxRates,
   type Transaction } from '@plaingym/db';
+import { recordedByHandReference } from '../billing/paid-by-hand.js';
 
 /**
  * The gym's lost disputes as dated changes of what they reversed. What a record reverses beyond its entries, as after a
@@ -52,9 +53,12 @@ export async function readRevenue(tx: Transaction, gymId: string, startsAt: Date
   const touchedPayments = sql`any(array(${refundPaymentsInRange.getSQL()} union (${reversedPaymentsInRange.getSQL()})))`;
   // An invoice that collects reversed money again has one line of its own; its revenue belongs to what the first invoice sold.
   const invoice = { invoiceAmount: invoices.amountCents, soldOnInvoiceId: sql<string>`coalesce(${invoices.collectsInvoiceId}, ${invoices.id})` };
+  // One left to staff counts as the payment they recorded by hand, not a second time, so its refunds and lost disputes don't
+  // count either. When it was the very payment they recorded, the notices ask them to record a refund on theirs.
+  const counted = or(payments.accepted, isNull(payments.reference), ne(payments.reference, recordedByHandReference));
   const received = await tx.select({ payment: payments, ...invoice }).from(payments)
     .innerJoin(invoices, and(eq(invoices.gymId, payments.gymId), eq(invoices.id, payments.invoiceId)))
-    .where(and(eq(payments.gymId, gymId), gte(payments.paidAt, startsAt), lt(payments.paidAt, endsAt)));
+    .where(and(eq(payments.gymId, gymId), counted, gte(payments.paidAt, startsAt), lt(payments.paidAt, endsAt)));
   const returned = await tx.select({ refund: refunds, payment: payments, ...invoice,
     originalResolvedAt, reversedAt: auditEvents.occurredAt }).from(refunds)
     .innerJoin(payments, and(eq(payments.gymId, refunds.gymId), eq(payments.id, refunds.paymentId)))
@@ -62,14 +66,14 @@ export async function readRevenue(tx: Transaction, gymId: string, startsAt: Date
     .leftJoin(auditEvents, reversalJoin)
     // Earlier successes/reversals establish cumulative rounding for payments with activity in this range.
     // ARRAY runs the candidate query once as an InitPlan and permits indexed payment-ID lookups.
-    .where(and(eq(refunds.gymId, gymId), sql`${refunds.paymentId} = ${touchedPayments}`, lt(succeededAt, sqlInstant(endsAt)),
+    .where(and(eq(refunds.gymId, gymId), counted, sql`${refunds.paymentId} = ${touchedPayments}`, lt(succeededAt, sqlInstant(endsAt)),
       or(eq(refunds.status, 'succeeded'), eq(auditEvents.action, 'billing.refund.reversed'))));
   const lost = await tx.select({ entry: { disputeRecordId: reversals.disputeRecordId, amountCents: reversals.amountCents,
     occurredAt: reversals.occurredAt }, payment: payments, ...invoice }).from(invoiceDisputeRecords)
     .innerJoin(reversals, reversalRecord)
     .innerJoin(payments, and(eq(payments.gymId, invoiceDisputeRecords.gymId), eq(payments.id, invoiceDisputeRecords.paymentId)))
     .innerJoin(invoices, and(eq(invoices.gymId, payments.gymId), eq(invoices.id, payments.invoiceId)))
-    .where(and(eq(invoiceDisputeRecords.gymId, gymId), sql`${invoiceDisputeRecords.paymentId} = ${touchedPayments}`,
+    .where(and(eq(invoiceDisputeRecords.gymId, gymId), counted, sql`${invoiceDisputeRecords.paymentId} = ${touchedPayments}`,
       lt(reversals.occurredAt, endsAt)));
   // Reuse IDs already read instead of scanning payments again. One bound UUID-array literal per
   // statement keeps both the bind count and indexed lookups independent of the number of IDs.

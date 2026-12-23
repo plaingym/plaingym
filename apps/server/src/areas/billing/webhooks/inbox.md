@@ -208,8 +208,9 @@ An event that first fails after the save blocks as any other does.
 ## Missed events
 
 Stripe doesn't deliver what it sent while the gym's endpoint was off or deleted
-(`infra/payments/README.md`, Webhook endpoint lifecycle). When the startup check, a key saved
-in Settings → Payments or the setup wizard repairs such an endpoint, one
+(`infra/payments/README.md`, Webhook endpoint lifecycle), or while Stripe was disconnected. When the
+startup check, a key saved in Settings → Payments or the setup wizard repairs such an endpoint, or one
+of those saves connects a disconnected account again, one
 `billing.webhooks.read_back` job (`inbox-missed.ts`) lists the account's events with
 `listEventsSince`, newest first, and stores those of the registered types here, under the
 IDs a webhook delivers them with. The unique event ID and the one dispatch job per event keep
@@ -219,6 +220,19 @@ read it again, so an old event applies the object's current state. The listing l
 key's other mode. An event whose object the app can't read is logged
 (`billing.webhook.missed_event_unreadable`) and passed over; an error from Stripe ends the
 try.
+
+One object that Stripe refuses for good would keep every older event from being read. So the job's
+tenth and last attempt passes over an event whose object Stripe refuses by itself: it answers 400 or 403 for
+that object, while the key can still list every kind of object a read touches. Each is logged and audited as
+`billing.webhook.missed_event_refused`, with the event's ID, type and time, in the transaction that commits
+its page, and Health names the dates for 30 days. An outage, a rate limit, a rejected key and a missing permission
+are never taken for such a refusal, nor are several refused objects behind events of one kind on a page that shows none
+of that kind: they fail the read as before, and nothing is passed over. The objects refused are counted, not the events:
+one refused charge behind two refunds is one object, so both refunds are passed over.
+
+A card or bank payment read back may already be in the books: staff may have seen it in Stripe and recorded its invoice as
+paid by hand. Like any payment made before staff recorded its invoice, it isn't refunded as a duplicate; staff are told to
+check it (`../transitions/README.md`, Payment transitions).
 
 An event the job stored has `readBack: true` in its payload. It says nothing about whether
 webhooks arrive, so `createWebhookHealthQuery` leaves it out of the last received and
@@ -239,6 +253,17 @@ disconnect, or a key for another account or mode, ends it with nothing more stor
 repair before the read finished replaces it with one that covers both gaps from the top.
 The end is audited as `billing.webhook.missed_events_read` with the number stored.
 
+A disconnect deletes those settings, so it keeps what a later read needs in its `stripe_disconnects` row: the key's
+mode, when the last event arrived (or the last finished read's repair, when later), where the gap of an unfinished read
+or the dates Health still names began, and the Stripe path of one of the gym's payments. If the settings can't be read, the mode is that of the last saved
+key, and an unfinished gap they held is lost. When a key is saved for a gym without stored Stripe
+settings, the check of the key asks for that payment of the latest disconnect. If the mode is the same and the key can
+read it, the account is the one the gym left, and the save stores a read of everything since the last event or the
+unfinished gap, as after a repair. Another account, the other mode, a gym with no payment or charge attempt at the disconnect, and
+a disconnect by an earlier release start with nothing to read. While Stripe is down the save is
+refused, as it is when the rest of the key check gets no answer. If Stripe refuses that one payment, the save goes on without a read
+and logs `payments.disconnect_reference_unreadable`. While Stripe is disconnected, the gym takes in no events.
+
 While Stripe is down or limits the rate, the job is deferred: it uses no attempt and tries again
 after at most an hour, for as long as it takes. Any other error, a rejected key included, uses one of its ten attempts, and once
 they run out the next start or key save queues the read again.
@@ -247,6 +272,23 @@ is unfinished a day after the repair, and for 30 days the part of the gap that S
 longer had at the repair or, for a read that waited, at its end. The app knows when the last event
 arrived, not when the endpoint went off or whether Stripe sent anything on those dates, so
 Health says that something may be missing.
+
+## Events about payments a restore lost
+
+A gym restored from a snapshot has no record of a payment made after it, so an event about that payment, its refund or
+its dispute has nothing to apply to. The handlers finish such an event unread when all three hold:
+
+* It was read back (Missed events, above). One a webhook delivers is news, such as a dispute with a deadline to answer: it
+  fails and shows in Health.
+* The database has neither the payment's invoice nor its attempt, by PaymentIntent or by the IDs in its metadata, nor a
+  recorded payment.
+* `gym_restores` has a restore that completed after the event and, when the payment took money, after it was made. A later
+  event, such as a dispute opened weeks after the restore while the endpoint was off, is news too: it fails.
+
+It is audited as `billing.webhook.restored_event_skipped` with the event's ID and type and the PaymentIntent, and
+doesn't show as a failure. The check after a restore lists the payment itself
+([restoring](../../../../../../docs/restoring.md)). Without a restore after both, an unknown invoice still fails
+the event (`Webhook invoice is unresolved`), and an event about a payment the snapshot does have is applied as usual.
 
 ## Failures, demo installs and replay
 

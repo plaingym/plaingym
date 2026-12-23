@@ -23,11 +23,14 @@ import { createGymSettingsAccessor } from '../../settings/settings.js';
 import { createStripeEndpointCheck, createStripeEndpointDisabled } from '../../setup/stripe-step.endpoints.js';
 import { createMissedEvents } from '../../setup/stripe-step.missed.js';
 import { readStripeConfig, type StripeConfig } from '../../setup/stripe-step.js';
+import { recordedByHandReference } from '../paid-by-hand.js';
+import { readEffects } from '../transitions/effects.test-helper.js';
+import { createInvoiceTransitions } from '../transitions/index.js';
 import { createTransitionJobs } from '../transitions/transitions.jobs.js';
 import { composeBillingWebhooks } from './handlers/composition.js';
-import { missedEventsReadAction, webhookReadBackJob } from './inbox-missed.js';
+import { missedEventRefusedAction, missedEventsReadAction, webhookReadBackJob } from './inbox-missed.js';
 import { configureWebhookInboxJobs, createWebhookInboxJobs } from './inbox.jobs.js';
-import { createWebhookHealthQuery, createWebhookInbox, webhookDispatchJob } from './inbox.js';
+import { createWebhookHealthQuery, createWebhookInbox, restoredEventSkippedAction, webhookDispatchJob } from './inbox.js';
 
 const db = useTestDatabase(), factory = createFactories(db);
 const key = Buffer.alloc(32, 9), origin = 'https://gym.invalid', secret = 'whsec_SYNTHETIC', start = '2026-10-25T12:00:00Z';
@@ -174,7 +177,7 @@ describe('reading back what Stripe sent while the webhook endpoint was off', () 
     expect(books(late)).toEqual(books(recorded));
     // Now they count as delivered. Nothing else about them changed, and none was handled again.
     expect(late.events).toEqual(recorded.events.map(row => ids.includes(row.eventId)
-      ? { ...row, receivedAt: a.clock.now(), payload: { ...row.payload as object, readBack: undefined } } : row));
+      ? { ...row, receivedAt: a.clock.now(), payload: { ...row.payload as object, readBack: undefined, createdAt: undefined } } : row));
     expect(await webhooks.get(g.gymId)).toMatchObject({ lastReceivedAt: a.clock.now().toISOString() });
     expect(await a.jobsNamed(webhookDispatchJob)).toHaveLength(dispatches);
   });
@@ -521,5 +524,286 @@ describe('reading back what Stripe sent while the webhook endpoint was off', () 
     expect(rows.events.map(row => row.eventId)).not.toContain(unreadable.id);
     expect(lines.map(line => JSON.parse(line) as unknown)).toContainEqual(expect.objectContaining({ event: 'billing.webhook.missed_event_unreadable', eventId: unreadable.id }));
     expect(rows.reads).toHaveLength(1);
+  });
+});
+
+/** Runs the read's attempts, with the time each waits for. */
+async function attempts(a: ReturnType<typeof app>, count: number) {
+  for (let attempt = 0; attempt < count; attempt++) { await a.drain(); a.clock.advance(hour); }
+}
+const refuse = (statusCode: number) => { throw Object.assign(new Error('Refused'),
+  { type: statusCode === 403 ? 'StripePermissionError' : 'StripeInvalidRequestError', statusCode }); };
+
+describe('an object Stripe refuses to read', () => {
+  it('is passed over on the last attempt only, audited, and Health names its dates for 30 days', async () => {
+    const a = app(), g = await a.gym(), second = await g.charge();
+    await g.deliver(g.send('payment_intent.succeeded', second.intent));
+    await a.drain();
+    await g.disable();
+    g.send('refund.created', g.refund('re_1', g.first.charge), 1);
+    // One is refused where its object is read, the other already where the listing looks up its charge's payment.
+    const refused = [g.send('charge.dispute.created', g.dispute('dp_refused', g.first.charge), 26), g.send('charge.refunded', second.charge, 50)];
+    a.clock.advance(3 * day);
+    await g.start();
+    a.stripe.before = input => {
+      if (input.path === '/v1/disputes/dp_refused') refuse(403);
+      if (input.path === '/v1/charges/' + second.charge) refuse(400);
+    };
+    const lines: string[] = [], previous = setLogSink(line => { lines.push(line); });
+    try {
+      await attempts(a, 9);
+      expect(books(await g.read()).refunds).toEqual([]);
+      expect((await g.config())!.missed).not.toHaveProperty('refused');
+      await attempts(a, 1);
+    } finally { setLogSink(previous); }
+    expect(await a.jobsNamed(webhookReadBackJob)).toMatchObject([{ status: 'succeeded' }]);
+    const rows = await g.read();
+    expect(books(rows).refunds).toEqual([['re_1', 'succeeded', 2500]]);
+    expect(rows.events).toHaveLength(3);
+    expect(rows.reads).toMatchObject([{ after: { stored: 1 } }]);
+    const audits = await db.forGym(g.gymId, tx => tx.select().from(auditEvents).where(eq(auditEvents.action, missedEventRefusedAction)).orderBy(asc(auditEvents.id)));
+    expect(audits.map(row => (row.after as { eventId: string }).eventId).sort()).toEqual(refused.map(event => event.id).sort());
+    for (const event of refused) expect(lines.map(line => JSON.parse(line) as unknown))
+      .toContainEqual(expect.objectContaining({ event: 'billing.webhook.missed_event_refused', eventId: event.id }));
+    expect(await g.tile()).toMatchObject({ status: 'warning', message: expect.stringMatching(/refused.* from Oct 26, 2026 to Oct 27, 2026/) });
+    // A later repair whose read ends keeps the dates.
+    a.stripe.before = undefined;
+    a.clock.advance(5 * day);
+    await g.deliver(g.send('payment_method.updated', 'pm_' + g.gymId.replaceAll('-', '')));
+    await a.drain();
+    await g.disable(); await g.start(); await a.drain();
+    expect(await g.tile()).toMatchObject({ status: 'warning', message: expect.stringMatching(/refused.* from Oct 26, 2026 to Oct 27, 2026/) });
+    a.clock.advance(30 * day);
+    expect(await g.tile()).toMatchObject({ status: 'healthy' });
+  });
+
+  it.each<[string, (g: Awaited<ReturnType<ReturnType<typeof app>['gym']>>, charge: string) => [string, string][]]>([
+    ['refunds', (g, charge) => [['refund.created', g.refund('re_a', charge)], ['refund.created', g.refund('re_b', charge)]]],
+    ['disputes', (g, charge) => [['charge.dispute.created', g.dispute('dp_a', charge)], ['charge.dispute.created', g.dispute('dp_b', charge)]]],
+  ])('is passed over once for two %s of one refused charge, and older events are read', async (_name, make) => {
+    const a = app(), g = await a.gym(), second = await g.charge();
+    await g.deliver(g.send('payment_intent.succeeded', second.intent));
+    await a.drain();
+    await g.disable();
+    const older = g.send('payment_intent.succeeded', (await g.charge()).intent, 1);
+    for (const [type, id] of make(g, second.charge)) g.send(type, id, 2);
+    a.clock.advance(day);
+    await g.start();
+    a.stripe.before = input => { if (input.path === '/v1/charges/' + second.charge) refuse(403); };
+    const previous = setLogSink(() => {});
+    try { await attempts(a, 10); } finally { setLogSink(previous); }
+    expect(await a.jobsNamed(webhookReadBackJob)).toMatchObject([{ status: 'succeeded' }]);
+    expect((await g.read()).events.map(row => row.eventId)).toContain(older.id);
+    expect((await g.config())!.missed).toMatchObject({ refused: { from: expect.any(String) } });
+  });
+
+  it('is named beside the dates Stripe no longer has, by its one date', async () => {
+    const a = app(), g = await a.gym();
+    await g.disable();
+    g.send('charge.dispute.created', g.dispute('dp_refused', g.first.charge), 20 * 24);
+    a.clock.advance(40 * day);
+    await g.start();
+    a.stripe.before = input => { if (input.path === '/v1/disputes/dp_refused') refuse(403); };
+    await attempts(a, 10);
+    expect(await g.tile()).toMatchObject({ status: 'warning',
+      message: expect.stringMatching(/from Oct 25, 2026 to Nov 4, 2026 may be missing here\..*refused.* Nov 14, 2026/) });
+  });
+
+  it.each<[string, (input: ProviderRequest) => boolean, number]>([
+    ['the permission for the kind', input => input.path.startsWith('/v1/disputes'), 403],
+    ['the permission for the charge behind the object', input => input.path.startsWith('/v1/charges'), 403],
+    ['every object of the kind, though it can list them', input => input.path.startsWith('/v1/disputes/'), 400],
+  ])('fails the read and drops nothing when the key lacks %s', async (_name, lacking, status) => {
+    const a = app(), g = await a.gym();
+    await g.disable();
+    g.send('charge.dispute.created', g.dispute('dp_1', g.first.charge), 1);
+    g.send('charge.dispute.created', g.dispute('dp_2', g.first.charge), 2);
+    a.clock.advance(day);
+    await g.start();
+    a.stripe.before = input => { if (lacking(input)) refuse(status); };
+    await attempts(a, 10);
+    expect(await a.jobsNamed(webhookReadBackJob)).toMatchObject([{ status: 'failed' }]);
+    expect((await g.read()).events).toHaveLength(1);
+    expect((await g.config())!.missed).not.toHaveProperty('refused');
+    a.clock.advance(day);
+    expect(await g.tile()).toMatchObject({ status: 'warning', message: expect.stringContaining("couldn't be read back yet") });
+    a.stripe.before = undefined;
+    await g.start(); await a.drain();
+    expect((await g.read()).events).toHaveLength(3);
+  });
+
+  it.each([['an outage', { type: 'StripeConnectionError' }], ['a rate limit', { statusCode: 429 }]])(
+    'waits out %s on the last attempt, also while it checks what the key may read', async (_name, failure) => {
+      const a = app(), g = await a.gym();
+      await g.disable();
+      g.send('refund.created', g.refund('re_1', g.first.charge), 1);
+      g.send('charge.dispute.created', g.dispute('dp_refused', g.first.charge), 2);
+      a.clock.advance(day);
+      await g.start();
+      let down = true;
+      a.stripe.before = input => {
+        if (input.path === '/v1/disputes/dp_refused') refuse(403);
+        if (down && input.path === '/v1/refunds') throw Object.assign(new Error('Stripe is down'), failure);
+      };
+      await attempts(a, 12);
+      expect(await a.jobsNamed(webhookReadBackJob)).toMatchObject([{ status: 'pending' }]);
+      expect((await g.read()).events).toHaveLength(1);
+      down = false;
+      await attempts(a, 2);
+      expect(books(await g.read()).refunds).toEqual([['re_1', 'succeeded', 2500]]);
+      expect((await g.config())!.missed).toMatchObject({ refused: { from: expect.any(String) } });
+    });
+});
+
+describe('a payment read back after staff recorded its invoice as paid by hand', () => {
+  /** A page paid while the endpoint was off, whose invoice staff record an hour later; the read is queued a day after that. */
+  async function byHand(a: ReturnType<typeof app>) {
+    const g = await a.gym();
+    await g.disable();
+    const bill = await g.invoice(), provider = new StripePayments(g.gymId, { clock: a.clock, transport: g.account, webhookSecret: secret });
+    const session = await provider.createCheckout({ mode: 'payment', customerId: g.customer, invoiceId: bill.id, amount: 10000, currency: 'usd',
+      saveForOffSession: false, idempotencyKey: 'pay:' + bill.id, successUrl: origin, cancelUrl: origin });
+    g.account.completeCheckout(session.id);
+    const charge = String(g.account.objects.get(String(g.account.objects.get(session.id)!.payment_intent))!.latest_charge);
+    g.account.objects.get(charge)!.created = Math.floor(a.clock.now().getTime() / 1000);
+    const event = g.send('checkout.session.completed', session.id);
+    a.clock.advance(hour);
+    await createInvoiceTransitions({ scope: db.forGym, clock: a.clock }).manualPayment({ gymId: g.gymId, actor: { kind: 'system' } }, { invoiceId: bill.id,
+      paymentId: uuidv7(), method: 'other', amountCents: 10000, currency: 'USD', paidAt: a.clock.now().toISOString() });
+    a.clock.advance(day);
+    await g.start();
+    const notices = async () => (await readEffects(db.forGym, g.gymId, { invoiceId: bill.id })).map(effect => effect.work.notice).filter(Boolean);
+    return { ...g, bill, charge, event, notices };
+  }
+
+  it('is left to staff also when Stripe delivers its event again before it is handled', async () => {
+    const a = app(), g = await byHand(a);
+    while ((await a.jobsNamed(webhookReadBackJob))[0]!.status !== 'succeeded') await a.queue.runNext();
+    const stored = async () => (await g.read()).events.find(row => row.eventId === g.event.id)!;
+    expect(await stored()).toMatchObject({ processedAt: null, payload: { readBack: true } });
+    await g.deliver(g.event);
+    expect((await stored()).payload).not.toHaveProperty('readBack');
+    await a.drain();
+    expect((await stored()).processedAt).not.toBeNull();
+    const rows = await g.read();
+    expect(rows.payments.filter(row => row.invoiceId === g.bill.id)).toMatchObject([{ method: 'other', accepted: true },
+      { method: 'card', accepted: false, reference: recordedByHandReference }]);
+    expect(rows.refunds).toEqual([]);
+    expect(await g.notices()).toEqual(['paid_by_hand']);
+  });
+
+  it('has its lost dispute told to staff, though the invoice stays paid', async () => {
+    const a = app(), g = await byHand(a);
+    await a.drain();
+    await g.deliver(g.send('charge.dispute.created', g.dispute('dp_hand', g.charge)));
+    await a.drain();
+    expect(await g.notices()).toEqual(['paid_by_hand']);
+    g.account.objects.get('dp_hand')!.status = 'lost';
+    await g.deliver(g.send('charge.dispute.closed', 'dp_hand'));
+    await a.drain();
+    expect(await g.notices()).toEqual(['paid_by_hand', 'dispute_lost']);
+    expect((await g.read()).invoices.find(row => row.id === g.bill.id)).toMatchObject({ status: 'paid', disputeId: 'dp_hand', disputeStatus: 'lost', reversedCents: 0 });
+  });
+});
+
+describe('events about payments made after the snapshot a gym was restored from', () => {
+  /** A payment at Stripe whose invoice and attempt this database doesn't have. */
+  function lost(a: ReturnType<typeof app>, g: Awaited<ReturnType<ReturnType<typeof app>['gym']>>, id: string, at: number, values: ObjectData = {}) {
+    const intent = 'pi_' + id, charge = 'ch_' + id, created = Math.floor(a.clock.now().getTime() / 1000) + at * 3600;
+    g.account.objects.set(intent, { ...g.account.objects.get(g.first.intent)!, id: intent, latest_charge: charge,
+      metadata: { gym_id: g.gymId, invoice_id: uuidv7(), attempt_id: uuidv7() }, ...values });
+    g.account.objects.set(charge, { id: charge, object: 'charge', payment_intent: intent, metadata: {}, created });
+    return { intent, charge };
+  }
+  async function restored(gymId: string, completedAt: Date) {
+    const audit = await factory('auditEvents', gymId, { action: 'restore.completed', targetType: 'gym', targetId: gymId, occurredAt: completedAt });
+    await factory('gymRestores', gymId, { id: audit.id, restoreAuditId: audit.id, completedAt });
+  }
+  const finished = (gymId: string) => db.forGym(gymId, tx => tx.select().from(auditEvents)
+    .where(eq(auditEvents.action, restoredEventSkippedAction)).orderBy(asc(auditEvents.id)));
+
+  it("are finished unread with an audit, while an older payment's refund is recorded", async () => {
+    const a = app(), g = await a.gym();
+    await g.disable();
+    const paid = lost(a, g, 'lost', 1), failed = lost(a, g, 'failed', 1, { status: 'requires_payment_method', last_payment_error: { code: 'card_declined' } });
+    const events = [g.send('payment_intent.succeeded', paid.intent, 1), g.send('payment_intent.payment_failed', failed.intent, 1),
+      g.send('refund.created', g.refund('re_lost', paid.charge), 2), g.send('charge.refunded', paid.charge, 2),
+      g.send('charge.dispute.created', g.dispute('dp_lost', paid.charge), 3)];
+    g.send('refund.created', g.refund('re_old', g.first.charge), 4);
+    a.clock.advance(day);
+    await restored(g.gymId, a.clock.now());
+    a.clock.advance(hour);
+    await g.start(); await a.drain();
+    const rows = await g.read();
+    expect(rows.events).toHaveLength(7);
+    expect(rows.events.every(row => row.processedAt && !row.error)).toBe(true);
+    expect(books(rows)).toEqual({ invoices: [['partially_refunded', null, null]], payments: [[g.first.intent, 10000]], refunds: [['re_old', 'succeeded', 2500]] });
+    const audits = await finished(g.gymId);
+    expect(audits.map(row => (row.after as { eventId: string }).eventId).sort()).toEqual(events.map(event => String(event.id)).sort());
+    expect(audits).toContainEqual(expect.objectContaining({ actorKind: 'system', targetType: 'stripe_event',
+      targetId: rows.events.find(row => row.eventId === events[4]!.id)!.id, after: { eventId: events[4]!.id, type: 'charge.dispute.created', paymentIntentId: paid.intent } }));
+    expect(await g.tile()).toMatchObject({ status: 'healthy' });
+  });
+
+  it('still fail when one read back is newer than the restore, so a new dispute shows in Health', async () => {
+    const a = app(), g = await a.gym(), paid = lost(a, g, 'lost', 0);
+    a.clock.advance(day);
+    await restored(g.gymId, a.clock.now());
+    a.clock.advance(21 * day);
+    await g.disable();
+    const dispute = g.send('charge.dispute.created', g.dispute('dp_new', paid.charge), 1);
+    a.clock.advance(day);
+    await g.start();
+    const previous = setLogSink(() => {});
+    try { await a.drain(); } finally { setLogSink(previous); }
+    expect((await g.read()).events.find(row => row.eventId === dispute.id)).toMatchObject({ error: 'handler_failed', processedAt: null });
+    expect(await finished(g.gymId)).toEqual([]);
+    expect(await g.tile()).toMatchObject({ status: 'error' });
+  });
+
+  it('still fail when a webhook delivers one, so a new dispute shows in Health', async () => {
+    const a = app(), g = await a.gym(), paid = lost(a, g, 'lost', 0);
+    a.clock.advance(day);
+    await restored(g.gymId, a.clock.now());
+    a.clock.advance(21 * day);
+    const previous = setLogSink(() => {});
+    try {
+      await g.deliver(g.send('charge.dispute.created', g.dispute('dp_new', paid.charge)));
+      await a.drain();
+    } finally { setLogSink(previous); }
+    expect((await g.read()).events.at(-1)).toMatchObject({ type: 'charge.dispute.created', error: 'handler_failed', processedAt: null });
+    expect(await finished(g.gymId)).toEqual([]);
+    expect(await g.tile()).toMatchObject({ status: 'error' });
+  });
+
+  it.each<[string, (a: ReturnType<typeof app>, g: Awaited<ReturnType<ReturnType<typeof app>['gym']>>) => Promise<unknown>]>([
+    ['the gym was never restored', async () => {}],
+    ['the payment was made after the restore', async (a, g) => restored(g.gymId, new Date(a.clock.now().getTime() - 23.5 * hour))],
+    ['only another gym was restored', async (a) => restored((await a.gym()).gymId, a.clock.now())],
+    ['the invoice is here and only the attempt is missing', async (a, g) => {
+      const bill = await g.invoice();
+      (g.account.objects.get('pi_lost')!.metadata as ObjectData).invoice_id = bill.id;
+      await restored(g.gymId, a.clock.now());
+    }],
+    ['its attempt is here and only the invoice it names is missing', async (a, g) => {
+      const attempt = await factory('paymentAttempts', g.gymId, { invoiceId: (await g.invoice()).id, currency: 'USD', attemptNumber: 1 });
+      (g.account.objects.get('pi_lost')!.metadata as ObjectData).attempt_id = attempt.id;
+      await restored(g.gymId, a.clock.now());
+    }],
+  ])('still fail when %s', async (_name, prepare) => {
+    const a = app(), g = await a.gym();
+    await g.disable();
+    const { intent, charge } = lost(a, g, 'lost', 1);
+    g.send('payment_intent.succeeded', intent, 1);
+    g.send('refund.created', g.refund('re_lost', charge), 2);
+    a.clock.advance(day);
+    await prepare(a, g);
+    await g.start();
+    const previous = setLogSink(() => {});
+    try { await a.drain(); } finally { setLogSink(previous); }
+    const { events } = await g.read();
+    expect(events.filter(row => row.error === 'handler_failed' && !row.processedAt)).toHaveLength(2);
+    expect(await finished(g.gymId)).toEqual([]);
+    expect(await g.tile()).toMatchObject({ status: 'error' });
   });
 });

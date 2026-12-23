@@ -5,6 +5,7 @@ import { sql } from 'drizzle-orm';
 import { auditEvents, invoices, members, payments, privateBookings, privateLessonTypes, refunds, type Transaction } from '@plaingym/db';
 import { refundReleased, refundStatusSchema, stripeTestPaymentReference } from '@plaingym/shared/contracts';
 import { invoiceDisputes, isTerminalDispute, lostDispute, percentBase, takenByDispute, takenByDisputes, wholeDisputePercent } from '../dispute-records.js';
+import { paidByHand, recordedByHandReference } from '../paid-by-hand.js';
 import { chargedAmounts, recordedCheckouts, reviewEnd, stripeAmounts, unrefundable } from '../refused-checkout.js';
 import { returnedLessons, saleInvoices, soldInvoiceId } from '../sale-invoices.js';
 import { duplicateReservation } from '../transitions/store.js';
@@ -29,10 +30,10 @@ const list = (values: readonly string[]) => sql.join(values.map(value => sql`${v
  * Cancelled private lessons staff owe money back for: each one the cancellation audited as owed back, with what its
  * invoice's cash, check and other payments still hold after the refunds recorded (a failed or canceled refund gave
  * nothing back), and its card and bank-debit payments too when Stripe was disconnected (not test-mode ones, which moved
- * no money). A payment Stripe took in another currency is one from the cancellation on, since only Stripe can refund it
- * (`processorPaymentsForStaff`, the same rule). Each counts less what the bank repaid through its lost disputes
- * (`lostToDispute`, the same rule) and what Stripe never took of a payment staff recorded from a Checkout that didn't match
- * (`stripeAmounts`, the same rules, also for what Stripe took beside the invoice). A lesson whose payments were all refunded
+ * no money, nor one staff had recorded by hand, whose own payment counts: `paidByHand`). A payment Stripe took in another
+ * currency is one from the cancellation on, since only Stripe can refund it (`processorPaymentsForStaff`, the same rule).
+ * Each counts less what the bank repaid through its lost disputes (`lostToDispute`, the same rule) and what Stripe
+ * never took of a payment staff recorded from a Checkout that didn't match (`stripeAmounts`, the same rules, also for what Stripe took beside the invoice). A lesson whose payments were all refunded
  * or repaid drops out. Its payments are also those of the invoices that collected a lost one again (`saleInvoices`, the same
  * rule), so a lesson has one row for each invoice that holds its money. One CTE of the billing aggregate.
  */
@@ -63,7 +64,8 @@ export function owedLessons(gymId: string) {
         or exists (select 1 from audit_events a where a.gym_id = b.gym_id and a.action = ${privateRefundOwedAction}
           and a.target_type = 'private_booking' and a.target_id = b.id
           and (p.method in (${list(manualPaymentMethods)})
-            or (a.after ->> 'stripeDisconnected' = 'true' and p.reference is distinct from ${stripeTestPaymentReference}))))
+            or (a.after ->> 'stripeDisconnected' = 'true' and p.reference is distinct from ${stripeTestPaymentReference}
+              and (p.accepted or p.reference is distinct from ${recordedByHandReference})))))
     group by b.id, p.invoice_id, p.currency`;
 }
 /**
@@ -93,7 +95,7 @@ const manualHeld = (tx: Transaction, invoiceIds: readonly string[]) =>
 const processorForStaff = (tx: Transaction, invoiceIds: readonly string[], disconnected: boolean) =>
   eachOf(invoiceIds, id => processorPaymentsForStaff(tx, id, disconnected));
 type PaymentRow = typeof payments.$inferSelect;
-const processorPayment = (row: PaymentRow) => !isManualPayment(row.method) && row.reference !== stripeTestPaymentReference;
+const processorPayment = (row: PaymentRow) => !isManualPayment(row.method) && row.reference !== stripeTestPaymentReference && !paidByHand(row);
 /**
  * The invoice's card and bank-debit payments, each with what it still holds of what Stripe took (`chargedAmounts`), less
  * what a lost dispute took of it. Without the test-mode ones, which moved no money, and without one a lost dispute took

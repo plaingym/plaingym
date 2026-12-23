@@ -28,7 +28,7 @@ export interface TransitionEffect {
   /** A staff notice's subject; absent on older notices, which all report a duplicate payment. */
   notice?: 'refund_canceled' | 'refund_failed' | 'refund_released' | 'refund_missing' | 'refund_found' | 'refund_found_failed'
     | 'refund_arrived' | 'duplicate_released' | 'credits_not_granted' | 'private_credits_not_granted' | 'checkout_refused'
-    | 'checkout_disputed' | 'dispute_lost' | 'collection_too_high';
+    | 'checkout_disputed' | 'dispute_lost' | 'collection_too_high' | 'paid_by_hand';
   /** The Stripe payment of a `checkout_refused` or `checkout_disputed` notice, whose review row holds what the notice says. */
   paymentIntentId?: string;
   /** The dispute of a `dispute_lost` notice, and of a `checkout_disputed` one about another dispute than the first. */

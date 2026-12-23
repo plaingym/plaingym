@@ -25,7 +25,7 @@ import type { PaymentTransport } from '../../infra/payments/transport.js';
 import { setupTestMessage } from '../../emails/setup/setup.js';
 import { localTestMode } from '../../core/local-test-mode.js';
 import { createStripeConnection, readStripeConfig, restrictedKeyMode, stripeFailure, type StripeConfig, type StripeProvisionerFactory } from '../setup/stripe-step.js';
-import { createMissedEvents, keptMissed, queueMissed } from '../setup/stripe-step.missed.js';
+import { createMissedEvents, keptMissed, missedSinceDisconnect, queueMissed, returningDisconnect } from '../setup/stripe-step.missed.js';
 import { ensureCaughtUp } from '../../core/ensure-caught-up.js';
 import { pauseRestoredBillingForStripe } from './go-live.restore.js';
 import { backupColumns, backupKeyPair, newBlobKey, recipientOf } from '../setup/backup-key.js';
@@ -33,6 +33,7 @@ import { customerUnlinkedAction, recordCustomerUnlinks } from '../billing/custom
 import { stripeCustomerCreationsCatchup, stripeCustomerLinksCatchup } from '../billing/customers.catchup.js';
 import { signedLinkSessionsCatchup } from '../billing/signed-link-sessions.catchup.js';
 import { endErasedCustomerLinks } from '../members/erasure-redaction.query.js';
+import { recordedByHandReference } from '../billing/paid-by-hand.js';
 import { promoteDefaultCard } from '../billing/payments.mutations.js';
 import { recordStripeSave, recordTestSwitch, stripeTestClearedAction as testClearedAction } from '../billing/stripe-writes.js';
 import { clearTestReviews } from '../billing/transitions/refused-checkout.js';
@@ -185,8 +186,9 @@ export function createIntegrationsService(options: IntegrationsOptions) {
     for (const { linkId, sessionId } of starts) if (!latest.has(linkId)) latest.set(linkId, sessionId);
     return [...latest.values()];
   }
-  /** Processor payments a switch would mark as test. */
-  const unmarkedCardPayments = and(inArray(payments.method, ['card', 'bank_debit']), isNull(payments.reference),
+  /** Processor payments a switch would mark as test, over the mark of one left to staff (`paidByHand`) too. */
+  const unmarkedCardPayments = and(inArray(payments.method, ['card', 'bank_debit']),
+    or(isNull(payments.reference), eq(payments.reference, recordedByHandReference)),
     or(isNotNull(payments.paymentIntentId), isNotNull(payments.chargeId)));
   /**
    * The invoices whose dispute a switch would close: an open dispute (any status that isn't final) on an invoice with a
@@ -640,12 +642,14 @@ export function createIntegrationsService(options: IntegrationsOptions) {
       }
       const checked = reference && !switching && !importedOnly(previous, reference) ? reference : null;
       const origin = await options.origin(gymId);
-      let connected: { config: StripeConfig; reused: boolean; sameAccount: boolean };
+      let connected: { config: StripeConfig; reused: boolean; sameAccount: boolean }, returning: string | null = null;
       try {
         // After the permission probe, so a key missing a permission is told which one; before any endpoint is registered.
         connected = await stripe.connect(gymId, origin, input.revision, input.restrictedKey, previous, async () => {
           if (checked && !await readsStripeReference(transportFor(input.restrictedKey), checked))
             throw new AppError('conflict', 'The key belongs to another Stripe account', { restrictedKey: ['account_locked'] });
+          if (gym.stripeConfig === null) returning = await returningDisconnect(scope, gymId, mode,
+            path => readsStripeReference(transportFor(input.restrictedKey), { paths: [path] }));
           return checked?.own === true;
         });
       } catch (error) { throw stripeFailure(gymId, error, 'settings.stripe_key_failed'); }
@@ -661,7 +665,8 @@ export function createIntegrationsService(options: IntegrationsOptions) {
         if (switching) retire = await clearTestData(tx, gymId, userId, before.timezone);
         const was = readStripeConfig(options.key, before.stripeConfig, gymId);
         const paused = await pauseRestoredBillingForStripe(tx, context, before.billingEnabled, clock.now(), config.mode);
-        const next = { ...config, ...keptMissed(was, config, connected.sameAccount) };
+        const next = { ...config, ...keptMissed(was, config, connected.sameAccount),
+          ...(before.stripeConfig === null ? await missedSinceDisconnect(tx, gymId, returning, clock.now()) : {}) };
         return { set: { stripeConfig: encryptSecret(options.key, { secretClass: 'stripe_config', owner: gymId }, JSON.stringify(next)),
           ...(paused ? { billingEnabled: false } : {}) }, action: 'integrations.stripe_saved',
           before: { mode: was?.mode ?? null, endpointId: was?.endpointId ?? null },

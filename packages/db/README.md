@@ -746,6 +746,11 @@ month's figures change. An earlier release neither reads nor writes the table. W
 a rollback loses its own day: it counts on the day of the dispute's last entry, or of the loss when it has none, and is
 entered there with the next change. Like the dispute records, the entries are left out of gym exports.
 
+Migration `0100_stripe_disconnect_gap.sql` adds four nullable columns to `stripe_disconnects`: `account_reference` (the
+Stripe path of one of the gym's payments), `mode` (`test` or `live`), `last_event_at` and `unread_since`. They
+outlive the settings a disconnect deletes, so what Stripe sent meanwhile can be read back when the same account is
+connected again. Existing rows, and those an earlier release writes, keep null, and nothing is read back for them.
+
 `databaseCode(error)` returns a database error's SQLSTATE code, also when Drizzle wraps the driver
 error as a cause. `isConnectionError(error)` says whether an error, or one of its causes, means the
 database itself is unusable: a lost, refused or timed-out connection (SQLSTATE class `08`, the
@@ -1125,7 +1130,7 @@ guaranteed order either.
 | display_documents | Text, PDF and image documents for the gym's displays, in order |
 | round_timers | Round timers, their public keys and their shared run state |
 | gym_stripe_states | The gym's latest Stripe save modes, its latest switch snapshot and its latest test-mode switch |
-| stripe_disconnects | Each time the gym's owner disconnected Stripe |
+| stripe_disconnects | Each time the gym's owner disconnected Stripe, and what reading back the events sent since then needs |
 | expired_checkout_sessions | Checkout sessions known to have expired at Stripe, which can never be paid |
 | household_stripe_customers | Every Stripe customer a household was linked to, how, and when it was adopted |
 | stripe_customer_creations | Per-household state of creating its Stripe customer: reservation, attempt and hold |

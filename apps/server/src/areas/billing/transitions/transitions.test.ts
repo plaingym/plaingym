@@ -79,8 +79,9 @@ async function fixture(kind: 'cycle' | 'one_off' = 'cycle', currency = 'CAD',
   const effectOptions = { ...options, jobs, settings, transitions, memberships: lifecycle, async payments() { return provider; }, notifications, retry };
   const effects = createTransitionEffects(effectOptions);
   for (const job of createTransitionJobs(() => effects)) jobs.handle(job.id, job.handler);
+  // Made after `manual` is recorded, so beside it this is an ordinary duplicate.
   const success = { method: 'card' as const, invoiceId: invoice.id, paymentId: uuidv7(), attemptId, paymentIntentId: intent.id,
-    chargeId: 'ch_' + intent.id, amountCents: invoice.amountCents, currency, paidAt: clock.now().toISOString() };
+    chargeId: 'ch_' + intent.id, amountCents: invoice.amountCents, currency, paidAt: new Date(clock.now().getTime() + 1000).toISOString() };
   const failure = { invoiceId: invoice.id, attemptId, paymentIntentId: intent.id, outcome: 'failed' as const };
   const manual = { invoiceId: invoice.id, paymentId: uuidv7(), amountCents: invoice.amountCents, currency,
     paidAt: clock.now().toISOString(), method: 'cash' as const, reference: 'receipt-1' };
@@ -979,7 +980,7 @@ describe('invoice transitions with real PostgreSQL', () => {
     }
     await f.drain();
     const rows = await f.read();
-    expect(rows.invoice).toMatchObject({ status: 'paid', paidAt: f.clock.now() });
+    expect(rows.invoice).toMatchObject({ status: 'paid', paidAt: new Date(f.success.paidAt) });
     expect(rows.refunds.map(row => row.status)).toEqual(amounts.map(() => 'failed'));
     const reversed = rows.audits.filter(row => row.action === 'billing.refund.reversed');
     expect(reversed.map(row => row.targetId).sort()).toEqual(refunded.map(row => row.refundId).sort());

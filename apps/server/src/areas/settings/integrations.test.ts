@@ -22,6 +22,7 @@ import { DeliveryError } from '../../infra/email/index.js';
 import { StripeFixtures } from '../../infra/payments/stripe-fixtures.js';
 import { StripePayments } from '../../infra/payments/stripe.js';
 import { stripeProvisioner } from '../../infra/payments/setup.js';
+import { recordedByHandReference } from '../billing/paid-by-hand.js';
 import { createInvoiceTransitions } from '../billing/transitions/index.js';
 import { abandonedAttempt } from '../billing/transitions/store.js';
 import { createLapsedRefundJobs } from '../billing/payments.jobs.js';
@@ -447,6 +448,24 @@ describe('Settings → Payments: test to live', () => {
     expect(await database.forGym(gymId, tx => tx.select({ sessionId: invoices.checkoutSessionId }).from(invoices))).toEqual([{ sessionId: null }]);
   });
 
+  it('marks a test payment left to staff as test too, and closes its dispute', async () => {
+    const gymId = uuidv7();
+    await factory('gyms', gymId);
+    const user = await factory('authUser', gymId), app = server({ gymId, userId: user.id });
+    expect((await saveTo(app, 'rk_test_lefttostaff')).status).toBe(200);
+    const bill = await factory('invoices', gymId, { status: 'open', number: 1 });
+    const transitions = createInvoiceTransitions({ scope: database.forGym, clock }), context = { gymId, actor: { kind: 'system' as const } };
+    const paid = { invoiceId: bill.id, amountCents: bill.amountCents, currency: bill.currency, paidAt: clock.now().toISOString() };
+    await transitions.manualPayment(context, { ...paid, paymentId: uuidv7(), method: 'other' });
+    await transitions.cardSucceeded(context, { ...paid, paymentId: uuidv7(), method: 'card', paymentIntentId: 'pi_lefttostaff', chargeId: 'ch_lefttostaff' });
+    await database.forGym(gymId, tx => tx.update(invoices).set({ disputeId: 'dp_lefttostaff', disputeStatus: 'needs_response' }).where(eq(invoices.id, bill.id)));
+    const books = async () => (await snapshot(gymId)).payments.map(({ method, reference }) => [method, reference]).sort();
+    expect(await books()).toEqual([['card', recordedByHandReference], ['other', null]]);
+    expect((await read(app)).payments).toMatchObject({ testData: { payments: 1, disputes: 1 } });
+    expect((await saveTo(app, 'rk_live_lefttostaff', { clearTestData: true })).status).toBe(200);
+    expect(await books()).toEqual([['card', stripeTestPaymentReference], ['other', null]]);
+    expect((await snapshot(gymId)).invoices).toMatchObject([{ status: 'paid', disputeStatus: 'closed' }]);
+  });
   it('keeps an imported default when the switch revokes only a non-default card', async () => {
     const gymId = uuidv7();
     await factory('gyms', gymId);

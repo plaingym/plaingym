@@ -152,7 +152,9 @@ sessions that expired unused as `expiredSessions`: those it closed, and those of
 events never processed, also when their retries ran out. It records the same sessions in
 `expired_checkout_sessions`, which the unpaid joins' cleanup (`public/pages/join.md`)
 counts as closed while there is no key to ask with, and its time in `stripe_disconnects`,
-which decides the refunds staff are asked to repay (`stripe-disconnected.ts`). Row
+which decides the refunds staff are asked to repay (`stripe-disconnected.ts`). That row also
+keeps what connecting the same account again needs to read back what Stripe sent meanwhile
+(`billing/webhooks/inbox.md`, Missed events). Row
 locks never wait (`busy`), and a page opened meanwhile starts another round, at most
 three. After the commit only the endpoint that was stored is removed; a failure is
 logged, and the next connection to the account retires it. When Stripe refuses the key

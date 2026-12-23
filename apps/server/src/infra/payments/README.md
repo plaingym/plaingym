@@ -164,6 +164,8 @@ Both the fixture and `FakePayments` accept `completeCheckout(id, { method })`
 to select an offered method. The default is a card.
 
 A successful outcome's `succeededAt` is its latest Charge's `created` timestamp.
+Stripe creates a bank debit's Charge when the payer starts it, so that is its
+success time, not when it settled; `FakePayments` does the same.
 Every PaymentIntent read and the confirmation expand `latest_charge`, so a
 successful confirmation or lookup carries it without another request; the
 expanded Charge must name the intent as its parent and carry a valid time, or the
@@ -261,7 +263,7 @@ Do not use search to decide whether a charge happened.
 
 `listEventsSince(since, { types?, limit?, cursor? })` lists the account's events themselves,
 newest first, one page (1–100, default 100) at a time, for the inbox to store under the ID
-a webhook would have delivered. Each is an ID, a type and the object's kind and ID, never
+a webhook would have delivered. Each is an ID, a type, its time and the object's kind and ID, never
 its payload: Stripe renders a listed event in the API version it was created in, whatever
 the request's version, so the caller reads the object again. An event of the key's other
 mode, of an unsupported object, or about a charge without a payment is left out. The
@@ -269,6 +271,13 @@ events aren't checked for the gym, which the caller does by reading the object. 
 filters by at most 20 types, so a longer list is filtered here. The cursor is the last
 event listed; once Stripe no longer has that event, the listing ends, since the older
 ones are gone too. The fake lists what its own changes would send.
+
+`readPaymentObject` and `listEventsSince` raise what Stripe answers when it refuses an object. With
+`passRefused`, an object refused by itself is named instead: `readPaymentObject` answers `unknown` with
+`refused`, the refused object's API path (a refund's or dispute's own, or its charge's), and `listEventsSince` lists the
+event with that path and, since the charge's payment can't be looked up, the charge's ID. It is refused by itself when Stripe answers 400 or 403 for it and the key can
+list one object of every kind these reads touch (listing takes the same permission as reading). Otherwise,
+and for an outage, a rate limit or a rejected key, the error is raised.
 
 `stripeTransport` puts GET filters in the URL: the SDK's `rawRequest` accepts
 parameters as a body only for POST. Read filters retain Stripe's bracket notation

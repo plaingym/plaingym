@@ -3,7 +3,7 @@
 // country for formats. A replay or a retry sends nobody a second copy.
 import { describe, expect, it } from 'vitest';
 import { and, eq, like } from 'drizzle-orm';
-import { auditEvents, emailDeliveries, staffProfiles, uuidv7, type refunds } from '@plaingym/db';
+import { auditEvents, emailDeliveries, staffProfiles, uuidv7, type payments, type refunds } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
 import { createFactories } from '@plaingym/db/testing/factories';
 import { TestClock } from '../../core/clock.js';
@@ -13,6 +13,7 @@ import { DeliveryError, FakeEmail } from '../../infra/email/index.js';
 import { FakeJobs } from '../../infra/jobs/index.js';
 import { createGymSettingsAccessor } from '../settings/settings.js';
 import { createBillingAlerts, sendAlertJob } from './alerts/index.js';
+import { recordedByHandReference } from './paid-by-hand.js';
 import { createTransitionNotifications } from './transitions/notifications.js';
 import { snapshot } from './transitions/store.js';
 
@@ -121,6 +122,23 @@ describe('staff transition notices', () => {
     expect(text['en@example.invalid']).not.toContain('choose Collect again');
     expect(text['pt@example.invalid']).toContain('O pagamento era de uma aula particular que foi cancelada e cujo pagamento é devolvido, então não há nada para cobrar de novo.');
     expect(text['pt@example.invalid']).not.toContain('escolher Cobrar de novo');
+  });
+  it('says of a payment left to staff what to do with it, and with its lost dispute, instead of collecting again', async () => {
+    const f = await fixture(english);
+    await f.owner('en@example.invalid', 'en');
+    await f.owner('pt@example.invalid', 'pt-BR');
+    const payment = { id: uuidv7(), amountCents: 10000, accepted: false, reference: recordedByHandReference } as typeof payments.$inferSelect;
+    const texts = () => Object.fromEntries(f.sent().map(message => [message.to, message.text]));
+    await f.notifications.staffNotice({ ...f.notice(), payment, reason: 'paid_by_hand' });
+    // Stripe may report the payment together with its refund, so the notice covers one already refunded.
+    expect(texts()['en@example.invalid']).toContain('If it was refunded, or you ever refund it, also record a refund of the same amount on the payment staff recorded');
+    expect(texts()['pt@example.invalid']).toContain('Se ele já foi reembolsado, ou se um dia você o reembolsar, registre também um reembolso do mesmo valor no pagamento que a equipe registrou');
+    await f.notifications.staffNotice({ ...f.notice(), payment, reason: 'dispute_lost', disputeId: 'dp_language', reversedCents: 10000 });
+    expect(texts()['en@example.invalid']).toContain('took back $100.00 of a Stripe payment for invoice 7.');
+    expect(texts()['en@example.invalid']).not.toContain('Collect again');
+    expect(texts()['en@example.invalid']).toContain('record a refund of the same amount on the payment staff recorded, without handing anything back');
+    expect(texts()['pt@example.invalid']).toContain('a fatura continua paga');
+    expect(texts()['pt@example.invalid']).not.toContain('Cobrar de novo');
   });
   it('retries only the reader whose message was refused, in their language', async () => {
     const f = await fixture(english);

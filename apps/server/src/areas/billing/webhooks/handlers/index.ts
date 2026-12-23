@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { and, eq, or } from 'drizzle-orm';
-import { forGym, households, invoices, paymentAttempts, payments, signedLinkSessions, uuidv7 } from '@plaingym/db';
+import { and, eq, gt, or } from 'drizzle-orm';
+import { z } from 'zod';
+import { forGym, gymRestores, households, invoices, paymentAttempts, payments, signedLinkSessions, uuidv7 } from '@plaingym/db';
 import type { Clock } from '@plaingym/shared';
 import { clock as defaultClock } from '../../../../core/clock.js';
 import { logWarn } from '../../../../core/log.js';
@@ -39,6 +40,10 @@ export async function readCurrent(provider: Payments, reference: PaymentObjectRe
 function successTime(outcome: Extract<ChargeOutcome, { status: 'succeeded' }>): string {
   if (!outcome.succeededAt || !Number.isFinite(outcome.succeededAt.getTime())) throw new Error('Payment success time is unresolved');
   return outcome.succeededAt.toISOString();
+}
+/** This database has neither the invoice nor the attempt a payment names. `handle` decides whether a restore lost them. */
+class PaymentUnknown extends Error {
+  constructor(readonly outcome: Exclude<ChargeOutcome, { status: 'unknown' }>) { super('Webhook invoice is unresolved'); }
 }
 /** Current objects only; a missing dependency stays retryable in the inbox. */
 export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'register'>, options: HandlerOptions) {
@@ -112,7 +117,13 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
       const ids = new Set([outcome.metadata.invoiceId, attempt?.invoiceId, payment?.invoiceId].filter(Boolean));
       if (ids.size !== 1) throw new Error('Webhook invoice is unmatched or ambiguous');
       const invoice = (await tx.select().from(invoices).where(eq(invoices.id, [...ids][0]!)))[0];
-      if (!invoice) throw new Error('Webhook invoice is unresolved');
+      if (!invoice) {
+        const named = z.uuid().safeParse(outcome.metadata.attemptId).data;
+        const known = attempt ?? payment
+          ?? (named && (await tx.select({ id: paymentAttempts.id }).from(paymentAttempts).where(eq(paymentAttempts.id, named)))[0]);
+        if (!known) throw new PaymentUnknown(outcome);
+        throw new Error('Webhook invoice is unresolved');
+      }
       const household = (await tx.select().from(households).where(eq(households.id, invoice.householdId)))[0];
       const recorded = payment?.invoiceId === invoice.id && (skip === 'returns' || (skip === 'replay' && outcome.status === 'succeeded'));
       if (!household || (household.stripeCustomerId !== outcome.customerId && !recorded))
@@ -168,7 +179,26 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
     if (!invoice?.sessionId || invoice.sessionId === paidSessionId) return;
     if ((await provider.expireCheckout(invoice.sessionId)).status === 'uncertain') throw new Error('Another Checkout page is unresolved');
   }
+  /** Whether the gym was restored after all of these times, so what happened then may be missing here because the snapshot is older. */
+  const restoredSince = (gymId: string, times: readonly Date[]) => scope(gymId, async tx => (await tx.select({ id: gymRestores.id }).from(gymRestores)
+    .where(and(eq(gymRestores.gymId, gymId), ...times.map(at => gt(gymRestores.completedAt, at)))).limit(1)).length > 0);
+  /**
+   * An event read back about a payment that a restore lost can never be applied, so it ends unread: the restore check
+   * reports the payment itself. Both the payment, when it took money, and the event must be older than the restore. Without
+   * those times, or without such a restore, the event goes on failing. So does one a webhook delivers. A later event is
+   * news, such as a dispute with a deadline, and the failure is what shows it to staff.
+   */
   const handle: WebhookHandler = async (event, context) => {
+    try { await apply(event, context); }
+    catch (error) {
+      if (!(error instanceof PaymentUnknown)) throw error;
+      const { outcome } = error, madeAt = outcome.status === 'succeeded' ? outcome.succeededAt : event.createdAt;
+      if (event.readBack && event.createdAt && madeAt && await restoredSince(context.gymId, [event.createdAt, madeAt]))
+        return { lostPaymentIntentId: outcome.id };
+      throw new Error('Webhook invoice is unresolved', { cause: error });
+    }
+  };
+  const apply = async (event: Parameters<WebhookHandler>[0], context: Parameters<WebhookHandler>[1]): Promise<void> => {
     const { gymId, payments: provider } = context;
     if (event.gymId !== gymId) throw new Error('Webhook gym mismatch');
     const expected = event.type.startsWith('payment_intent.') || event.type === 'charge.refunded' ? 'charge'

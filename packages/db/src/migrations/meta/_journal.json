@@ -694,6 +694,13 @@
       "when": 1797952355705,
       "tag": "0099_dispute_reversal_entries",
       "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1798005482452,
+      "tag": "0100_stripe_disconnect_gap",
+      "breakpoints": true
     }
   ]
 }

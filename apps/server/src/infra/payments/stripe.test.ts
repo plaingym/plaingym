@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFile, writeFile } from 'node:fs/promises';
 import { randomUUID, createHmac } from 'node:crypto';
-import { afterAll, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it, vi } from 'vitest';
 import Stripe from 'stripe';
 import { runInTransaction } from '@plaingym/shared/transaction';
 import { BankDebitUnavailable, CustomerCreationInProgress, CustomerDeleted, FakePayments, isProviderOutage, PaymentMethodCustomerDeleted, PaymentMethodUnusable, PaymentObjectNotForGym, PaymentObjectUntagged } from './index.js';
@@ -459,9 +459,9 @@ it("lists the account's events by ID, newest first, reading only the object's ki
     transport.send('customer.updated', 'cus_fixture', at(1)), transport.send('charge.refunded', 'ch_1', at(2)),
     transport.send('refund.created', 're_1', at(3), { livemode: true }), transport.send('charge.refunded', 'ch_direct', at(4)),
     transport.send('charge.refunded', 'ch_gone', at(5), { data: { object: { id: 'ch_gone', object: 'charge' } } }), transport.send('refund.created', 're_1', at(6))];
-  const listed = [{ id: sent[7]!.id, type: 'refund.created', objectId: 're_1', objectKind: 'refund' },
-    { id: sent[3]!.id, type: 'charge.refunded', objectId: intent.id, objectKind: 'charge' },
-    { id: sent[1]!.id, type: 'payment_intent.succeeded', objectId: intent.id, objectKind: 'charge' }];
+  const listed = [{ id: sent[7]!.id, type: 'refund.created', createdAt: at(6), objectId: 're_1', objectKind: 'refund' },
+    { id: sent[3]!.id, type: 'charge.refunded', createdAt: at(2), objectId: intent.id, objectKind: 'charge' },
+    { id: sent[1]!.id, type: 'payment_intent.succeeded', createdAt: at(0), objectId: intent.id, objectKind: 'charge' }];
   const types = ['refund.created', 'charge.refunded', 'payment_intent.succeeded'];
   expect(await payments.listEventsSince(since, { types })).toEqual({ events: listed, nextCursor: null });
   // Too many types for Stripe's own filter are filtered from the full list.
@@ -480,6 +480,62 @@ it("lists the account's events by ID, newest first, reading only the object's ki
   const denied = Object.assign(new Error('Permission denied'), { statusCode: 403 });
   await expect(new StripePayments(gymId, { webhookSecret: 'unused', transport: { async request() { throw denied; } } }).listEventsSince(since, { cursor: 'evt_1' })).rejects.toBe(denied);
 });
+describe('an object Stripe refuses to read', () => {
+  /** A refund and a refunded charge, and every request refused whose path `refused` names. */
+  function refusing(refused: (path: string) => Record<string, unknown> | undefined) {
+    const { transport } = fixture(), since = new Date('2026-10-23T12:00:00Z');
+    transport.objects.set('re_1', { id: 're_1', object: 'refund', charge: 'ch_1', metadata: {} });
+    transport.objects.set('ch_1', { id: 'ch_1', object: 'charge', payment_intent: 'pi_1', metadata: {} });
+    const event = transport.send('charge.refunded', 'ch_1', since);
+    const requests: string[] = [];
+    const payments = new StripePayments(gymId, { webhookSecret: 'unused', transport: { async request(input) {
+      requests.push(input.path);
+      const failure = refused(input.path);
+      if (failure) throw Object.assign(new Error('Refused'), failure);
+      return transport.request(input);
+    } } });
+    return { payments, since, event, requests };
+  }
+  const alone = (...paths: string[]) => (path: string) => paths.includes(path) ? { statusCode: 403 } : undefined;
+  it('is named only when asked for, after a list of each kind an object read touches', async () => {
+    const f = refusing(alone('/v1/refunds/re_1', '/v1/charges/ch_1')), reference = { kind: 'refund', id: 're_1' } as const;
+    await expect(f.payments.readPaymentObject(reference)).rejects.toMatchObject({ statusCode: 403 });
+    await expect(f.payments.listEventsSince(f.since)).rejects.toMatchObject({ statusCode: 403 });
+    f.requests.length = 0;
+    expect(await f.payments.readPaymentObject(reference, { passRefused: true })).toEqual({ status: 'unknown', reference, refused: '/v1/refunds/re_1' });
+    // Every list the key's permission check asks for, besides those no object read touches.
+    expect(f.requests.slice(1)).toEqual([...new Set(permissionProbes.filter(probe => probe.request.method === 'GET'
+      && !['Webhook Endpoints', 'Events', 'Mandates'].includes(probe.resource)).map(probe => probe.request.path))]);
+    f.requests.length = 0;
+    expect(await f.payments.listEventsSince(f.since, { passRefused: true })).toEqual({ nextCursor: null,
+      events: [{ id: f.event.id, type: 'charge.refunded', createdAt: f.since, objectId: 'ch_1', objectKind: 'charge', refused: '/v1/charges/ch_1' }] });
+    expect(f.requests.slice(0, 2)).toEqual(['/v1/events', '/v1/charges/ch_1']);
+  });
+  it('is named as the one refused, also when it is behind the object asked for', async () => {
+    const f = refusing(alone('/v1/charges/ch_1'));
+    expect(await f.payments.readPaymentObject({ kind: 'refund', id: 're_1' }, { passRefused: true })).toMatchObject({ refused: '/v1/charges/ch_1' });
+  });
+  it('is judged by what the key may read now, not at an earlier refusal', async () => {
+    let lists: Record<string, unknown> | undefined = { statusCode: 503 };
+    const f = refusing(path => path === '/v1/refunds/re_1' ? { statusCode: 403 } : path === '/v1/refunds' ? lists : undefined);
+    const read = () => f.payments.readPaymentObject({ kind: 'refund', id: 're_1' }, { passRefused: true });
+    await expect(read()).rejects.toMatchObject({ statusCode: 503 });
+    lists = undefined;
+    expect(await read()).toMatchObject({ refused: '/v1/refunds/re_1' });
+    lists = { statusCode: 403 };
+    await expect(read()).rejects.toMatchObject({ statusCode: 403 });
+  });
+  it.each([
+    ['a permission the key lacks', (path: string) => path.startsWith('/v1/charges') ? { statusCode: 403 } : undefined, { statusCode: 403 }],
+    ['a permission it lacks for another kind', (path: string) => path === '/v1/disputes' || path === '/v1/charges/ch_1' ? { statusCode: 403 } : undefined, { statusCode: 403 }],
+    ['a rate limit', (path: string) => path === '/v1/charges/ch_1' ? { statusCode: 429 } : undefined, { statusCode: 429 }],
+    ['a rejected key', (path: string) => path === '/v1/charges/ch_1' ? { statusCode: 401 } : undefined, { statusCode: 401 }],
+    ['an outage during the check', (path: string) => path === '/v1/charges/ch_1' ? { statusCode: 403 } : path === '/v1/refunds' ? { statusCode: 503 } : undefined, { statusCode: 503 }],
+  ])('is not taken for one after %s', async (_name, refused, raised) => {
+    const f = refusing(refused);
+    await expect(f.payments.listEventsSince(f.since, { passRefused: true })).rejects.toMatchObject(raised);
+  });
+});
 it('lists fake events under the type each change sends, with the IDs a webhook delivers', async () => {
   const clock = new TestClock('2026-10-23T12:00:00Z'), payments = new FakePayments(gymId, clock), since = clock.now();
   const intent = await payments.createCharge(charge);
@@ -494,7 +550,8 @@ it('lists fake events under the type each change sends, with the IDs a webhook d
   const { events } = await payments.listEventsSince(since);
   expect(events.map(event => event.type).reverse()).toEqual(expect.arrayContaining(['payment_intent.created', 'payment_intent.succeeded', 'refund.created',
     'refund.failed', 'charge.dispute.created', 'charge.dispute.closed', 'checkout.session.completed']));
-  const [failed] = (await payments.listEventsSince(since, { types: ['refund.failed'] })).events;
+  const { createdAt, ...failed } = (await payments.listEventsSince(since, { types: ['refund.failed'] })).events[0]!;
+  expect(createdAt).toEqual(clock.now());
   expect(failed).toEqual({ id: expect.any(String), type: 'refund.failed', objectId: refund.id, objectKind: 'refund' });
   const body = new TextEncoder().encode(JSON.stringify({ ...failed, gymId }));
   expect(await payments.parseWebhook(body, payments.signWebhook(body))).toEqual({ ...failed, gymId });

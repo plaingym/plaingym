@@ -26,8 +26,14 @@ export interface PaymentsResolver {
   /** What the stored key can still read back after its webhook endpoint was off. A resolver without it reads nothing back. */
   readonly missedEvents?: MissedEvents;
 }
-/** Handlers re-read payment objects through Payments and apply idempotent transitions. */
-export type WebhookHandler = (event: PaymentEvent, context: JobContext & { payments: Payments }) => Promise<void>;
+/** What a handler answers for an event about a payment only a later snapshot than the one restored would have: it is finished unread. */
+export interface LostToRestore { lostPaymentIntentId: string }
+/**
+ * Handlers re-read payment objects through Payments and apply idempotent transitions. `readBack` marks an event the app read
+ * back and no webhook has delivered since, and `createdAt` is when Stripe created it, known only for such an event.
+ */
+export type WebhookHandler = (event: PaymentEvent & { readonly readBack?: true | undefined; readonly createdAt?: Date | undefined },
+  context: JobContext & { payments: Payments }) => Promise<LostToRestore | void>;
 /**
  * `livemode` is stored with the event: the mode of the key that verified it, which the provider checks against the
  * event's own. Events stored before it was recorded have none.
@@ -38,9 +44,11 @@ const eventSchema = z.strictObject({
   livemode: z.boolean().optional(),
 });
 // A newer release may persist more fields. An older reader keeps the fields it knows after rollback.
-const storedEventSchema = z.object(eventSchema.shape);
+const storedEventSchema = z.object({ ...eventSchema.shape, readBack: z.literal(true).optional(), createdAt: z.coerce.date().optional() });
 /** Audited when a Stripe test-mode event is finished, unread, for a gym whose key is now live. */
 export const testEventSkippedAction = 'billing.webhook.test_event_skipped';
+/** Audited when an event is finished, unread, because a restore lost the invoice and attempt of the payment it is about. */
+export const restoredEventSkippedAction = 'billing.webhook.restored_event_skipped';
 /**
  * The billing handlers' own fixed failure texts. A failed handler's message is logged only when it is one of
  * these, thrown as a plain `Error`; any other text (a provider's, or one holding an ID or a name) is left out.
@@ -311,12 +319,11 @@ export function createWebhookInbox(options: {
         if (handler && !payments && !(closingEvent(event.type) && await scope(context.gymId, tx => stripeDisconnected(tx, context.gymId))))
           throw notSetUp();
         // The live key can't read a test-mode object, so its handler would fail every retry: the event is finished unread.
-        let skipped = payments?.keyMode === 'live' && await testMode(context.gymId, row, event);
+        let skipped = payments?.keyMode === 'live' && await testMode(context.gymId, row, event), lost: LostToRestore | void;
         if (handler && payments && !skipped) {
           const handle = () => handler(event, { ...context, payments });
           try {
-            if (event.livemode === true) await handle();
-            else await withProviderWrites(payments, context.gymId, switched, handle);
+            lost = event.livemode === true ? await handle() : await withProviderWrites(payments, context.gymId, switched, handle);
           } catch (error) {
             if (!(error instanceof StripeTestModeSwitched)) throw error;
             skipped = true;
@@ -326,6 +333,8 @@ export function createWebhookInbox(options: {
           await tx.update(stripeEvents).set({ processedAt: clock.now(), error: null, failedAt: null }).where(match(context.gymId, input.eventId));
           if (skipped) await writeAudit(tx, { gymId: context.gymId, actorKind: 'system', action: testEventSkippedAction,
             targetType: 'stripe_event', targetId: row.id, before: null, after: { eventId: event.id, type: event.type }, occurredAt: clock.now() });
+          if (lost) await writeAudit(tx, { gymId: context.gymId, actorKind: 'system', action: restoredEventSkippedAction, targetType: 'stripe_event',
+            targetId: row.id, before: null, after: { eventId: event.id, type: event.type, paymentIntentId: lost.lostPaymentIntentId }, occurredAt: clock.now() });
           // An expiry finished without its handler: a disconnect may have left the page open, and an unpaid join's cleanup
           // can't ask Stripe about it without a key.
           if (handler && (skipped || !payments) && event.type === 'checkout.session.expired') {

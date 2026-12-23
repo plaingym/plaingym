@@ -191,7 +191,10 @@ handles excess receipts already present in storage.
 Billing transitions mark unaccepted duplicate card receipts with
 `accepted = false` on the payment: their entire received amount is
 Unapplied until a successful refund reverses it. The report reads the field
-from the payment rows it already selects, matching billing transitions. An empty
+from the payment rows it already selects, matching billing transitions. A Stripe payment found
+after staff had recorded its invoice as paid by hand (`areas/billing/paid-by-hand.ts`) isn't
+counted, nor are its refunds and lost disputes: the payment staff recorded stands for it. If it was
+that very payment, the staff notices ask them to record a refund on theirs. An empty
 or zero-amount invoice also leaves its receipt Unapplied. Refunds and lost disputes are allocated
 over their own payment's allocated parts, including discounts and Unapplied,
 with the same exact integer rule. For each payment, refund successes, refund failures and lost disputes' entries are

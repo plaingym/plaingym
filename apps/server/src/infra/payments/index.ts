@@ -26,6 +26,7 @@ export interface ChargeIdentity {
   readonly metadata: PaymentMetadata;
 }
 export type ChargeOutcome =
+  /** `succeededAt`: when Stripe created the Charge that succeeded, so for a bank debit when it was started, not settled. */
   | (ChargeIdentity & { status: 'succeeded'; succeededAt?: Date })
   | (ChargeIdentity & { status: 'processing' })
   | (ChargeIdentity & { status: 'failed'; code: 'declined' | 'canceled' | 'provider_error' | 'insufficient_funds' | 'payment_method_unusable' })
@@ -209,7 +210,9 @@ export type PaymentObjectResult =
   // An incomplete bank method is identified only after the provider verifies its gym ownership.
   // missing: the processor answered that the object itself doesn't exist (never a parent, ownership or uncertain read).
   // Providers set it on refund reads.
-  | { status: 'unknown'; reference: PaymentObjectReference; incompleteBankMethod?: { customerId: string }; missing?: true };
+  // refused: the one object the processor refuses to a key that may read every kind (only with `passRefused`), by its path.
+  // It is this one or another behind it, such as a refund's charge, so objects refused for the same reason name the same one.
+  | { status: 'unknown'; reference: PaymentObjectReference; incompleteBankMethod?: { customerId: string }; missing?: true; refused?: string };
 export type PaymentChange =
   | { kind: 'charge'; changedAt: Date; object: ChargeOutcome }
   | { kind: 'checkout'; changedAt: Date; object: CheckoutSession }
@@ -228,8 +231,19 @@ export interface PaymentEvent {
  * One event of the account's own history, in the key's mode. Its gym isn't checked: read the object with
  * `readPaymentObject` before taking the event in. It never carries the object, whose shape may be another API version's.
  */
-export type ListedPaymentEvent = Omit<PaymentEvent, 'gymId'>;
-export interface PaymentEventQuery {
+export type ListedPaymentEvent = Omit<PaymentEvent, 'gymId'> & {
+  readonly createdAt: Date;
+  /** The path of the charge that names the event's payment and that the processor refuses, so `objectId` is that charge's. Only with `passRefused`. */
+  readonly refused?: string;
+};
+export interface RefusedObjects {
+  /**
+   * Answer `refused` for an object the processor refuses by itself (400 or 403), instead of raising the refusal. Raised all
+   * the same: an outage, a rate limit, a rejected key, and any refusal while the key can't list every kind of payment object.
+   */
+  readonly passRefused?: boolean;
+}
+export interface PaymentEventQuery extends RefusedObjects {
   readonly cursor?: string;
   /** At most 100, the default. */
   readonly limit?: number;
@@ -271,7 +285,7 @@ export interface Payments {
   /** All refunds of this PaymentIntent, including dashboard refunds; no event-history scan. */
   listRefunds(chargeId: string): Promise<readonly Refund[]>;
   /** Re-fetches the referenced object at the adapter's pinned API version. */
-  readPaymentObject(reference: PaymentObjectReference): Promise<PaymentObjectResult>;
+  readPaymentObject(reference: PaymentObjectReference, options?: RefusedObjects): Promise<PaymentObjectResult>;
   /** Read a bank account for staff import, allowing an untagged customer. The importer verifies its household. */
   readBankAccountForImport(processorId: string, includeMandate: boolean): Promise<BankAccountImportRead>;
   listChangesSince(
@@ -432,6 +446,8 @@ export class FakePayments implements Payments {
   /** Unset by default, as for a provider that doesn't know its mode; tests set it. */
   keyMode: 'test' | 'live' | undefined;
   readonly #charges = new Map<string, StoredCharge>();
+  /** When each bank debit was started, which is its success time once it settles: Stripe creates the Charge then. */
+  readonly #debitStarted = new Map<string, Date>();
   readonly #checkouts = new Map<string, CheckoutSession>();
   readonly #checkoutRequests = new Map<string, CheckoutRequest>();
   readonly #refunds = new Map<string, Refund>();
@@ -442,7 +458,7 @@ export class FakePayments implements Payments {
   readonly #customers: ({ id: string; email: string | null; gymId: string | null; name?: string; householdId?: string; deleted?: boolean } & CustomerDetails)[] = [];
   readonly #billing = new Map<string, BillingDetails>();
   readonly #changes: ChangeRecord[] = [];
-  readonly #events: { event: ListedPaymentEvent; createdAt: Date }[] = [];
+  readonly #events: ListedPaymentEvent[] = [];
   readonly #idempotency = new Map<string, IdempotentRecord>();
   readonly #uncertain = new Set<string>();
   #confirmation: Confirmation | { error: unknown } = 'succeeded';
@@ -536,7 +552,7 @@ export class FakePayments implements Payments {
     }
   }
   /** Adds an event to the account's history as it stands, such as one about another gym's object. */
-  recordEvent(event: ListedPaymentEvent): void { this.#events.push({ event: { ...event }, createdAt: this.clock.now() }); }
+  recordEvent(event: Omit<ListedPaymentEvent, 'createdAt'>): void { this.#events.push({ ...event, createdAt: this.clock.now() }); }
   /** An open session past its requested expiry reads as expired, as the provider reports it. */
   #lapse(id: string): void {
     const session = this.#checkouts.get(id), expiresAt = this.#checkoutRequests.get(id)?.expiresAt;
@@ -664,6 +680,7 @@ export class FakePayments implements Payments {
               ? { ...identity, status: 'succeeded', succeededAt: this.clock.now() }
               : { ...identity, status };
       this.#charges.set(id, next);
+      if (status === 'processing') this.#debitStarted.set(id, this.clock.now());
       this.#record('charge', id);
       return next;
     });
@@ -690,7 +707,7 @@ export class FakePayments implements Payments {
   settleCharge(id: string, outcome: 'succeeded' | 'insufficient_funds' | 'payment_method_unusable'): void {
     const charge = this.#charges.get(id);
     if (charge?.status !== 'processing') throw new Error('Expected a processing charge');
-    this.#charges.set(id, outcome === 'succeeded' ? { ...charge, status: 'succeeded', succeededAt: this.clock.now() }
+    this.#charges.set(id, outcome === 'succeeded' ? { ...charge, status: 'succeeded', succeededAt: this.#debitStarted.get(id)! }
       : { ...charge, status: 'failed', code: outcome });
     this.#record('charge', id);
   }
@@ -839,6 +856,7 @@ export class FakePayments implements Payments {
         metadata: session.metadata,
         ...(method === 'card' ? { status: 'succeeded', succeededAt: this.clock.now() } : { status: 'processing', paymentMethodType: method }),
       });
+      if (method !== 'card') this.#debitStarted.set(chargeId, this.clock.now());
       this.#record('charge', chargeId);
     }
     const completed: CheckoutSession = {
@@ -963,8 +981,7 @@ export class FakePayments implements Payments {
     assertNoTransaction('payments.listEventsSince');
     const limit = options.limit ?? 100;
     if (!Number.isFinite(since.getTime()) || !Number.isInteger(limit) || limit < 1 || limit > 100) throw new Error('Invalid event page');
-    const listed = this.#events.filter(({ event, createdAt }) => createdAt >= since && (!options.types || options.types.includes(event.type)))
-      .map(({ event }) => event).reverse();
+    const listed = this.#events.filter(event => event.createdAt >= since && (!options.types || options.types.includes(event.type))).reverse();
     // As at Stripe, the cursor names the last event read, so events added meanwhile shift nothing.
     const after = options.cursor === undefined ? 0 : listed.findIndex(event => event.id === options.cursor) + 1;
     if (options.cursor !== undefined && !after) return { events: [], nextCursor: null };

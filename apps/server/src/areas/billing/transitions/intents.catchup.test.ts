@@ -57,6 +57,8 @@ async function paidByCash(f: Fixture) {
   const bill = await invoice(f);
   await f.transitions.manualPayment(actor(f), { invoiceId: bill.id, paymentId: uuidv7(), amountCents: bill.amountCents,
     currency: bill.currency, paidAt: f.clock.now().toISOString(), method: 'cash' });
+  // A debit started from here on is a duplicate, not one staff may have recorded.
+  f.clock.advance(1000);
   return bill;
 }
 
