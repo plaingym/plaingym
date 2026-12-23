@@ -189,7 +189,12 @@ Checkout collection for it) first keeps any default chosen since the skip: when
 a `billing.card.default_changed` audit on one of the household's own methods was
 recorded at or after the skip's time, the current default stays and the bank
 method is saved as non-default; otherwise, or when the household has no default,
-the processor-time rule applies. Reverse and concurrent
+the processor-time rule applies. A method saved for an event
+the app read back (`readBack`, `../inbox.md`) may have been given at Stripe days before,
+so it also keeps any default chosen since its processor creation time, by the same
+audits: it is saved as non-default. With no such choice, or with a chosen default the
+gym's currency can't charge, the rules above apply, as they do to every event a webhook
+delivers, however late, and to a save while the payer is on the page. Reverse and concurrent
 deliveries converge on the newer method. Outside deferred collections,
 `payment_method.updated` and `payment_method.automatically_updated` refresh
 known methods without changing the selected default. No event re-enables a

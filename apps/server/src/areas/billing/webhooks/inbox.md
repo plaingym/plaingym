@@ -234,6 +234,9 @@ A card or bank payment read back may already be in the books: staff may have see
 paid by hand. Like any payment made before staff recorded its invoice, it isn't refunded as a duplicate; staff are told to
 check it (`../transitions/README.md`, Payment transitions).
 
+Likewise, a card or bank account saved for an event read back doesn't replace a default payment method chosen since
+Stripe saved it (`handlers/README.md`).
+
 An event the job stored has `readBack: true` in its payload. It says nothing about whether
 webhooks arrive, so `createWebhookHealthQuery` leaves it out of the last received and
 processed times that Health, Settings and the go-live check show, but counts it while it is pending or

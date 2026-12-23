@@ -212,7 +212,7 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
       if (found.status === 'unknown') return;
       if (found.value.kind !== 'payment_method') throw new Error('Webhook object kind mismatch');
       const method = found.value.object;
-      const collected = await cards.update(gymId, method, event.id);
+      const collected = await cards.update(gymId, method, event.id, event.readBack);
       if (collected) {
         const current = await readCurrent(provider, { kind: 'setup', id: collected.setupId });
         if (current.kind === 'setup') {
@@ -316,18 +316,19 @@ export function registerBillingWebhookHandlers(inbox: Pick<WebhookInbox, 'regist
           // standing payment is another customer's, and so is its card: it is never saved on the household.
           if (session.savesCard && !standing && session.customerId === outcome.customerId) {
             if (!session.paymentMethodId) throw new Error('Collected payment method is unresolved');
-            await cards.collect(gymId, provider, session.customerId, session.paymentMethodId, session.mandateId);
+            await cards.collect(gymId, provider, session.customerId, session.paymentMethodId, session.mandateId, undefined,
+              { readBack: event.readBack });
           }
           await afterCheckoutRecorded(gymId, provider, session.metadata, { kind: 'checkout', id: session.id }, session);
         } finally { await closeOtherPage(gymId, provider, invoice.id, session.id); }
         return;
       } else {
         if (!session.setupId) throw new Error('Completed Checkout setup is unresolved');
-        await cards.setup(gymId, provider, session.setupId);
+        await cards.setup(gymId, provider, session.setupId, { readBack: event.readBack });
       }
       await afterCheckoutRecorded(gymId, provider, session.metadata, { kind: 'checkout', id: session.id }, session);
     } else if (current.kind === 'setup') {
-      await cards.setup(gymId, provider, current.object.id);
+      await cards.setup(gymId, provider, current.object.id, { readBack: event.readBack });
       if (current.object.status === 'succeeded')
         await afterCheckoutRecorded(gymId, provider, current.object.metadata, { kind: 'setup', id: current.object.id });
     }

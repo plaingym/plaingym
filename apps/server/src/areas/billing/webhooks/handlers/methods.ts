@@ -8,6 +8,14 @@ import { holdGymSettings, readGymSettings } from '../../../settings/settings.js'
 import { defaultRefusal, stillChargeable } from '../../payments.mutations.js';
 import { audit } from '../../transitions/store.js';
 
+/** How a method reached the app, when that changes whether it may become the household's default. */
+interface Late {
+  /** One given long ago, which staff settle only now: it never replaces a default that can still be charged. */
+  keepDefault?: boolean | undefined;
+  /** Saved for an event the app read back: it never replaces a default chosen since Stripe saved it. */
+  readBack?: boolean | undefined;
+}
+
 /** Row locks serialize card changes per household; never re-enable a staff-revoked method. */
 export function createCardHandlers(options: { scope: typeof forGym; clock: Clock }) {
   const { scope, clock } = options;
@@ -24,7 +32,9 @@ export function createCardHandlers(options: { scope: typeof forGym; clock: Clock
     return (await tx.select().from(unsavedPaymentMethods).where(and(
       eq(unsavedPaymentMethods.householdId, householdId), eq(unsavedPaymentMethods.processorId, methodId))))[0];
   }
-  // Callers hold the household row lock.
+  // Callers hold the household row lock. A method has no time of its own for when it was chosen, so this reads the
+  // audit row of each choice.
+  // TODO: keep that time on the payment method and read it here.
   async function defaultChangedSince(tx: Transaction, householdId: string, since: Date) {
     const rows = await tx.select({ after: auditEvents.after }).from(auditEvents).where(and(
       eq(auditEvents.action, 'billing.card.default_changed'), eq(auditEvents.targetType, 'payment_method'),
@@ -34,7 +44,7 @@ export function createCardHandlers(options: { scope: typeof forGym; clock: Clock
     return rows.some(({ after }) => (after as { householdId?: unknown } | null)?.householdId === householdId);
   }
   async function save(gymId: string, method: PaymentMethod, collect = false, mandateId?: string,
-    eventId?: string, keepDefault = false): Promise<{ setupId: string } | undefined> {
+    { eventId, keepDefault = false, readBack = false }: Late & { eventId?: string | undefined } = {}): Promise<{ setupId: string } | undefined> {
     if (!Number.isFinite(method.createdAt.getTime())) throw new Error('Payment method creation time is unresolved');
     return scope(gymId, async tx => {
       // Lock order: gym settings (key share), then household, as staff default changes and the Stripe key switch take
@@ -79,16 +89,20 @@ export function createCardHandlers(options: { scope: typeof forGym; clock: Clock
       }
       const current = (await tx.select().from(paymentMethods).where(and(eq(paymentMethods.householdId, household.id),
         eq(paymentMethods.isDefault, true))))[0];
-      // A skipped bank collection never replaces a default chosen since its skip.
-      const chosenSinceSkip = !!skipped && !!current && current.id !== existing?.id
-        && await defaultChangedSince(tx, household.id, skipped.skippedAt);
       // A method the gym's currency can't charge automatically is saved but never made default here.
       const chargeable = defaultRefusal({ type: method.type, mandateId: mandateId ?? existing?.mandateId ?? null }, currency) === null;
       // A chargeable collection replaces a default the currency can't charge, whatever their processor times.
       const currentRefused = !!current && defaultRefusal({ type: current.type, mandateId: current.mandateId }, currency) !== null;
+      const chosenSince = async (since: Date) => !!current && current.id !== existing?.id
+        && await defaultChangedSince(tx, household.id, since);
+      // A skipped bank collection never replaces a default chosen since its skip.
+      const chosenSinceSkip = !!skipped && await chosenSince(skipped.skippedAt);
+      // Nor does a method saved for an event read back late replace one chosen since Stripe saved it, unless the
+      // currency can't charge that one.
+      const chosenSinceSaved = collect && readBack && !currentRefused && await chosenSince(method.createdAt);
       // `keepDefault`: nothing stores when the default was chosen, so one that can still be charged stays, however old it is.
       const kept = keepDefault && !!current && stillChargeable(current, gym, clock.now());
-      const newer = collect && !chosenSinceSkip && !kept && chargeable && (!current || keepDefault || currentRefused || current.processorCreatedAt === null
+      const newer = collect && !chosenSinceSkip && !chosenSinceSaved && !kept && chargeable && (!current || keepDefault || currentRefused || current.processorCreatedAt === null
         || current.processorCreatedAt < method.createdAt
         || (current.processorCreatedAt.getTime() === method.createdAt.getTime() && current.processorId < method.id));
       const rowId = existing?.id ?? uuidv7();
@@ -114,7 +128,7 @@ export function createCardHandlers(options: { scope: typeof forGym; clock: Clock
   /** Saves a method the payer just gave, as the default when it is the newest. With `keepDefault` (one given long ago, which staff
    * settle only now) it becomes the default only when the household has none it can charge. */
   async function collect(gymId: string, provider: Payments, customerId: string, methodId: string, mandateId?: string, setupId?: string,
-    { keepDefault = false }: { keepDefault?: boolean } = {}) {
+    late: Late = {}) {
     const found = await provider.readPaymentObject({ kind: 'payment_method', id: methodId });
     if (found.status === 'unknown' && found.incompleteBankMethod?.customerId === customerId) {
       logWarn('billing.payment_method.incomplete_bank', { gymId, paymentMethodId: methodId });
@@ -137,21 +151,21 @@ export function createCardHandlers(options: { scope: typeof forGym; clock: Clock
       // An update may have arrived before the skip was committed.
       const refreshed = await provider.readPaymentObject({ kind: 'payment_method', id: methodId });
       if (refreshed.status === 'found' && refreshed.value.kind === 'payment_method' && refreshed.value.object.customerId === customerId)
-        await save(gymId, refreshed.value.object, true, mandateId, undefined, keepDefault);
+        await save(gymId, refreshed.value.object, true, mandateId, late);
       return;
     }
     if (found.status !== 'found' || found.value.kind !== 'payment_method' || found.value.object.customerId !== customerId)
       throw new Error('Collected payment method is unresolved');
-    await save(gymId, found.value.object, true, mandateId, undefined, keepDefault);
+    await save(gymId, found.value.object, true, mandateId, late);
   }
-  async function setup(gymId: string, provider: Payments, id: string) {
+  async function setup(gymId: string, provider: Payments, id: string, late?: Late) {
     const found = await provider.readPaymentObject({ kind: 'setup', id });
     if (found.status !== 'found' || found.value.kind !== 'setup') throw new Error('SetupIntent is unresolved');
     const setup = found.value.object;
     if (setup.metadata.gymId !== gymId) throw new Error('SetupIntent gym mismatch');
     if (setup.status !== 'succeeded') return;
     if (!setup.paymentMethodId) throw new Error('Successful SetupIntent has no payment method');
-    await collect(gymId, provider, setup.customerId, setup.paymentMethodId, setup.mandateId, id);
+    await collect(gymId, provider, setup.customerId, setup.paymentMethodId, setup.mandateId, id, late);
   }
   /** Records once that a deferred collection's setup link completion ended, so later updates skip it. */
   async function markCollectionCompleted(gymId: string, customerId: string, methodId: string, setupId: string,
@@ -173,5 +187,6 @@ export function createCardHandlers(options: { scope: typeof forGym; clock: Clock
     });
   }
   return { collect, setup, markCollectionCompleted,
-    update: (gymId: string, method: PaymentMethod, eventId?: string) => save(gymId, method, false, undefined, eventId) };
+    update: (gymId: string, method: PaymentMethod, eventId?: string, readBack?: boolean) =>
+      save(gymId, method, false, undefined, { eventId, readBack }) };
 }

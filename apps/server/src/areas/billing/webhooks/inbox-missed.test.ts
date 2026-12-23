@@ -2,7 +2,7 @@
 import { createHmac } from 'node:crypto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { asc, eq } from 'drizzle-orm';
-import { auditEvents, invoices, payments, refunds, stripeEvents, uuidv7 } from '@plaingym/db';
+import { auditEvents, households, invoices, paymentMethods, payments, refunds, stripeEvents, unsavedPaymentMethods, uuidv7 } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- Each test owns this isolated database's queue rows and its gyms' Stripe settings.
 import { gyms, jobs } from '@plaingym/db';
 import { useTestDatabase } from '@plaingym/db/testing/database';
@@ -16,6 +16,7 @@ import { PostgresJobs } from '../../../infra/jobs/index.js';
 import { StripeFixtures } from '../../../infra/payments/stripe-fixtures.js';
 import { StripePayments } from '../../../infra/payments/stripe.js';
 import { stripeProvisioner } from '../../../infra/payments/setup.js';
+import type { CheckoutRequest } from '../../../infra/payments/index.js';
 import type { ObjectData, ProviderRequest } from '../../../infra/payments/transport.js';
 import { createStripeHealthProvider } from '../../health/stripe.js';
 import { createGoLiveService } from '../../settings/go-live.js';
@@ -24,6 +25,7 @@ import { createStripeEndpointCheck, createStripeEndpointDisabled } from '../../s
 import { createMissedEvents } from '../../setup/stripe-step.missed.js';
 import { readStripeConfig, type StripeConfig } from '../../setup/stripe-step.js';
 import { recordedByHandReference } from '../paid-by-hand.js';
+import { createPaymentMutations } from '../payments.mutations.js';
 import { readEffects } from '../transitions/effects.test-helper.js';
 import { createInvoiceTransitions } from '../transitions/index.js';
 import { createTransitionJobs } from '../transitions/transitions.jobs.js';
@@ -805,5 +807,175 @@ describe('events about payments made after the snapshot a gym was restored from'
     expect(events.filter(row => row.error === 'handler_failed' && !row.processedAt)).toHaveLength(2);
     expect(await finished(g.gymId)).toEqual([]);
     expect(await g.tile()).toMatchObject({ status: 'error' });
+  });
+});
+
+describe('a payment method saved while the webhook endpoint was off, and read back after a later choice of default', () => {
+  type App = ReturnType<typeof app>;
+  type Way = 'setup' | 'setup page' | 'payment page';
+  type MethodType = 'card' | 'us_bank_account';
+
+  /** A gym whose household has an older default card and a second card that staff can choose. */
+  async function household(a: App) {
+    const g = await a.gym();
+    const [home] = await db.forGym(g.gymId, tx => tx.select().from(households));
+    const saved = (processorId: string, values: Partial<typeof paymentMethods.$inferInsert> = {}) => factory('paymentMethods', g.gymId,
+      { householdId: home!.id, processorId, processorCreatedAt: new Date('2026-01-01T00:00:00Z'), ...values });
+    await saved('pm_old', { isDefault: true });
+    const other = await saved('pm_other', { last4: '1111' });
+    // Choosing a default needs only these two of the service's dependencies.
+    const mutations = createPaymentMutations({ scope: db.forGym, clock: a.clock } as unknown as Parameters<typeof createPaymentMutations>[0]);
+    /** Staff choose the default, as on the household's page. */
+    const choose = (id = other.id) => mutations.setDefault({ gymId: g.gymId, actor: { kind: 'system' } }, home!.id, id);
+    /** Stripe saves a method for the payer now, and the app isn't told. */
+    function atStripe(type: MethodType = 'card') {
+      const id = type === 'card' ? 'pm_3155' : 'pm_usbank_6789';
+      g.account.objects.set(id, { ...g.account.objects.get(id)!, customer: g.customer, metadata: { gym_id: g.gymId },
+        created: Math.floor(a.clock.now().getTime() / 1000) });
+      return id;
+    }
+    /** The event Stripe records, without delivering it, for a method saved through a setup or a payment page. */
+    async function event(way: Way, method: string) {
+      if (way === 'setup') {
+        g.account.objects.set('seti_gap', { id: 'seti_gap', object: 'setup_intent', customer: g.customer, status: 'succeeded',
+          payment_method: method, metadata: { gym_id: g.gymId } });
+        return g.send('setup_intent.succeeded', 'seti_gap');
+      }
+      const provider = new StripePayments(g.gymId, { clock: a.clock, transport: g.account, webhookSecret: secret });
+      const page = { customerId: g.customer, successUrl: origin, cancelUrl: origin };
+      const request: CheckoutRequest = way === 'setup page' ? { mode: 'setup', ...page, saveForOffSession: false, idempotencyKey: 'setup:' + g.gymId }
+        : { mode: 'payment', ...page, invoiceId: (await g.invoice()).id, amount: 10000, currency: 'usd', saveForOffSession: true,
+          idempotencyKey: 'pay:' + g.gymId };
+      const session = await provider.createCheckout(request);
+      g.account.completeCheckout(session.id);
+      return g.send('checkout.session.completed', session.id);
+    }
+    const methods = () => db.forGym(g.gymId, tx => tx.select().from(paymentMethods).orderBy(asc(paymentMethods.processorId)));
+    const defaults = async () => (await methods()).filter(row => row.isDefault).map(row => row.processorId);
+    return { ...g, home: home!, other, saved, choose, atStripe, event, methods, defaults };
+  }
+  /** A day later the app starts, turns its endpoint on again and reads back what it missed. */
+  async function readBack(a: App, g: { start(): Promise<unknown>; read(): Promise<{ events: { processedAt: Date | null; error: string | null }[] }> }) {
+    a.clock.advance(day);
+    await g.start();
+    await a.drain();
+    expect((await g.read()).events.every(row => row.processedAt && !row.error)).toBe(true);
+  }
+
+  it.each<Way>(['setup', 'setup page', 'payment page'])('keeps a default chosen after the card was saved (%s), also on a replay', async way => {
+    const a = app(), g = await household(a);
+    await g.disable();
+    a.clock.advance(day);
+    const event = await g.event(way, g.atStripe());
+    a.clock.advance(hour);
+    await g.choose();
+    await readBack(a, g);
+    expect(await g.defaults()).toEqual(['pm_other']);
+    const before = await g.methods();
+    expect(before.find(row => row.processorId === 'pm_3155')).toMatchObject({ householdId: g.home.id, isDefault: false, revokedAt: null });
+    await a.inbox.replay(g.gymId, String(event.id));
+    await a.drain();
+    expect(await g.methods()).toEqual(before);
+  });
+
+  it('makes the card the default when nothing was chosen since it was saved', async () => {
+    const a = app(), g = await household(a);
+    await g.disable();
+    a.clock.advance(day);
+    await g.event('setup', g.atStripe());
+    await readBack(a, g);
+    expect(await g.defaults()).toEqual(['pm_3155']);
+  });
+
+  it('makes a card saved after the last choice the default', async () => {
+    const a = app(), g = await household(a);
+    await g.disable();
+    await g.choose();
+    a.clock.advance(day);
+    await g.event('setup', g.atStripe());
+    await readBack(a, g);
+    expect(await g.defaults()).toEqual(['pm_3155']);
+  });
+
+  it('keeps a default chosen after the app saved the card itself, when the card’s event is read back later', async () => {
+    const a = app(), g = await household(a);
+    await g.disable();
+    a.clock.advance(day);
+    await g.event('setup', g.atStripe());
+    await g.saved('pm_3155', { last4: '3155', processorCreatedAt: a.clock.now() });
+    a.clock.advance(hour);
+    await g.choose();
+    await readBack(a, g);
+    expect(await g.defaults()).toEqual(['pm_other']);
+  });
+
+  it('treats the event as ever when a webhook delivers it, however late', async () => {
+    const a = app(), g = await household(a);
+    a.clock.advance(day);
+    const event = await g.event('setup', g.atStripe());
+    a.clock.advance(hour);
+    await g.choose();
+    a.clock.advance(2 * day);
+    await g.deliver(event);
+    await a.drain();
+    expect(await g.defaults()).toEqual(['pm_3155']);
+  });
+
+  it('keeps a default chosen after a bank account was saved', async () => {
+    const a = app(), g = await household(a);
+    await g.disable();
+    a.clock.advance(day);
+    await g.event('setup', g.atStripe('us_bank_account'));
+    a.clock.advance(hour);
+    await g.choose();
+    await readBack(a, g);
+    expect(await g.defaults()).toEqual(['pm_other']);
+    expect((await g.methods()).find(row => row.processorId === 'pm_usbank_6789'))
+      .toMatchObject({ type: 'us_bank_account', isDefault: false, revokedAt: null });
+  });
+
+  it('keeps a default chosen before the app first skipped a bank account that a read-back update then completes', async () => {
+    const a = app(), g = await household(a);
+    await g.disable();
+    a.clock.advance(day);
+    const bank = g.atStripe('us_bank_account');
+    g.send('payment_method.updated', bank);
+    a.clock.advance(hour);
+    await g.choose();
+    a.clock.advance(hour);
+    // The setup was handled after the choice, while the account still had no last digits.
+    await db.forGym(g.gymId, tx => tx.insert(unsavedPaymentMethods).values({ id: uuidv7(), gymId: g.gymId, householdId: g.home.id,
+      processorId: bank, skippedAt: a.clock.now() }));
+    await readBack(a, g);
+    expect(await g.defaults()).toEqual(['pm_other']);
+    expect((await g.methods()).find(row => row.processorId === bank)).toMatchObject({ isDefault: false });
+  });
+
+  it('replaces a chosen default that the gym’s currency can no longer charge', async () => {
+    const a = app(), g = await household(a);
+    const chosen = await g.saved('pm_bank_chosen', { type: 'us_bank_account', brand: null, last4: '1111', bankName: 'Example Bank' });
+    await g.disable();
+    a.clock.advance(day);
+    await g.event('setup', g.atStripe());
+    a.clock.advance(hour);
+    await g.choose(chosen.id);
+    // As a change of the gym's currency leaves a bank account chosen before it.
+    await db.forGym(g.gymId, tx => tx.update(paymentMethods).set({ type: 'acss_debit', mandateId: 'mandate_chosen' })
+      .where(eq(paymentMethods.id, chosen.id)));
+    await readBack(a, g);
+    expect(await g.defaults()).toEqual(['pm_3155']);
+  });
+
+  it('goes by each gym’s own choice', async () => {
+    const a = app(), chose = await household(a), did_not = await household(a);
+    for (const g of [chose, did_not]) await g.disable();
+    a.clock.advance(day);
+    for (const g of [chose, did_not]) await g.event('setup', g.atStripe());
+    a.clock.advance(hour);
+    await chose.choose();
+    await readBack(a, chose);
+    await readBack(a, did_not);
+    expect(await chose.defaults()).toEqual(['pm_other']);
+    expect(await did_not.defaults()).toEqual(['pm_3155']);
   });
 });
