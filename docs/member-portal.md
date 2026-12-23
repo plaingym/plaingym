@@ -87,6 +87,15 @@ and front desk staff: if it was that person's, revoke it under **Portal access**
 invitation that names nobody stays too, and the profile doesn't mention it: revoke it
 there if it was theirs.
 
+Revoking a payer login that names nobody, in a household with an erased member, also
+removes its sign-in shortly afterwards: the password, any Google link, the sessions, and
+the email and name (where the gym's history still refers to the login, only an ID stays).
+A sign-in that a staff role or staff profile, another household or another gym on the same
+install still uses is kept, and one with an open invitation is kept while that invitation
+lasts. If the login was a remaining parent's, invite them again: they set up sign-in anew.
+Revoke the login before you delete the erased member's record: with no erased member left
+in the household, revoking it removes its access only.
+
 What the member sees when they accept depends on your email setup:
 
 * **Gym has email:** accepting emails a sign-in link to the invited address; every
@@ -120,7 +129,8 @@ message. If the address belongs to a staff login, the household's **Portal acces
 shows the refusal so staff can invite the member with another address.
 
 Revoking a login (**Revoke access**) removes access at once, including an open
-session. Front desk can't revoke their own login, since it is what hides the staff
+session. The person's sign-in itself stays, except for a payer login that names nobody in
+a household with an erased member (above). Front desk can't revoke their own login, since it is what hides the staff
 notes about them; someone else has to. When revoking a coach's or front desk user's login
 would open those notes to them, the dialog says so: link their staff profile to their
 member first to keep the notes hidden. The staff profile form (**Staff**) says the same when

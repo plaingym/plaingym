@@ -114,7 +114,7 @@ async function queueReleasedFiles(transaction: JobTransaction, cleanup: ErasureQ
 }
 /** Revokes the member's pending portal invitations and removes the sign-in of each login unlinked here that nothing else uses (`infra/auth/erased-login-cleanup.ts`). */
 export const removeErasedLoginsJob = 'members.erasure.remove_logins';
-async function queueErasedLogins(transaction: JobTransaction, cleanup: ErasureQueue, key: string,
+export async function queueErasedLogins(transaction: JobTransaction, cleanup: ErasureQueue, key: string,
   erased: { householdId: string; memberId: string; household: boolean; erasedAt: Date; userIds: readonly string[] }) {
   await cleanup.jobs.enqueue(removeErasedLoginsJob, { ...erased, userIds: [...new Set(erased.userIds)], erasedAt: erased.erasedAt.toISOString() },
     { gymId: transaction.gymId, timezone: cleanup.timezone, maxAttempts: 12, idempotencyKey: key }, transaction);

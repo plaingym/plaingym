@@ -649,6 +649,13 @@ target also requires at least one member without `anonymizedAt`, checked with an
 indexed existence query while holding the household lock. A payer invitation for
 a household whose last member was erased therefore fails even if revocation failed.
 Tests can replace the cleanup through the `removeLogins` option of `createErasureJobs`; production needs no extra runtime wiring.
+
+An erasure keeps a payer login that names no member while others remain, so revoking one in a household with an erased
+member queues the same job for its sign-in (`household-users.ts`, key `remove-revoked-logins:<login ID>`), in the revoke's
+transaction. Any other revoke removes the household link only. The revoke locks the household first, so it waits for an
+erasure under way and sees its member as erased. Its payload names an erased member and never the household's last, so
+the job's invitation step revokes only what that member's erasure does.
+
 Delivery cleanup clears the member's own announcement and cancellation digests, shared-address announcement digests
 for announcements they were a recipient of, and shared-address cancellation digests. SQL computes the sender's exact
 JSON/sha256 digest once per known announcement and updates through the command-digest

@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 // eslint-disable-next-line database/system-tables -- The race tests read pg_stat_activity to prove each overlap waited on a row lock.
 import { eq, like, sql } from 'drizzle-orm';
-import { authAccount, authSession, authUser, authVerification, householdUsers, uuidv7, writeAudit } from '@plaingym/db';
+import { authAccount, authSession, authUser, authVerification, households, householdUsers, members, uuidv7, writeAudit } from '@plaingym/db';
 // eslint-disable-next-line database/system-tables -- The gym deletion tests read the gym's revision and the install jobs it queued.
 import { gyms, jobs as jobRows } from '@plaingym/db';
 import { closeDatabase, initializeDatabase, systemDatabase } from '@plaingym/db/client';
@@ -94,6 +94,18 @@ async function expectKept(p: Person) {
 const invite = async (g: Gym, householdId: string, email: string) => (await invitations.invite(g.actor, householdId,
   { email, scope: 'payer', delivery: 'print' }, 'https://gym.example.test')).data.invitation.userId;
 
+/** Each gives the login a use that must keep it. */
+const holders: [string, (g: Gym, p: Person) => Promise<unknown>][] = [
+  ['a link in another household', async (g, p) => factory('householdUsers', g.gymId, { householdId: (await home(g)).household.id, userId: p.userId, scope: 'payer', memberId: null })],
+  ['a role in the same gym', async (g, p) => factory('staffRoles', g.gymId, { userId: p.userId, role: 'coach' })],
+  ['a staff profile in the same gym', async (g, p) => factory('staffProfiles', g.gymId, { userId: p.userId })],
+  ['a role in another gym', async (_g, p) => factory('staffRoles', (await gym()).gymId, { userId: p.userId, role: 'coach' })],
+  ['a role in a suspended gym', async (_g, p) => factory('staffRoles', (await gym('suspended')).gymId, { userId: p.userId, role: 'coach' })],
+  ['a link in another gym', async (_g, p) => { const b = await gym(); await factory('householdUsers', b.gymId, { householdId: (await home(b)).household.id, userId: p.userId, scope: 'payer', memberId: null }); }],
+  ['a pending invitation in the same gym', async (g, p) => invite(g, (await home(g)).household.id, p.email)],
+  ['a pending invitation in another gym', async (_g, p) => { const b = await gym(); await invite(b, (await home(b)).household.id, p.email); }],
+];
+
 describe.each(kinds)('the login of a member staff %s', kind => {
   it('goes with its last link: no sign-in table holds the email, and the address can sign up again', async () => {
     const g = await gym(), p = await person(g), bystander = await person(g);
@@ -131,16 +143,6 @@ describe.each(kinds)('the login of a member staff %s', kind => {
     expect((await accounts.createPasswordUser(g.gymId, p.email, 'New person', 'another long password', clock)).userId).not.toBe(p.userId);
   });
 
-  const holders: [string, (g: Gym, p: Person) => Promise<unknown>][] = [
-    ['a link in another household', async (g, p) => factory('householdUsers', g.gymId, { householdId: (await home(g)).household.id, userId: p.userId, scope: 'payer', memberId: null })],
-    ['a role in the same gym', async (g, p) => factory('staffRoles', g.gymId, { userId: p.userId, role: 'coach' })],
-    ['a staff profile in the same gym', async (g, p) => factory('staffProfiles', g.gymId, { userId: p.userId })],
-    ['a role in another gym', async (_g, p) => factory('staffRoles', (await gym()).gymId, { userId: p.userId, role: 'coach' })],
-    ['a role in a suspended gym', async (_g, p) => factory('staffRoles', (await gym('suspended')).gymId, { userId: p.userId, role: 'coach' })],
-    ['a link in another gym', async (_g, p) => { const b = await gym(); await factory('householdUsers', b.gymId, { householdId: (await home(b)).household.id, userId: p.userId, scope: 'payer', memberId: null }); }],
-    ['a pending invitation in the same gym', async (g, p) => invite(g, (await home(g)).household.id, p.email)],
-    ['a pending invitation in another gym', async (_g, p) => { const b = await gym(); await invite(b, (await home(b)).household.id, p.email); }],
-  ];
   it.each(holders)('is kept whole with %s, also when history points at it', async (_name, hold) => {
     const g = await gym(), p = await person(g);
     await hold(g, p);
@@ -263,10 +265,10 @@ describe('a login that only an invitation keeps', () => {
 });
 
 /** Resolves once another backend waits on a row lock, so each race below is a real overlap. */
-async function lockWait() {
+async function lockWait(database = db.app.db) {
   for (let attempt = 0; attempt < 200; attempt++) {
     // eslint-disable-next-line database/system-tables -- Reads only the lock-wait count of this isolated test database.
-    const [row] = await db.app.db.execute<{ waiting: number }>(sql`select count(*)::int as waiting from pg_stat_activity
+    const [row] = await database.execute<{ waiting: number }>(sql`select count(*)::int as waiting from pg_stat_activity
       where datname = current_database() and wait_event_type = 'Lock'`);
     if (row && row.waiting > 0) return;
     await new Promise(resolve => setTimeout(resolve, 25));
@@ -513,5 +515,105 @@ describe('a login linked while the cleanup runs', () => {
     expect(await waiting).toMatchObject({ code: 'conflict' });
     await expect(link()).rejects.toMatchObject({ code: 'conflict' });
     expect(await db.forGym(g.gymId, tx => tx.select().from(householdUsers).where(eq(householdUsers.userId, p.userId)))).toEqual([]);
+  });
+});
+
+/** An erasure can't tell whose a payer login that names nobody is (as `/join` creates it), so revoking it removes the sign-in. */
+describe('a revoked payer login', () => {
+  const users = createHouseholdUsersService({ scope: db.forGym, clock });
+  /** A person with a portal login, a payer login naming nobody unless the options say whose; a member of the household is erased. */
+  async function payer(g: Gym, { scope = 'payer', named = false, erased = true }: { scope?: 'payer' | 'member'; named?: boolean; erased?: boolean } = {}) {
+    const p = await person(g), other = await factory('members', g.gymId, { householdId: p.household.id });
+    const [link] = await db.forGym(g.gymId, tx => tx.update(householdUsers).set({ scope, memberId: named || scope === 'member' ? other.id : null })
+      .where(eq(householdUsers.userId, p.userId)).returning({ id: householdUsers.id }));
+    // The erasure keeps this login, which doesn't name the member it erases.
+    if (erased) await drain(await remove(g, p, 'erase'));
+    return { ...p, linkId: link!.id };
+  }
+  type Payer = Awaited<ReturnType<typeof payer>>;
+  const revoke = (as: Gym, p: { household: { id: string } }, linkId: string) =>
+    users.revoke({ gymId: as.gymId, actor: { kind: 'user', userId: as.actor.userId } }, p.household.id, linkId);
+  const cleanUp = () => drain(queueWith());
+  const cleanups = async (g: Gym) => (await db.forGym(g.gymId, tx => tx.select({ payload: jobRows.payload }).from(jobRows).where(eq(jobRows.name, removeErasedLoginsJob))))
+    .map(job => (job.payload as { value: { userIds: string[] } }).value);
+  const linksOf = (g: Gym, p: Payer) => db.forGym(g.gymId, tx => tx.select({ id: householdUsers.id }).from(householdUsers).where(eq(householdUsers.userId, p.userId)));
+  const audited = (g: Gym, userId: string) => db.forGym(g.gymId, tx => writeAudit(tx, { gymId: g.gymId, actorKind: 'user', actorUserId: userId,
+    action: 'test.acted', targetType: 'user', targetId: userId, occurredAt: clock.now() }));
+
+  it('loses its identity, password account and sessions, and the job run again removes nothing more', async () => {
+    const g = await gym(), p = await payer(g), bystander = await person(g);
+    // The erasure left it all.
+    await expectKept(p);
+    await revoke(g, p, p.linkId);
+    // Queued with the revoke, not run by it.
+    expect(await login(p.userId)).toBeDefined();
+    const queued = (await cleanups(g)).filter(cleanup => cleanup.userIds.includes(p.userId));
+    expect(queued).toHaveLength(1);
+    await cleanUp();
+    expect(await login(p.userId)).toBeUndefined();
+    expect(await sessions(p.userId)).toEqual([]);
+    expect(await credentials(p.userId)).toEqual([]);
+    expect(await holding(p.email)).toEqual([]);
+    await expectKept(bystander);
+    const again = await accounts.createPasswordUser(g.gymId, p.email, 'New person', password, clock);
+    await createErasedLoginCleanup()({ gymId: g.gymId, householdId: p.household.id, memberId: p.member.id, household: false, erasedAt: clock.now(), userIds: [p.userId] }, clock);
+    expect(await login(again.userId)).toMatchObject({ email: p.email });
+    expect(await credentials(again.userId)).toHaveLength(1);
+  });
+  it('is blanked, without its password and sessions, when history points at it', async () => {
+    const g = await gym(), p = await payer(g);
+    await audited(g, p.userId);
+    await revoke(g, p, p.linkId);
+    await cleanUp();
+    expect(await login(p.userId)).toMatchObject({ ...erasedLogin(p.userId), emailVerified: false });
+    expect([await sessions(p.userId), await credentials(p.userId), await holding(p.email)]).toEqual([[], [], []]);
+  });
+  it.each(holders)('keeps its identity whole with %s', async (_name, hold) => {
+    const g = await gym(), p = await payer(g);
+    await hold(g, p);
+    await audited(g, p.userId);
+    await revoke(g, p, p.linkId);
+    await cleanUp();
+    expect((await cleanups(g)).filter(cleanup => cleanup.userIds.includes(p.userId)).length).toBeGreaterThan(0);
+    await expectKept(p);
+  });
+  it.each([
+    ['names a member', { named: true }],
+    ['is a member’s own', { scope: 'member' as const }],
+    ['is in a household with no erased member', { erased: false }],
+  ])('keeps its identity, and queues nothing, when it %s', async (_name, setup) => {
+    const g = await gym(), p = await payer(g, setup), before = await cleanups(g);
+    await revoke(g, p, p.linkId);
+    expect(await linksOf(g, p)).toEqual([]);
+    expect(await cleanups(g)).toEqual(before);
+    await cleanUp();
+    await expectKept(p);
+  });
+  it('is not found from another gym, which queues nothing', async () => {
+    const g = await gym(), other = await gym(), p = await payer(g), theirs = await payer(other);
+    const before = [await cleanups(g), await cleanups(other)];
+    await expect(revoke(other, p, p.linkId)).rejects.toMatchObject({ code: 'not_found' });
+    await expect(revoke(other, theirs, p.linkId)).rejects.toMatchObject({ code: 'not_found' });
+    expect([await cleanups(g), await cleanups(other)]).toEqual(before);
+    expect(await linksOf(g, p)).toEqual([{ id: p.linkId }]);
+    await cleanUp();
+    await expectKept(p);
+  });
+  it('waits for an erasure under way in its household, and then loses its identity', async () => {
+    const g = await gym(), p = await payer(g, { erased: false }), locked = gate(), release = gate();
+    // As the erasure does: the household's lock, held until the member's erasure commits.
+    const erasing = db.forGym(g.gymId, async tx => {
+      await tx.select({ id: households.id }).from(households).where(eq(households.id, p.household.id)).for('update');
+      await tx.update(members).set({ anonymizedAt: clock.now() }).where(eq(members.id, p.member.id));
+      locked.open(); await release.opened;
+    });
+    await locked.opened;
+    const revoking = revoke(g, p, p.linkId);
+    // The two transactions hold both of the app pool's connections.
+    await lockWait(db.system.db);
+    release.open();
+    await Promise.all([erasing, revoking]);
+    await cleanUp();
+    expect(await login(p.userId)).toBeUndefined();
   });
 });

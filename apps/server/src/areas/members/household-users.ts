@@ -6,7 +6,10 @@ import { createHouseholdUserRequestSchema, householdUserSchema, type CreateHouse
 import { clock as defaultClock } from '../../core/clock.js';
 import { notFound, type MutationContext } from '../../core/interfaces/common.js';
 import { createPortalInvitationStore } from '../../infra/auth/portal-invitations.js';
+import { withJobTransaction, type Jobs, type JobTransaction } from '../../infra/jobs/index.js';
+import { PostgresJobs } from '../../infra/jobs/postgres.js';
 import { needsGuardian } from '../waivers/snapshot.js';
+import { queueErasedLogins } from './members.js';
 import { loginsHidingStaffNotes } from './staff-notes.js';
 
 export async function assertPortalLoginTarget(tx: Transaction, householdId: string, memberId: string | null, scope: 'payer' | 'member', clock: Clock,
@@ -81,10 +84,25 @@ export function createHouseholdUsersService(options: {
   loginEmails?: ReturnType<typeof createPortalInvitationStore>['loginEmails'];
   staffEmail?: ReturnType<typeof createPortalInvitationStore>['staffEmail'];
   linkLogin?: ReturnType<typeof createPortalInvitationStore>['linkLogin'];
+  /** Where a revoke queues its sign-in cleanup; the job commits with the revoke, and the erasure's handler runs it. */
+  jobs?: Pick<Jobs, 'enqueue'>;
 } = {}) {
   const scope = options.scope ?? forGym, clock = options.clock ?? defaultClock;
   const store = createPortalInvitationStore();
   const staffEmail = options.staffEmail ?? store.staffEmail, linkLogin = options.linkLogin ?? store.linkLogin;
+  const jobs = options.jobs ?? new PostgresJobs({ clock });
+  /**
+   * An erasure can't tell whether a payer login that names nobody is the erased member's, so it leaves it, and its own
+   * cleanup never looks at that login. Once staff revoke it, the same cleanup removes the sign-in that nothing else uses
+   * (`infra/auth/erased-login-cleanup.ts`). Its invitations step only matches the erased member's, as their erasure did.
+   */
+  const queueLeftLogin = async (transaction: JobTransaction, timezone: string, login: typeof householdUsers.$inferSelect) => {
+    const [erased] = await transaction.tx.select({ id: members.id, at: members.anonymizedAt }).from(members)
+      .where(and(eq(members.householdId, login.householdId), isNotNull(members.anonymizedAt))).orderBy(desc(members.anonymizedAt)).limit(1);
+    if (!erased) return;
+    await queueErasedLogins(transaction, { jobs, timezone }, `remove-revoked-logins:${login.id}`,
+      { householdId: login.householdId, memberId: erased.id, household: false, erasedAt: erased.at!, userIds: [login.userId] });
+  };
   const audit = (tx: Transaction, context: MutationContext, action: string, id: string,
     change: { before?: Record<string, string | null>; after?: Record<string, string | null> } = {}) => writeAudit(tx, {
     gymId: context.gymId, actorKind: context.actor.kind, ...(context.actor.kind === 'user' ? { actorUserId: context.actor.userId } : {}),
@@ -171,10 +189,14 @@ export function createHouseholdUsersService(options: {
     },
     /**
      * Removes a portal login. Only an owner or admin may remove their own, whether or not it names their member: it keeps
-     * the staff notes about a front desk user from them (`staff-notes.ts`).
+     * the staff notes about a front desk user from them (`staff-notes.ts`). A payer login that names nobody, in a household
+     * with an erased member, also has its sign-in removed once nothing uses it.
      */
-    async revoke(context: MutationContext, householdId: string, id: string) {
-      return scope(context.gymId, async tx => {
+    async revoke(context: MutationContext & { timezone?: string }, householdId: string, id: string) {
+      return withJobTransaction(scope, context.gymId, async transaction => {
+        const { tx } = transaction;
+        // An erasure holds the household until it commits: one under way is waited for, so its member is seen as erased.
+        await tx.select({ id: households.id }).from(households).where(eq(households.id, householdId)).for('update');
         const [row] = await tx.delete(householdUsers).where(and(eq(householdUsers.id, id), eq(householdUsers.householdId, householdId))).returning();
         if (!row) notFound();
         // The login is what hides the staff notes about its user, whether or not it names their member.
@@ -183,6 +205,7 @@ export function createHouseholdUsersService(options: {
           && !await tx.$count(staffRoles, and(eq(staffRoles.userId, row.userId), inArray(staffRoles.role, ['owner', 'admin']))))
           throw new AppError('forbidden', 'An owner or admin removes your own portal login', { reason: ['own_login'] });
         await audit(tx, context, 'household_user.revoked', row.id);
+        if (row.scope === 'payer' && !row.memberId) await queueLeftLogin(transaction, context.timezone ?? 'UTC', row);
       });
     },
   };

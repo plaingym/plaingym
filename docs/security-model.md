@@ -1364,12 +1364,19 @@ or signed copies.
   creates it, stays while the household has other members, with its access, email and name. It may be the erased person's,
   or another adult's whom removing it would lock out, and names and addresses can't settle which, so the app removes
   nothing on its own. The erased member's profile tells staff with `portal_access.manage` when the household has such a
-  login made before the erasure, and points them to Portal access. Removing it there ends its access to the household and
-  runs no removal of the sign-in identity, so its email and name stay on the install. A login made after the erasure, from
-  a payer invitation still unclaimed when it happened for instance, is not pointed out.
+  login made before the erasure, and points them to Portal access. A login made after the erasure, from a payer
+  invitation still unclaimed when it happened for instance, is not pointed out.
 
-  The same job then removes each sign-in identity (`auth_user`) the erasure unlinked
-  or whose invitation it revoked, if nothing uses it any more: its sessions,
+  **Revoking that login removes its sign-in identity too.** Revoking a payer login that names no member, in a household
+  with an erased member, ends its access to the household and, in the same transaction, queues
+  `members.erasure.remove_logins` for its identity (key `remove-revoked-logins:<login ID>`), which the job removes or
+  keeps by the rules below. That holds whenever the login was made, so if it was another adult's, a new invitation makes
+  them set up sign-in again. Revoking a login that names a member, or one in a household with no erased member, removes
+  its access only and leaves the identity. The member's own record is what shows the erasure: once staff delete an erased
+  member's record too, and no other member of the household is erased, such a revoke leaves the identity as well.
+
+  The same job then removes each sign-in identity (`auth_user`) the erasure unlinked,
+  whose invitation it revoked, or that such a revoke named, if nothing uses it any more: its sessions,
   accounts (password, Google), unused login links and email-change links go, then its
   row. Where history still references the row (an audit event, say), the row stays
   with its ID only, its email and name overwritten by the placeholders
