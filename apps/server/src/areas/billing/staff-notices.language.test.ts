@@ -130,8 +130,9 @@ describe('staff transition notices', () => {
     const payment = { id: uuidv7(), amountCents: 10000, accepted: false, reference: recordedByHandReference } as typeof payments.$inferSelect;
     const texts = () => Object.fromEntries(f.sent().map(message => [message.to, message.text]));
     await f.notifications.staffNotice({ ...f.notice(), payment, reason: 'paid_by_hand' });
-    expect(texts()['en@example.invalid']).toContain('also record a refund of the same amount on the payment staff recorded');
-    expect(texts()['pt@example.invalid']).toContain('registre também um reembolso do mesmo valor no pagamento que a equipe registrou');
+    // Stripe may report the payment together with its refund, so the notice covers one already refunded.
+    expect(texts()['en@example.invalid']).toContain('If it was refunded, or you ever refund it, also record a refund of the same amount on the payment staff recorded');
+    expect(texts()['pt@example.invalid']).toContain('Se ele já foi reembolsado, ou se um dia você o reembolsar, registre também um reembolso do mesmo valor no pagamento que a equipe registrou');
     await f.notifications.staffNotice({ ...f.notice(), payment, reason: 'dispute_lost', disputeId: 'dp_language', reversedCents: 10000 });
     expect(texts()['en@example.invalid']).toContain('took back $100.00 of a Stripe payment for invoice 7.');
     expect(texts()['en@example.invalid']).not.toContain('Collect again');
