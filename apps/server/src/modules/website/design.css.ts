@@ -136,13 +136,22 @@ function inspect(ast: CssNode, url: (node: Url) => void) {
 }
 
 /**
- * Checks a gym's stylesheet with a CSS parser and rewrites it for serving. Refused: anything over the size limit or that
- * doesn't parse, `@import`, a `url()` that isn't one of `assets` (by its name, optionally written `./name`; `@namespace`'s
+ * Checks a gym's stylesheet with a CSS parser and rewrites it for serving. Refused: anything over the size limit, that
+ * doesn't parse or that is nested too deep to read, `@import`, a `url()` that isn't one of `assets` (by its name, optionally written `./name`; `@namespace`'s
  * is allowed, since it loads nothing), the legacy script hooks (`expression()`, `behavior`, `-moz-binding`), names
  * written with escapes, the app's own layer in any `@layer`, and `</style` anywhere. Each allowed `url()` is rewritten to `assets/<file>`, the asset's
  * content-hashed file, relative to the stylesheet's own address. Answers the rewritten stylesheet and the asset names it uses.
  */
 export function checkDesignCss(source: string, assets: ReadonlyMap<string, string>): { css: string; uses: ReadonlySet<string> } {
+  try {
+    return checked(source, assets);
+  } catch (error) {
+    // The parser, the walk and the generator recurse, so a stylesheet nested very deep runs any of them out of stack.
+    if (error instanceof RangeError) refuseCss('parse');
+    throw error;
+  }
+}
+function checked(source: string, assets: ReadonlyMap<string, string>): { css: string; uses: ReadonlySet<string> } {
   if (bytesOf(source) > maxWebsiteDesignCssBytes) refuseCss('too_large');
   if (source.toLowerCase().includes('</style')) refuseCss('style_end');
   const ast = parsed(source, true, (line) => refuseCss('parse', line));

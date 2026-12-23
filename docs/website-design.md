@@ -81,8 +81,9 @@ A stylesheet is **refused**, and nothing from it is kept, when it uses `@import`
 your uploaded files (`@namespace`'s `url()` is fine: it loads nothing, and neither does text in quotes), fills an
 image function (`image-set()`, `image()`, `cross-fade()`) from `var()`, `env()`, `attr()` or a custom function (use `url()` with
 your file there instead), uses `expression()`, `behavior` or `-moz-binding`, writes a name with an escape, holds
-`</style`, names the app's [own cascade layer](#the-source-code-link), has a CSS error or is over 200 KB. Images (PNG, JPEG, WebP) and WOFF2 fonts: at most 40 files, 2 MB each
-and 5 MB in all.
+`</style`, names the app's [own cascade layer](#the-source-code-link), has a CSS error or is over 200 KB. Rules or
+brackets nested hundreds of levels deep can't be read either, and are reported as a CSS error with no line.
+Images (PNG, JPEG, WebP) and WOFF2 fonts: at most 40 files, 2 MB each and 5 MB in all.
 
 The check can get stricter in a later release. If your saved or published stylesheet no longer passes it, the
 Design panel says so with the reason, and your website loads none of that stylesheet's styles until you upload a

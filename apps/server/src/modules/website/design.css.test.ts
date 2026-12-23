@@ -181,6 +181,28 @@ describe('a design stylesheet', () => {
     expect(performance.now() - started).toBeLessThan(1500);
   }, 120_000);
 
+  // The depth at which a stage runs out of stack depends on the stack's size, so a range of them is tried.
+  it.each([
+    [':not()', (depth: number) => ':not('.repeat(depth) + 'a' + ')'.repeat(depth) + '{color:red}'],
+    ['@media', (depth: number) => '@media screen{'.repeat(depth) + 'a{color:red}' + '}'.repeat(depth)],
+    ['image-set()', (depth: number) => 'a{background:' + 'image-set('.repeat(depth) + '1' + ')'.repeat(depth) + '}'],
+    ['parentheses', (depth: number) => 'a{width:' + '('.repeat(depth) + '1' + ')'.repeat(depth) + '}'],
+  ])('accepts %s nested in itself, or refuses it as unparsable, at any depth', (_form, stylesheet) => {
+    const depths = [...Array.from({ length: 60 }, (_, at) => (at + 1) * 100), 8000, 10_000, 13_000];
+    const outcomes = new Set<string>();
+    for (const depth of depths) {
+      try {
+        checkDesignCss(stylesheet(depth), assets);
+        outcomes.add('accepted');
+      } catch (error) {
+        expect((error as { details?: { css: string[] } }).details?.css, `depth ${depth}: ${String(error)}`).toEqual(['parse']);
+        outcomes.add('refused');
+      }
+    }
+    expect([...outcomes].sort()).toEqual(['accepted', 'refused']);
+    expect(checkDesignCss('a{color:red}', assets).css).toBe('a{color:red}');
+  }, 120_000);
+
   it('refuses a stylesheet over 200 KB, counting bytes, not characters', () => {
     expect(checkDesignCss('.a{content:"' + 'x'.repeat(200 * 1024 - 20) + '"}', assets).css.length).toBeGreaterThan(200_000);
     expect(refusal('.a{content:"' + 'é'.repeat(110 * 1024) + '"}').details.css).toEqual(['too_large']);

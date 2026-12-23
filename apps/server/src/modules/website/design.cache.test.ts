@@ -89,4 +89,30 @@ describe('a gym\'s design caches', () => {
     expect((await service.stylesheet(south, 'published')).css).toContain('order:1');
     expect(read).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['with a line', 'p{color:red}\n@import "x.css";', { css: ['import'], line: ['2'] }],
+    ['with a detail', 'a::after{content:"@import"}', { css: ['import'], detail: ['@import'] }],
+  ])('answers a refused stylesheet the same way again %s, without reading it again', async (_name, source, details) => {
+    const gymId = uuidv7(), files = new FakeUploads(gymId, clock), key = `${gymId}/website/design/${uuidv7()}.css`;
+    const service = createDesignService({ scope, clock, uploadsFor: async () => files });
+    await files.put(key, new TextEncoder().encode(source), 'text/css');
+    publish(gymId, { cssKey: key, cssHash: 'refused', cssBytes: source.length });
+    const get = vi.spyOn(files, 'get');
+    const answer = () => service.stylesheet(gymId, 'published').then(() => undefined, (error: unknown) => error);
+    const first = await answer(), second = await answer();
+    for (const error of [first, second])
+      expect(error).toMatchObject({ code: 'invalid_request', message: 'The stylesheet was refused.', details });
+    expect((second as { details: unknown }).details).toStrictEqual((first as { details: unknown }).details);
+    expect(get).toHaveBeenCalledTimes(1);
+  });
+
+  it('reads a stylesheet again after its file couldn\'t be read', async () => {
+    const gymId = uuidv7(), files = new FakeUploads(gymId, clock), key = `${gymId}/website/design/${uuidv7()}.css`;
+    const service = createDesignService({ scope, clock, uploadsFor: async () => files });
+    publish(gymId, { cssKey: key, cssHash: 'late', cssBytes: 12 });
+    await expect(service.stylesheet(gymId, 'published')).rejects.toMatchObject({ code: 'not_found' });
+    await files.put(key, new TextEncoder().encode('p{color:red}'), 'text/css');
+    expect((await service.stylesheet(gymId, 'published')).css).toContain('p{color:red}');
+  });
 });

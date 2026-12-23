@@ -253,6 +253,21 @@ describe('the design API', () => {
     expect(await db.forGym(gymA, (tx) => tx.select().from(websiteDesigns))).toEqual([]);
   });
 
+  // The depth at which the check runs out of stack depends on the stack's size, so a range of them is saved.
+  it('saves a deeply nested stylesheet or answers its refusal, never a server error', async () => {
+    const statuses = new Set<number>();
+    for (const depth of [100, 1000, 2000, 3000, 4000, 6000, 20_000]) {
+      await clear();
+      const response = await send('PUT', '/api/website/design', { revision: null, mode: 'extend', css: 'a{width:' + '('.repeat(depth) + '1' + ')'.repeat(depth) + '}' });
+      statuses.add(response.status);
+      if (response.status === 200) continue;
+      expect(response.status, `depth ${depth}`).toBe(400);
+      expect((await response.json() as { error: { details: { css: string[] } } }).error.details.css).toEqual(['parse']);
+      expect(await designFiles()).toEqual([]);
+    }
+    expect([...statuses].sort()).toEqual([200, 400]);
+  });
+
   it.each([
     ['an asset over 2 MB', 'big.png', Buffer.concat([png, Buffer.alloc(2 * 1024 * 1024)])],
     ['an asset whose bytes are not its type', 'fake.png', Buffer.from('<svg onload="alert(1)"/>')],

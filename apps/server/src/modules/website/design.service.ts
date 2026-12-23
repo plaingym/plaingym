@@ -17,7 +17,7 @@ import type { Uploads } from '../../infra/storage/index.js';
 import { releaseFiles } from '../../infra/storage/release.js';
 import { shortHash } from '../../public/short-hash.js';
 import { GymCache } from './design.cache.js';
-import { checkDesignCss, designBaseCss, designFrameVersion, designGuardCss } from './design.css.js';
+import { checkDesignCss, designBaseCss, designFrameVersion, designGuardCss, refuseCss } from './design.css.js';
 import { designWarnings, htmlNames } from './design.warnings.js';
 import { compilePart, type CompiledPart, type PartKind } from './partials.js';
 
@@ -308,32 +308,34 @@ export function createDesignService(options: DesignOptions = {}) {
     } catch { return []; }
   }
   /**
-   * What serving a stored design's stylesheet would use, checked from the stored source and kept by version (the
-   * served stylesheets share `cache`); a refusal is kept too. Undefined when the file can't be read: that says
-   * nothing about the check.
+   * What serving a stored design's stylesheet uses, checked from the stored source and kept by version (the served
+   * stylesheets share `cache`); a refusal is kept too. A file that can't be read throws and keeps nothing.
    */
-  async function served(gymId: string, row: Row): Promise<{ css: string } | { refusal: NonNullable<WebsiteDesign['cssRefusal']> } | undefined> {
+  async function served(gymId: string, row: Row): Promise<{ css: string } | Refused> {
     const version = designVersion(row), kept = cache.get(gymId, version), refusal = refused.get(gymId, version);
     if (kept) return { css: kept.value };
-    if (refusal) return { refusal: refusal.value };
+    if (refusal) return refusal.value;
+    const source = await readCss(gymId, row.cssKey!);
     try {
-      const { css } = checkDesignCss(await readCss(gymId, row.cssKey!), assetFiles(storedAssets(row.assets)));
+      const { css } = checkDesignCss(source, assetFiles(storedAssets(row.assets)));
       const text = (row.mode === 'replace' ? designBaseCss : '') + css + designGuardCss;
       cache.set(gymId, version, text);
       return { css: text };
     } catch (error) {
-      const reason = error instanceof AppError && error.code === 'invalid_request' ? error.details?.css?.[0] : undefined;
-      if (!reason || !(websiteDesignCssRefusals as readonly string[]).includes(reason)) return undefined;
-      const line = Number(error instanceof AppError ? error.details?.line?.[0] : undefined);
-      const found = { reason: reason as WebsiteDesignCssRefusal, ...(Number.isInteger(line) && line > 0 ? { line } : {}) };
+      const details = error instanceof AppError && error.code === 'invalid_request' ? error.details : undefined, reason = details?.css?.[0];
+      if (!reason || !(websiteDesignCssRefusals as readonly string[]).includes(reason)) throw error;
+      const line = Number(details.line?.[0]);
+      const found: Refused = { refusal: { reason: reason as WebsiteDesignCssRefusal, ...(Number.isInteger(line) && line > 0 ? { line } : {}) },
+        detail: details.detail?.[0] };
       refused.set(gymId, version, found);
-      return { refusal: found };
+      return found;
     }
   }
   /** Why today's check refuses a design's stored stylesheet, when it does: the website can't serve it then. */
   async function refusalOf(gymId: string, row: Row | undefined) {
     if (!row?.cssKey) return undefined;
-    const answer = await served(gymId, row);
+    // A stylesheet that can't be read says nothing about the check.
+    const answer = await served(gymId, row).catch(() => undefined);
     return answer && 'refusal' in answer ? answer.refusal : undefined;
   }
   async function state(gymId: string): Promise<WebsiteDesignState> {
@@ -531,17 +533,14 @@ export function createDesignService(options: DesignOptions = {}) {
     },
     /**
      * The served stylesheet of the published design, or of the design the admin's preview shows (the draft, else the
-     * published one), checked and rewritten again from the stored source.
+     * published one), checked and rewritten from the stored source. The answer, a refusal too, is kept by version.
      */
     async stylesheet(gymId: string, status: 'published' | 'preview') {
       const row = await shown(gymId, status);
       if (!row?.cssKey) missing('Stylesheet not found');
-      const version = designVersion(row!), cached = cache.get(gymId, version);
-      if (cached) return { css: cached.value, version };
-      const { css } = checkDesignCss(await readCss(gymId, row!.cssKey!), assetFiles(storedAssets(row!.assets)));
-      const served = (row!.mode === 'replace' ? designBaseCss : '') + css + designGuardCss;
-      cache.set(gymId, version, served);
-      return { css: served, version };
+      const answer = await served(gymId, row!);
+      if ('refusal' in answer) return refuseCss(answer.refusal.reason, answer.refusal.line, answer.detail);
+      return { css: answer.css, version: designVersion(row!) };
     },
     /** One of the published design's assets, or of the design the preview shows, by its content-hashed file name. */
     async asset(gymId: string, status: 'published' | 'preview', file: string) {
@@ -591,5 +590,6 @@ export type DesignService = ReturnType<typeof createDesignService>;
  */
 const cssShare = 6, cssLimit = 64;
 const cache = new GymCache<string>(cssShare, cssLimit), warned = new GymCache<WebsiteDesignWarning[]>(cssShare, cssLimit);
-/** Why the check refuses a stored stylesheet, by gym and version; the admin shows it. */
-const refused = new GymCache<NonNullable<WebsiteDesign['cssRefusal']>>(cssShare, cssLimit);
+/** Why the check refuses a stored stylesheet, by gym and version; the admin shows the refusal, and serving answers it again. */
+interface Refused { readonly refusal: NonNullable<WebsiteDesign['cssRefusal']>; readonly detail: string | undefined }
+const refused = new GymCache<Refused>(cssShare, cssLimit);

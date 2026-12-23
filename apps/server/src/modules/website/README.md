@@ -265,7 +265,9 @@ name (`@namespace`'s `url()` only names a namespace and is kept), an image funct
 `var()`, `env()`, `attr()`, `if()`, `inherit()` or a custom function (`--name()`) (refused even when it would load nothing), `expression()`, `behavior`,
 `-moz-binding`, `element()`, escapes in names, the app's own cascade layer `pg-source-guard` in any `@layer`
 (nested or dotted), text that doesn't parse, `</style` anywhere, and anything
-over the size limit. The parse ends at its first error, which is the line named:
+over the size limit. Text nested too deep to read is refused like text that
+doesn't parse, with no line: there is no fixed depth, since it depends on how much
+stack is left. The parse ends at its first error, which is the line named:
 css-tree's recovery from each further one grows with the file, and one thread
 serves every request, so no check may read one part of a stylesheet again for
 every other. A refused upload stores nothing. The served CSS is generated from the parsed tree
@@ -447,13 +449,14 @@ read where it is), each a `website.design.partial_saved`, `page_saved`, `page_re
 rolling back and resetting carry the HTML with the rest of the design, and
 `GET /api/website/design/preview?p=<slug>` previews a draft's page.
 
-A stored stylesheet is checked again whenever it is served, so one saved before a check was tightened
+A stored stylesheet is checked again when it is served, and the answer, accepted or refused, is kept for that
+version in a bounded cache that a restart empties. So one saved before a check was tightened
 (`var()`, `env()` or `attr()` inside an image function, say) can be refused today: `/website/style.css` and the
 preview's stylesheet then answer 400 and the browser applies nothing. The design read says so: a draft or
 published design whose stylesheet fails today's check carries `cssRefusal` (`{ reason, line? }`, a reason of
-the stylesheet refusals above), kept by version in the same cache as the served stylesheets, and the Design
-panel warns and asks for a fixed upload. Serving doesn't change, and a stylesheet that can't be read from
-storage says nothing.
+the stylesheet refusals above), kept by version like the served stylesheets, and the Design panel warns and
+asks for a fixed upload. A request for a refused stylesheet answers the kept refusal, without reading or
+checking the file again. A stylesheet that can't be read from storage says nothing, and nothing is kept.
 
 ## Composition
 
