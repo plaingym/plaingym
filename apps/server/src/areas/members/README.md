@@ -290,10 +290,18 @@ goes from the customer whoever else has it. It stays on the saved methods while 
 erased has it, compared trimmed and lowercased (joining online gives every member the contact's address): a
 pre-authorized debit account, which must keep an email, would otherwise be retired and its automatic payments stop. This
 applies only to an address that wasn't the household's billing email at the erasure (replaced, or removed), which the job's
-payload says (`addressReplaced`); who still has it is judged when the job runs. With no such member, and for an address
-that was the billing email (the erased payer's own, say), it goes from everywhere, whatever staff enter before the job
-runs. So does the address of a job queued without the flag. The contact name and phone go when the erasure cleared the
-household's own. The household audit carries
+payload says (`addressReplaced`), and that isn't the erased person's own. It is theirs when they hold the household's payer
+login and no other payer uses it, or when the contact name is theirs and nothing says the address may be another's. It may
+be when a member who stays has that name too (a child named after a parent), when the erased member's birth date makes
+them a minor (the contact need not be a member; an unknown birth date counts as an adult's), or when a payer login that
+isn't linked to them uses it (it signs in with it, or its linked member stays and has it). The erasure judges this and the
+payload says so (`erasedOwnAddress`). Who still has the address is judged when the job runs. With no such member, for the
+erased person's own address, and for one that was the billing email, it goes from everywhere, whatever staff enter before
+the job runs. So does the address of a job queued without `addressReplaced`; one queued before payloads had
+`erasedOwnAddress` keeps it for a member who has it. An address kept this way isn't cleared later, when no member of the
+household has it any more (their email changed, or they were deleted or moved): it stays at Stripe until the whole
+household is erased, or a member is given the address again and then erased.
+The contact name and phone go when the erasure cleared the household's own. The household audit carries
 `after.billingEmailCleared: true` whenever erasure clears its email, including the
 last member's erasure.
 The job carries the household, customer and erasure audit IDs, every unrevoked card's

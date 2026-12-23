@@ -157,6 +157,16 @@ export async function payerLoginUsers(tx: Transaction, gymId: string, memberId: 
 }
 
 /**
+ * Whether a payer login uses `address`: it signs in with it, or its linked member is among `there`, the members who have
+ * it. A login missing from `identities` was linked after they were read, and counts.
+ */
+export function loginUsesAddress(login: { userId: string; memberId: string | null }, address: string,
+  there: readonly { id: string }[], identities: ReadonlyMap<string, LoginIdentity>): boolean {
+  const identity = identities.get(login.userId);
+  return !identity || folded(identity.email) === address || there.some(member => member.id === login.memberId);
+}
+
+/**
  * Whether the member's address is theirs as the household's payer, and no other payer uses it.
  *
  * They hold a payer login linked to them. When none of the household's payer logins is linked to a member (`/join` and
@@ -185,11 +195,7 @@ export async function isPayersOwnAddress(tx: Transaction, gymId: string, househo
     if (adults.length === 1 && adults[0] === person && named.length === 1) own = named[0];
   }
   if (!own) return false;
-  return !logins.some(login => {
-    if (login === own) return false;
-    const identity = identities.get(login.userId);
-    return !identity || folded(identity.email) === address || there.some(member => member.id === login.memberId);
-  });
+  return !logins.some(login => login !== own && loginUsesAddress(login, address, there, identities));
 }
 
 /** Called inside forGym. Null when the household has no address. `memberId` names a member who must also be

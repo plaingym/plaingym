@@ -43,6 +43,7 @@ const billingEmailPayload = z.object({ householdId: z.uuid(), customerId: z.stri
   nameDigest: contactDigest.optional(), phoneDigests: z.array(contactDigest).optional(), country: z.string().optional(),
   keyId: z.string().regex(/^[a-f0-9]{16}$/).optional(), // The key the digest was made with; older jobs carry none.
   addressReplaced: z.boolean().optional(), // The erased address wasn't the billing email at the erasure.
+  erasedOwnAddress: z.boolean().optional(), // A replaced address that is the erased person's own; older jobs don't say.
   paymentMethodIds: z.array(z.string().regex(/^(?:pm|card|ba|src)_[A-Za-z0-9_]+$/)).optional(),
   paymentMethodId: z.string().regex(/^(?:pm|card|ba|src)_[A-Za-z0-9_]+$/).optional() }); // Imported cards and already queued jobs keep legacy IDs.
 export type ClearBillingEmail = (gymId: string, customerId: string, options: ClearCustomerEmail) => Promise<ClearedCustomerEmail>;
@@ -67,7 +68,7 @@ const retiredReason = 'notice_email_erased';
  */
 export async function clearErasedBillingEmail(payload: unknown, gymId: string, clear: ClearBillingEmail,
   config: { secret: string; clock: Clock; timezone: string; jobs?: Pick<Jobs, 'enqueue'> | undefined; scope?: typeof forGym }): Promise<void> {
-  const { customerId, erasureId, keyId, addressReplaced, ...options } = billingEmailPayload.parse(payload);
+  const { customerId, erasureId, keyId, addressReplaced, erasedOwnAddress, ...options } = billingEmailPayload.parse(payload);
   if ([options.emailDigest, options.nameDigest, ...options.phoneDigests ?? []].some(digest => digest?.startsWith('k1:')) && !config.secret) throw new Error('Billing email erasure is not configured');
   const jobs = config.jobs;
   if (!jobs) throw new Error('Billing email erasure is not configured');
@@ -104,10 +105,11 @@ export async function clearErasedBillingEmail(payload: unknown, gymId: string, c
     throw new Error('Billing email erasure key changed');
   }
   // A family that joined online shares the contact's address. When the erased one wasn't the billing email, a member who
-  // stays may still have it: it then goes from the customer only, and the saved methods keep it, so a bank account that
-  // must keep an email goes on being debited. The payload says whether it was the billing email (staff may have changed
-  // that since); who still has the address is judged now. An address that was the billing email goes from all.
-  const keepSavedMethods = addressReplaced === true
+  // stays may still have it: unless it is the erased person's own, it then goes from the customer only, and the saved
+  // methods keep it, so a bank account that must keep an email goes on being debited. The payload says whether it was the
+  // billing email and whose it was (both may have changed since); who still has the address is judged now. An address
+  // that was the billing email, or the erased person's own, goes from all.
+  const keepSavedMethods = addressReplaced === true && erasedOwnAddress !== true
     && (await scope(gymId, tx => remainingMemberAddresses(tx, gymId, options.householdId)))
       .some(address => matchesBillingEmail(address, options.emailDigest, config.secret));
   const { matched, placeholderMethods, failedMethods } = await clear(gymId, customerId,

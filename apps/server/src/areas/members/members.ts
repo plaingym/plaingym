@@ -20,7 +20,7 @@ import { lockWithoutWaiting, restartWhileBusy } from './erasure-locks.js';
 import { billingEmailQueuedAction, clearBillingEmailJob, eraseCreditReasons, recordBillingEmailQueued, recordErasedCustomer, redactCustomerJob, releaseErasedFilesJob } from './erasure-redaction.js';
 import { billingEmailDigest, billingEmailKeyId, contactNameDigest, contactPhoneDigests } from '../../infra/payments/index.js';
 import { createLoginIdentityReader, type LoginIdentity, type LoginIdentityReader } from '../../infra/auth/login-identities.js';
-import { isPayersOwnAddress, payerLoginUsers, sameName } from './household-recipient.js';
+import { isPayersOwnAddress, loginUsesAddress, payerLoginUsers, sameName } from './household-recipient.js';
 import { detachJob } from '../billing/payments.mutations.js';
 import { unscheduled } from '../billing/memberships.plan-change.js';
 import { endDiscount } from '../billing/discounts/apply.js';
@@ -545,7 +545,8 @@ export function createMembersService(options: MembersOptions = {}) {
         await tx.update(signedLinks).set({ revokedAt: now }).where(and(eq(signedLinks.memberId, id), isNull(signedLinks.revokedAt)));
         // No delivery record keeps a value derived from the member's address (`infra/email/README.md`).
         await forgetErasedAddressDigests(tx, context.gymId, id, before.emailAddress);
-        const remaining = await tx.select({ phone: members.phone, phoneE164: members.phoneE164, emailAddress: members.emailAddress }).from(members)
+        const remaining = await tx.select({ id: members.id, phone: members.phone, phoneE164: members.phoneE164, emailAddress: members.emailAddress,
+          firstName: members.firstName, lastName: members.lastName }).from(members)
           .where(and(eq(members.householdId, home.id), isNull(members.anonymizedAt)));
         const last = remaining.length === 0;
         await keepAddressSuppressed(tx, context, home.id, id, before);
@@ -560,8 +561,9 @@ export function createMembersService(options: MembersOptions = {}) {
         // The erased member's address goes from the household and from the provider's customer. Joining online gives every
         // member the contact's address, so while it is the billing email, one that a member who stays has too is the erased
         // member's only when the contact name is (the phone's rule) or they hold the household's payer login and no other payer
-        // uses it. An address the household no longer bills to goes from the provider whoever else has it. `email_address` is
-        // stored trimmed and lowercased; the household email is compared the same way.
+        // uses it. An address the household no longer bills to goes from the provider's customer whoever else has it; the
+        // saved methods are decided below. `email_address` is stored trimmed and lowercased; the household email is compared
+        // the same way.
         const billingAddress = !!before.emailAddress && home.email?.trim().toLowerCase() === before.emailAddress;
         const keepsAddress = billingAddress && !contact.name && !payersOwn && remaining.some(other => other.emailAddress === before.emailAddress);
         const erasedBillingAddress = billingAddress && !keepsAddress;
@@ -622,10 +624,26 @@ export function createMembersService(options: MembersOptions = {}) {
           // The provider may hold the phone as a national number even when every number here is international.
           const phoneRegion = contact.phone ? country ?? (await readGymSettings(tx, context.gymId)).address.country : undefined;
           const phones = contact.phone ? [...new Set([home.phone, home.phoneE164].flatMap(phone => contactPhoneDigests(phone, phoneRegion, secret)))] : [];
+          // Whether an address the billing email had moved on from is the erased person's own: theirs as the payer, or by the
+          // contact name where nothing says the address may be another's. A child may have a parent's name, and the parent
+          // need not be a member.
+          let ownAddress = false;
+          if (erasedAddress && !billingAddress) {
+            const byName = contact.name && !remaining.some(other => sameName(home.name, `${other.firstName} ${other.lastName}`))
+              // By their birth date from before the erasure: an unknown one counts as an adult's.
+              && !(before.dateOfBirth && needsGuardian(before.dateOfBirth, now, cleanup.timezone));
+            // The erased member's own logins are deleted by here, so these are other people's.
+            const otherLogins = byName && !payersOwn ? await tx.select({ userId: householdUsers.userId, memberId: householdUsers.memberId })
+              .from(householdUsers).where(and(eq(householdUsers.gymId, context.gymId), eq(householdUsers.householdId, home.id),
+                eq(householdUsers.scope, 'payer'))) : [];
+            const there = remaining.filter(other => other.emailAddress === erasedAddress);
+            ownAddress = payersOwn || (byName && !otherLogins.some(login => loginUsesAddress(login, erasedAddress, there, identities)));
+          }
           await cleanup.jobs.enqueue(clearBillingEmailJob, { householdId: home.id, customerId: billing.customerId, erasureId: erasure.id,
             ...(erasedAddress ? { emailDigest: billingEmailDigest(erasedAddress, secret), paymentMethodIds: cards.map(card => card.processorId) } : {}),
-            // Only an address that wasn't the billing email may stay on the saved methods: the job can't tell that later.
-            ...(erasedAddress && !billingAddress ? { addressReplaced: true } : {}),
+            // Only an address that wasn't the billing email, and isn't the erased person's own, may stay on the saved
+            // methods: the job can't tell either later.
+            ...(erasedAddress && !billingAddress ? { addressReplaced: true } : {}), ...(ownAddress ? { erasedOwnAddress: true } : {}),
             ...(contact.name ? { nameDigest: contactNameDigest(home.name, secret) } : {}),
             ...(phones.length ? { phoneDigests: phones, ...(phoneRegion ? { country: phoneRegion } : {}) } : {}),
             keyId: billingEmailKeyId(secret) },

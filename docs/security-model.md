@@ -1227,12 +1227,21 @@ or signed copies.
   When other members remain and the household has a Stripe Customer, the same
   transaction queues `members.erasure.clear_billing_email` once when the erased member's address, or the
   household's contact name or phone, goes. An address staff had already replaced as the billing email goes from
-  the Stripe customer whoever else has it, and from the saved methods unless another member of the household who isn't
-  erased has it (joining online gives every member the contact's address), so a remaining payer's bank account keeps the
-  notice email it needs. The job's payload says whether the address wasn't the billing email at the erasure (replaced, or
-  removed), and who still has it, compared trimmed and lowercased, is judged when the job runs. With no such member, and
-  for an address that was the billing email, it goes from everywhere, whatever staff enter before the job runs; so does
-  the address of a job queued without that flag. One that stays the billing email is not cleared. The contact name and phone go from the
+  the Stripe customer whoever else has it, and from the saved methods unless it isn't the erased person's own and another
+  member of the household who isn't erased has it (joining online gives every member the contact's address), so a
+  remaining payer's bank account keeps the notice email it needs. It is the erased person's own when they hold the
+  household's payer login and no other payer uses it, or when the contact name is theirs and nothing says the address may
+  be another's: no member who stays has that name too, the erased member's birth date doesn't make them a minor (an
+  unknown one counts as an adult's), and no payer login that isn't linked to them signs in with it or is linked to a
+  member who stays and has it. The job's payload says whether the address wasn't the billing email at the erasure
+  (replaced, or removed) and whether it was the erased person's own, and who still has it, compared trimmed and
+  lowercased, is judged when the job runs. With no such member, for the erased person's own address and for one that was
+  the billing email, it goes from everywhere, whatever staff enter before the job runs; so does the address of a job
+  queued without saying it was replaced, while one queued without saying whose it was keeps it for a member who has it.
+  One that stays the billing email is not cleared. A limit: an address kept on saved methods for a remaining member is not
+  cleared later, when no member of the household has it any more (that member's email changed, or they were deleted or
+  moved). It stays at Stripe until the whole household is erased, or a member is given the address again and then erased.
+  The contact name and phone go from the
   customer (not from its cards, whose name is the holder's) when the erasure cleared them from the household. Its retry payload holds the household,
   customer, erasure audit and every unrevoked card ID, and versioned HMACs of the
   normalized address, name and phone under a separate key derived from `AUTH_SECRET`, never the
