@@ -6,3 +6,8 @@ packages:
   - packages/shared
 onlyBuiltDependencies:
   - esbuild
+overrides:
+  # The plain text of emails (@react-email/render). Every html-to-text release needs an htmlparser2 whose domutils 3 has
+  # high advisories and no fix, so it gets the server's own htmlparser2: keep the two versions the same, and drop this
+  # once html-to-text depends on domutils 4.1.0 or later.
+  html-to-text>htmlparser2: 11.0.0

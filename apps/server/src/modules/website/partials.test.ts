@@ -75,6 +75,8 @@ describe('a gym\'s HTML part', () => {
     ['<!doctype html><p>x</p>', 'document'], ['<?xml version="1.0"?><p>x</p>', 'document'],
     ['<script>alert(1)</script>', 'script'], ['<SCRIPT SRC="https://example.org/x.js"></SCRIPT>', 'script'], ['<p><script >alert(1)</script ></p>', 'script'],
     ['<noscript><p title="</noscript><img src=x onerror=alert(1)>"></noscript>', 'script'],
+    // `--!>` ends a comment, as browsers read it.
+    ['<p>x</p><!-- a --!><script>alert(1)</script>', 'script'],
     ['<style>body{display:none}</style>', 'style'], ['<p style="color:red">x</p>', 'style'], ['<p STYLE="color:red">x</p>', 'style'],
     ['<p onclick="alert(1)">x</p>', 'handler'], ['<img src="hero.webp" onerror="alert(1)">', 'handler'], ['<div ONMOUSEOVER="x()">x</div>', 'handler'],
     ['<a/onclick="x()">x</a>', 'handler'], ['<details open ontoggle="x()">x</details>', 'handler'],
@@ -101,7 +103,7 @@ describe('a gym\'s HTML part', () => {
   });
 
   it.each([
-    'javascript:alert(1)', 'JaVaScRiPt:alert(1)', '&#106;avascript:alert(1)', '&#x6A;avascript:alert(1)', 'java&#9;script:alert(1)', 'java\nscript:alert(1)',
+    'javascript:alert(1)', 'JaVaScRiPt:alert(1)', '&#106;avascript:alert(1)', '&#106avascript:alert(1)', '&#x6A;avascript:alert(1)', 'java&#9;script:alert(1)', 'java\nscript:alert(1)',
     ' javascript:alert(1)', 'vbscript:msgbox(1)', 'data:text/html;base64,PHNjcmlwdD4=', 'http://example.org/', 'HTTP://example.org/', 'mailto:hi@example.org',
     'tel:+16045550100', 'ftp://example.org/', 'file:///etc/passwd', '//example.org/x', '/\\example.org/x', '\\\\example.org\\x', 'page.html', './page.html',
     '../join', 'https:example.org', 'https://user:secret@example.org/', 'https://', 'https://exa mple.org/', '#a#b', 'blob:https://example.org/x', '{{links.nowhere}}x',

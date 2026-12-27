@@ -881,7 +881,7 @@ describe('the Better Auth pin', () => {
   it('stays at the version the gym address storage was checked against', () => {
     const dependencies: Readonly<Record<string, string>> = serverManifest.dependencies;
     expect(dependencies['better-auth'], 'Better Auth changed: recheck gymAddressStorage against createDatabaseStorageWrapper in '
-      + 'better-auth/dist/api/rate-limiter, then update this pin').toBe('1.7.12');
+      + 'better-auth/dist/api/rate-limiter, then update this pin').toBe('1.7.16');
   });
 });
 
