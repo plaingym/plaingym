@@ -5,7 +5,7 @@
 # nightly prereleases of next (--prerelease). publish.sh refuses a prerelease that isn't a nightly, a nightly that
 # isn't a prerelease, the release key for a prerelease and the prerelease key for a release, then runs a dry
 # release against a throwaway registry on this machine: two small single-file images (amd64 and arm64, no
-# emulation needed), a multi-arch index, and a manifest signed with a throwaway key, which update.sh's own
+# emulation needed; a refused push is tried again), a multi-arch index, and a manifest signed with a throwaway key, which update.sh's own
 # checks then accept, listing the deploy archive (built from this repository's HEAD) and the one-file Compose
 # install's assets (every image pinned by digest) with their SHA-256s; then the
 # unsigned draft a release tag's run leaves, which pnpm release:sign's draft check accepts and a changed copy of
@@ -258,7 +258,8 @@ grep -q 'Give --rollback-floor explicitly' "$temporary/output"
 if sh "$source_dir/release/publish.sh" --version v1.2.3 --rollback-floor '' > "$temporary/output" 2>&1; then echo 'Published with an empty floor.' >&2; exit 1; fi
 grep -q 'Give --rollback-floor explicitly' "$temporary/output"
 # Each run's updater sidecar image is the same small stand-in as its app image (any labelled archive is pushed alike).
-publish() { sh "$source_dir/release/publish.sh" --rollback-floor v1.1.0 --registry "$registry" --name release-test/app --insecure --version v1.2.3 \
+publish_path=$PATH
+publish() { PATH="$publish_path" sh "$source_dir/release/publish.sh" --rollback-floor v1.1.0 --registry "$registry" --name release-test/app --insecure --version v1.2.3 \
   --revision "$revision" --migrations "$source_dir/../packages/db/src/migrations" --archive "amd64=$temporary/amd64.tar" \
   --archive "arm64=$temporary/arm64.tar" --updater-archive "amd64=$temporary/amd64.tar" --updater-archive "arm64=$temporary/arm64.tar" \
   --key "$temporary/key.pem" --repository release-test/plaingym "$@" > "$temporary/output" 2>&1; }
@@ -269,7 +270,34 @@ if sh "$source_dir/release/publish.sh" --rollback-floor v1.1.0 --registry "$regi
   --migrations "$source_dir/../packages/db/src/migrations" --archive "amd64=$temporary/amd64.tar" --updater-archive "amd64=$temporary/amd64.tar" --key "$temporary/key.pem" \
   --public-key "$temporary/public.pem" --repository release-test/plaingym --out "$temporary/mislabelled" > "$temporary/output" 2>&1; then echo 'Published a mislabelled image.' >&2; exit 1; fi
 grep -q 'is not labelled v1.2.4' "$temporary/output"
+# A push the registry refuses is tried again, up to three times: a stand-in docker fails the first pushes as GHCR
+# sometimes does, and a stand-in sleep records the waits.
+real_docker=$(command -v docker)
+mkdir "$temporary/flaky"
+cat > "$temporary/flaky/docker" <<EOF
+#!/bin/sh
+if [ "\$1" = push ] || [ "\$1 \$2" = 'manifest push' ]; then
+  left=\$(cat "$temporary/flaky/failures")
+  if [ "\$left" -gt 0 ]; then echo \$((left - 1)) > "$temporary/flaky/failures"; echo 'unknown blob' >&2; exit 1; fi
+fi
+exec "$real_docker" "\$@"
+EOF
+cat > "$temporary/flaky/sleep" <<EOF
+#!/bin/sh
+echo "\$1" >> "$temporary/flaky/waits"
+EOF
+chmod 0700 "$temporary/flaky/docker" "$temporary/flaky/sleep"
+publish_path="$temporary/flaky:$PATH"
+echo 3 > "$temporary/flaky/failures"
+if publish --public-key "$temporary/public.pem" --out "$temporary/refused"; then echo 'Published although every push failed.' >&2; exit 1; fi
+grep -q 'Pushing amd64 returned no digest' "$temporary/output"
+[ "$(tr '\n' ' ' < "$temporary/flaky/waits")" = '10 30 ' ]
+[ ! -e "$temporary/refused/release-manifest.txt" ]
+echo 2 > "$temporary/flaky/failures"
 publish --public-key "$temporary/public.pem" --out "$temporary/release"
+publish_path=$PATH
+[ "$(cat "$temporary/flaky/failures")" = 0 ]
+[ "$(grep -c 'The push failed; trying again' "$temporary/output")" = 2 ]
 manifest="$temporary/release/release-manifest.txt"
 # update.sh --patch accepts what was published: the signature, the fields, and an index with both architectures.
 manifest_verify "$temporary/public.pem" "$manifest" "$manifest.sig"

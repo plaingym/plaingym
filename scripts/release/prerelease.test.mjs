@@ -52,11 +52,24 @@ function fakeGh(ran) {
 }
 const green = [['CI'], ['Repo compliance']];
 
+/** docker's answers for the image tags in `images` (tag → revisions); every other tag is unknown to the registry. */
+function fakeDocker(images = new Map()) {
+  return (args) => {
+    const ref = args[0] === 'manifest' ? args[2] : args[3];
+    if (args[0] === 'manifest') assert.deepEqual(args.slice(0, 2), ['manifest', 'inspect']);
+    else assert.deepEqual([...args.slice(0, 3), ...args.slice(4)], ['buildx', 'imagetools', 'inspect', '--format', '{{json .Image}}']);
+    assert.match(ref, /^ghcr\.io\/example\/(?:app|updater):v/);
+    const revisions = images.get(ref.slice('ghcr.io/example/'.length));
+    if (!revisions) throw Object.assign(new Error('Command failed'), { stderr: 'manifest unknown\n' });
+    return JSON.stringify(revisions.map((revision) => ({ config: { Labels: { 'org.opencontainers.image.revision': revision } } })), null, 2);
+  };
+}
+
 test('main publishes next\'s head as the next nightly only when next moved and CI and Repo compliance passed on it', () => {
   const f = fixture();
   try {
     const ran = new Map();
-    const plan = (ref = 'refs/heads/main') => planPrerelease({ cwd: f.directory, ref, repo: 'example/app', gh: fakeGh(ran) });
+    const plan = (ref = 'refs/heads/main') => planPrerelease({ cwd: f.directory, ref, repo: 'example/app', gh: fakeGh(ran), docker: fakeDocker() });
     const next = (commit) => f.run('update-ref', 'refs/remotes/origin/next', commit);
     // v1.0.0 on main; v1.0.3 on release/1.0, which next never merges; next two commits past v1.0.0; main one past it.
     f.run('tag', 'v1.0.0');
@@ -147,6 +160,35 @@ test('main publishes next\'s head as the next nightly only when next moved and C
     const failed = plan();
     assert.deepEqual([failed.build, failed.publish], [false, false]);
     assert.match(failed.reason, /CI has not passed/);
+  } finally { f.cleanup(); }
+});
+
+test('a version whose images a stopped night pushed for another commit is passed over for the next number', () => {
+  const f = fixture();
+  try {
+    f.run('tag', 'v1.0.0');
+    f.write('apps/server/src/app.ts', 'two\n');
+    const head = f.commit('feat: two');
+    f.run('update-ref', 'refs/remotes/origin/next', head);
+    const other = 'a'.repeat(40);
+    const plan = (docker) => planPrerelease({ cwd: f.directory, ref: 'refs/heads/main', repo: 'Example/app',
+      gh: (args) => fakeGh(new Map([[head, green]]))(args.map((arg) => arg === 'Example/app' ? 'example/app' : arg)), docker });
+    // One leftover tag of either package is enough, as when the night stopped at its second push.
+    for (const tag of ['updater:v1.1.0-nightly.1-amd64', 'app:v1.1.0-nightly.1', 'app:v1.1.0-nightly.1-arm64']) {
+      const passed = plan(fakeDocker(new Map([[tag, [other]]])));
+      assert.deepEqual([passed.version, passed.buildVersion, passed.publish, passed.previous], ['v1.1.0-nightly.2', '1.1.0-nightly.2', true, undefined], tag);
+      assert.match(passed.reason, /^Publishing v1\.1\.0-nightly\.2 from next at .*\. Passed over v1\.1\.0-nightly\.1: /);
+    }
+    // Two stopped nights in a row, an index of two commits' images, and an image without the label are passed over too.
+    assert.equal(plan(fakeDocker(new Map([['app:v1.1.0-nightly.1', [head, other]], ['updater:v1.1.0-nightly.2', []]]))).version, 'v1.1.0-nightly.3');
+    // This commit's own images are pushed again under the same version.
+    const same = plan(fakeDocker(new Map([['updater:v1.1.0-nightly.1-amd64', [head]], ['app:v1.1.0-nightly.1', [head, head]]])));
+    assert.deepEqual([same.version, same.reason], ['v1.1.0-nightly.1', `Publishing v1.1.0-nightly.1 from next at ${head}.`]);
+    // A failed lookup is never read as a free version.
+    for (const stderr of ['error getting credentials: executable file not found in $PATH', 'denied', undefined]) {
+      assert.throws(() => plan(() => { throw Object.assign(new Error('Command failed'), { stderr }); }), /Could not check whether ghcr\.io\/example\/app:v1\.1\.0-nightly\.1 exists\./);
+    }
+    assert.throws(() => plan((args) => { if (args[0] === 'buildx') throw new Error('HTTP 502'); return '{}'; }), /HTTP 502/);
   } finally { f.cleanup(); }
 });
 
@@ -303,9 +345,12 @@ test('the prerelease publish refuses lookup errors, existing releases and image 
   assert.match(nightly, /tr -d '\[:space:\]'.*org\.opencontainers\.image\.revision/);
   assert.match(nightly, /org\.opencontainers\.image\.revision.*\$COMMIT/);
   const conflict = nightly.indexOf('already exists for another commit; nothing was published.');
-  const recovery = nightly.indexOf("::error::An earlier night pushed $VERSION's images for commit");
+  const recovery = nightly.indexOf("::error::Another run pushed $VERSION's images for commit ${found:-unknown} after this one was planned.");
   assert.ok(conflict >= 0 && recovery > conflict, 'the recovery message follows the image conflict');
-  assert.match(nightly.slice(recovery), /commit \$\{found:-unknown\}.*versions tagged \$image_tag, \$image_tag-amd64 and \$image_tag-arm64/);
+  // The plan looks the images up signed in to GHCR, on main only, with no more than read access.
+  const prepare = job(release, 'prepare');
+  assert.match(prepare, /^ {4}permissions:\n {6}contents: read\n(?: {6}#.*\n)* {6}actions: read\n {6}packages: read\n {4}outputs:/m);
+  assert.match(prepare, /if \[ "\$GITHUB_REF" = refs\/heads\/main \]; then\n {12}trap 'docker logout ghcr\.io .*\n {12}printf .* \| docker login ghcr\.io .*\n {10}fi\n {10}node scripts\/release\/prerelease\.mjs plan /);
   assert.match(nightly, /Could not read the revision of \$ref\./);
   assert.match(nightly, /Could not check whether \$ref exists\./);
   assert.ok(nightly.includes("grep -Eqi 'manifest unknown|no such manifest'"));

@@ -133,6 +133,10 @@ test('images a nightly whose release is already gone left behind are found from 
   assert.deepEqual(plan({ releases: remaining, tags: ['v1.1.0-nightly.2', 'v1.3.0-nightly.1', 'v1.2.0-nightly.9', 'v1.0.0'] }).versions.map(({ id }) => id), [9]);
   assert.deepEqual(plan({ releases: [...remaining, { tagName: 'v1.1.0-nightly.2', isDraft: true, isPrerelease: true }], tags: ['v1.1.0-nightly.2'] }).versions, []);
   assert.deepEqual(plan({ releases: remaining.slice(2), tags: ['v1.1.0-nightly.2'] }).versions, []);
+  // A night that stopped before its release has no Git tag: its images are found from their own tags, by the same rule.
+  const stopped = [version(11, 'v1.1.0-nightly.3-amd64'), version(12, 'v1.1.0-nightly.3', 'v1.1.0'), version(13, 'v1.2.0-nightly.9-amd64')];
+  assert.deepEqual(planPrune({ releases: remaining, versions: stopped }).versions.map(({ id }) => id), [11]);
+  assert.deepEqual(planPrune({ releases: remaining.slice(2), versions: stopped }).versions, []);
 });
 
 test('updater images are pruned by the app images\' rule, and a nightly\'s release stays until both are gone', () => {

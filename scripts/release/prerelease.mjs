@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Nightly prereleases of next (deploy/README.md, "Prereleases"). The Prerelease workflow runs `plan` on main to decide
 // whether and as what version next's head is published, and `notes` for the GitHub prerelease's text. Nothing here
-// writes to the repository: the version comes from the existing tags, never from a commit.
+// writes to the repository: the version comes from the existing tags and pushed images, never from a commit.
+import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { assertWorkflowsPassed, compare, defaultGh, WorkflowNotPassedError } from './release.mjs';
 import { git, releasePattern } from './version.mjs';
@@ -39,15 +40,40 @@ export function chooseFloor(version, previous, passed) {
   return previous && passed ? previous : version;
 }
 
+const defaultDocker = (args) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 120_000, killSignal: 'SIGKILL' });
+
+/**
+ * Whether any image tag publish.sh pushes for `version` holds another commit's image: a night pushed it and stopped
+ * before creating the release, so the version has no Git tag. Only the registry's "no such manifest" means a tag is
+ * free; any other failure to look throws.
+ * @param {{ version: string, commit: string, owner: string, docker: (args: string[]) => string }} input
+ */
+export function imagesOfAnotherCommit({ version, commit, owner, docker }) {
+  return ['app', 'updater'].some((name) => ['', '-amd64', '-arm64'].some((suffix) => {
+    const ref = `ghcr.io/${owner.toLowerCase()}/${name}:${version}${suffix}`;
+    try {
+      docker(['manifest', 'inspect', ref]);
+    } catch (error) {
+      if (/manifest unknown|no such manifest/i.test(String(error?.stderr ?? ''))) return false;
+      throw new Error(`Could not check whether ${ref} exists.`, { cause: error });
+    }
+    const image = docker(['buildx', 'imagetools', 'inspect', ref, '--format', '{{json .Image}}']);
+    const revisions = [...image.matchAll(/"org\.opencontainers\.image\.revision"\s*:\s*"([^"]*)"/g)].map((match) => match[1]);
+    return revisions.length === 0 || revisions.some((revision) => revision !== commit);
+  }));
+}
+
 /**
  * Whether and as what to publish. Only a run on `refs/heads/main` publishes, and it plans next's head
  * (`refs/remotes/origin/next`), not main's; any other ref gets a dry run of its own commit (`head`), with build
  * metadata. Nothing is built when there is no next branch, when next hasn't moved since the newest nightly merged into
  * it, when the minor the nightly would precede is already released but not merged into next, or (on main) when CI or
- * Repo compliance hasn't passed on next's head.
- * @param {{ cwd?: string, head?: string, ref?: string, repo?: string, gh?: (args: string[], cwd: string) => string }} options
+ * Repo compliance hasn't passed on next's head. A version whose images an earlier night pushed for another commit is
+ * passed over for the next number, so no pushed tag is ever overwritten and a stopped night doesn't stop later ones.
+ * @param {{ cwd?: string, head?: string, ref?: string, repo?: string, gh?: (args: string[], cwd: string) => string,
+ *   docker?: (args: string[]) => string }} options
  */
-export function planPrerelease({ cwd = process.cwd(), head = 'HEAD', ref = '', repo = '', gh = defaultGh } = {}) {
+export function planPrerelease({ cwd = process.cwd(), head = 'HEAD', ref = '', repo = '', gh = defaultGh, docker = defaultDocker } = {}) {
   const run = (...args) => git(args, cwd);
   const publishing = ref === publishRef;
   if (publishing && !run('for-each-ref', '--format=%(objectname)', nextRef)) return { build: false, publish: false, reason: 'No next branch.' };
@@ -76,7 +102,14 @@ export function planPrerelease({ cwd = process.cwd(), head = 'HEAD', ref = '', r
     if (error instanceof WorkflowNotPassedError) return skip(`${error.message}; nothing is published.`);
     throw error;
   }
-  return { ...plan, build: true, publish: true, buildVersion: version.slice(1), reason: `Publishing ${version} from next at ${commit}.` };
+  const passedOver = [];
+  let free = version;
+  while (imagesOfAnotherCommit({ version: free, commit, owner: repo.split('/')[0], docker })) {
+    passedOver.push(free);
+    free = prereleaseVersion({ base, tags: [...tags, ...passedOver] });
+  }
+  const note = passedOver.length ? ` Passed over ${passedOver.join(', ')}: an earlier night pushed images of another commit and stopped before its release.` : '';
+  return { ...plan, version: free, build: true, publish: true, buildVersion: free.slice(1), reason: `Publishing ${free} from next at ${commit}.${note}` };
 }
 
 /** The GitHub prerelease's notes: what it is, its upgrade facts, and the commits since the previous prerelease.

@@ -2359,11 +2359,12 @@ changes, not for a gym's live data.
 * **Versions.** `vX.(Y+1).0-nightly.N`, a semantic-version prerelease of the next minor,
   where `vX.Y.Z` is the newest stable release (at or above `v1.0.0`) merged into `next`.
   A patch on `release/X.Y` isn't merged into `next` and doesn't change `X.Y`. `N` is one
-  above the highest existing `vX.(Y+1).0-nightly.N` tag, starting at 1 for each minor. A
-  nightly sorts above every `vX.Y.*` release and below `vX.(Y+1).0`, and the nightlies of
-  one minor by `N` as a number: `v1.0.9`, `v1.1.0-nightly.1`, `v1.1.0-nightly.10`,
-  `v1.1.0`, `v1.1.1`, `v1.2.0-nightly.1`. `scripts/release/prerelease.mjs` takes the
-  version from the existing tags and commits nothing. `release/check-tag.sh --prerelease`
+  above the highest existing `vX.(Y+1).0-nightly.N` tag, starting at 1 for each minor, or
+  higher when a stopped night already used that number (below). A nightly sorts above every
+  `vX.Y.*` release and below `vX.(Y+1).0`, and the nightlies of one minor by `N` as a
+  number: `v1.0.9`, `v1.1.0-nightly.1`, `v1.1.0-nightly.10`, `v1.1.0`,
+  `v1.1.1`, `v1.2.0-nightly.1`. `scripts/release/prerelease.mjs` takes the version from the
+  existing tags and pushed images and commits nothing. `release/check-tag.sh --prerelease`
   accepts only that form, on a commit on `next` as origin has it; a release tag is always
   `vX.Y.Z`, without a suffix. The `v0.Y.Z` prereleases from before `v1.0.0` stay as they
   are.
@@ -2420,19 +2421,20 @@ changes, not for a gym's live data.
   again. It keeps
   each older nightly's tag, so an install still on one keeps its source-code link, and
   from those tags (below the 14 kept, with no release left) it also finds and deletes
-  images an earlier run left behind. It never deletes a tag, a stable release or image
-  (nor a version that also carries a stable tag), a draft, or a `v0.Y.Z` prerelease. A
-  failed delete doesn't stop the others; the job then fails. Deleting needs the `app` and
+  images an earlier run left behind. The images of a night that stopped before its release,
+  which has no Git tag, are found the same way from their image tags. It never deletes a
+  tag, a stable release or image (nor a version that also carries a stable tag), a draft,
+  or a `v0.Y.Z` prerelease. A failed delete doesn't stop the others; the job then fails. Deleting needs the `app` and
   `updater` packages to give this repository's Actions the Admin role. Until a nightly has
   pushed an updater image there is no `updater` package; GitHub gives the same answer when
   the package doesn't give the repository access, so the job warns, naming both, and prunes
   `app` alone.
-* **A night that stops after pushing images.** If a run pushes
-  `ghcr.io/OWNER/app:vX.Y.0-nightly.N` but fails before creating the release, later runs
-  that plan the same version refuse it, naming the commit the images carry. Re-run that
-  night's run (it publishes the same commit; its build files are kept 3 days, so after
-  that re-run all its jobs), or delete the package versions tagged
-  `vX.Y.0-nightly.N`, `vX.Y.0-nightly.N-amd64` and `vX.Y.0-nightly.N-arm64` of both the
-  `app` and the `updater` packages, then run **Prerelease** again. A run stopped while uploading its release files also leaves a
-  draft release, which is refused until it is deleted; its images are already pushed, so
-  then recover as above.
+* **A night that stops after pushing images.** `publish.sh` tries each push three times,
+  since a registry sometimes refuses one. If a run still pushes some of
+  `vX.Y.0-nightly.N`'s images (`app` or `updater`) and fails before creating the release,
+  nothing needs cleaning up. While `next` hasn't moved, the next run publishes the same
+  version again; once it has, the run passes over that number, since a pushed image tag is
+  never overwritten with another commit's image, and publishes the next free one. A run
+  stopped while uploading its release files can also leave a draft release. A run that
+  plans the same version refuses it until the draft is deleted; one that passes over the
+  number doesn't, but delete the draft anyway, since the prune never does.

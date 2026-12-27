@@ -123,6 +123,16 @@ deploy_archive="plaingym-deploy-$version.tar.gz"
 deploy_sha256=$(sha256sum "$out/$deploy_archive" | cut -d' ' -f1)
 label() { docker image inspect "$1" --format "{{index .Config.Labels \"org.opencontainers.image.$2\"}}"; }
 
+# Runs a push command and prints its output once it succeeds. A registry sometimes refuses a layer it was just sent
+# ("unknown blob"), and stopping there leaves the images already pushed without a release, so it tries three times.
+push() { # COMMAND...
+  for delay in 10 30 ''; do
+    if push_output=$("$@"); then printf '%s\n' "$push_output"; return 0; fi
+    [ -n "$delay" ] || return 1
+    echo "The push failed; trying again in $delay seconds." >&2
+    sleep "$delay"
+  done
+}
 # Pushes each archive as IMAGE:TAG-ARCH, then one index over exactly those images as IMAGE:TAG, which installs pull by
 # its digest: sets index to that digest and platforms to the per-architecture digests, and writes DIR/INDEX_FILE.
 push_image() { # IMAGE ARCHIVES INDEX_FILE
@@ -138,7 +148,7 @@ push_image() { # IMAGE ARCHIVES INDEX_FILE
     [ "$(label "$loaded" version | sed 's/^v//')" = "${version#v}" ] || fail "$file is not labelled $version."
     [ "$(label "$loaded" revision)" = "$revision" ] || fail "$file was not built from $revision."
     docker tag "$loaded" "$1:$registry_tag-$arch"
-    pushed=$(docker push "$1:$registry_tag-$arch" | sed -n 's/.*digest: \(sha256:[a-f0-9]\{64\}\).*/\1/p' | tail -n 1)
+    pushed=$(push docker push "$1:$registry_tag-$arch" | sed -n 's/.*digest: \(sha256:[a-f0-9]\{64\}\).*/\1/p' | tail -n 1)
     [ -n "$pushed" ] || fail "Pushing $arch returned no digest."
     refs="$refs $1@$pushed"
     platforms="${platforms}digest.linux/$arch=$pushed
@@ -146,7 +156,7 @@ push_image() { # IMAGE ARCHIVES INDEX_FILE
   done
   # shellcheck disable=SC2086
   docker manifest create $insecure "$1:$registry_tag" $refs >/dev/null
-  index=$(docker manifest push $insecure --purge "$1:$registry_tag" | grep -Eo 'sha256:[a-f0-9]{64}' | tail -n 1)
+  index=$(push docker manifest push $insecure --purge "$1:$registry_tag" | grep -Eo 'sha256:[a-f0-9]{64}' | tail -n 1)
   [ -n "$index" ] || fail "Pushing the multi-arch index of $1 returned no digest."
   docker manifest inspect $insecure "$1@$index" > "$out/$3"
   for entry in $2; do

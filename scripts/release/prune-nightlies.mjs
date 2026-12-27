@@ -3,7 +3,8 @@
 // deletes the ghcr.io/OWNER/app and ghcr.io/OWNER/updater versions tagged only for older nightlies, then each older
 // nightly's GitHub release once all of its versions are gone, so a failed image delete is retried the next night.
 // Versions an earlier run left behind are found from the older nightlies' tags, which stay, so the source-code link of
-// an install still on one keeps working. Stable releases, drafts, earlier v0.Y.Z prereleases and their images are never
+// an install still on one keeps working, and the images of a night that stopped before its release, which has no Git
+// tag, from their own image tags. Stable releases, drafts, earlier v0.Y.Z prereleases and their images are never
 // touched.
 //
 //   prune-nightlies.mjs OWNER/REPO
@@ -23,8 +24,9 @@ const nightlyOf = (imageTag) => imageTag.replace(/-(?:amd64|arm64)$/, '');
 
 /**
  * Which nightlies to delete. A nightly is a published (non-draft) release GitHub marks prerelease whose tag matches
- * the nightly pattern; the `keep` highest stay and the rest are deleted. A nightly tag (from `tags`) that has no release
- * at all and sorts below the lowest kept nightly is one an earlier run deleted the release of: its images go too. A
+ * the nightly pattern; the `keep` highest stay and the rest are deleted. A nightly (from `tags` or an image's tags) that
+ * has no release at all and sorts below the lowest kept nightly is one an earlier run deleted the release of, or one
+ * whose night stopped before creating it: its images go too. A
  * package version is deleted only when it has at least one tag and every tag is TAG, TAG-amd64 or TAG-arm64 of a
  * deleted nightly or of such a tag, so a version that also carries a stable tag is never deleted. The rule is the same
  * for every package; `package` names a version's, and is kept on the versions to delete.
@@ -40,7 +42,8 @@ export function planPrune({ releases, tags = [], versions, keep = keepNightlies 
   // Only once `keep` nightlies are kept is anything below them; a tag with any release, even a draft, isn't left over.
   const released = new Set(releases.map((release) => release.tagName));
   const lowest = kept.length === keep ? kept.at(-1) : undefined;
-  const leftover = lowest ? [...new Set(tags)].filter((tag) => nightlyPattern.test(tag) && !released.has(tag) && compare(tag, lowest) < 0).sort(compare) : [];
+  const imaged = versions.flatMap((version) => version.metadata?.container?.tags ?? []).map(nightlyOf);
+  const leftover = lowest ? [...new Set([...tags, ...imaged])].filter((tag) => nightlyPattern.test(tag) && !released.has(tag) && compare(tag, lowest) < 0).sort(compare) : [];
   const names = new Set([...pruned, ...leftover].flatMap((tag) => imageSuffixes.map((suffix) => tag + suffix)));
   const images = versions.map((version) => ({ id: version.id, package: version.package, tags: version.metadata?.container?.tags ?? [] }))
     .filter(({ tags: imageTags }) => imageTags.length > 0 && imageTags.every((tag) => names.has(tag)));
